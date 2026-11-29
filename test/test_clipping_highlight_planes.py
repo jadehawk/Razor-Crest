@@ -7,6 +7,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / "src/activities/reader/EpubReaderActivity.cpp").read_text()
 fill = "const auto fillHighlight =" + source.split("const auto fillHighlight =", 1)[1].split("\n  uint16_t pageWordIndex", 1)[0]
+weighted = "const auto renderWeightedPage =" + source.split("const auto renderWeightedPage =", 1)[1].split("\n  };", 1)[0] + "\n  };"
 render = "auto renderGrayscalePass =" + source.split("auto renderGrayscalePass =", 1)[1].split("\n\n  if (pageHasImagesNeedingDecode)", 1)[0]
 pair_condition = "grayPlanes && " + source.split("if (grayPlanes && ", 1)[1].split(") {", 1)[0]
 harness = r"""
@@ -20,6 +21,15 @@ enum class Color { LightGray };
 struct GfxRenderer {
   enum RenderMode { BW, GRAYSCALE_LSB, GRAYSCALE_MSB };
   RenderMode mode = BW;
+  int textWeight = 0;
+  struct TextWeightScope {
+    GfxRenderer& renderer;
+    int previous;
+    TextWeightScope(GfxRenderer& r, int weight) : renderer(r), previous(r.textWeight) {
+      r.textWeight = weight;
+    }
+    ~TextWeightScope() { renderer.textWeight = previous; }
+  };
   unsigned dots = 0, ditherRects = 0;
   RenderMode getRenderMode() const { return mode; }
   void drawPixel(int x, int y, bool state) {
@@ -47,7 +57,8 @@ int main() {
     int& order;
     bool images = false;
     bool hasImages() const { return images; }
-    void render(GfxRenderer&, int, int, int) { assert(++order == 2); }
+    void render(GfxRenderer& r, int, int, int) { assert(++order == 2 && r.textWeight == 2); }
+    void renderWithImagePlaceholders(GfxRenderer& r, int f, int x, int y) { render(r, f, x, y); }
     void renderImages(GfxRenderer&, int, int, int) { assert(++order == 2); }
   };
   auto page = std::make_unique<Page>(order);
@@ -70,11 +81,12 @@ int main() {
   const bool absoluteImageGrayscale = false;
   bool needsTextGrayscale = true;
   auto drawClippingHighlights = [&](Page&, int, int, int) { assert(++order == 1); };
-  auto renderStatusBar = [&] { assert(++order == 3); };
+  auto renderStatusBar = [&] { assert(++order == 3 && renderer.textWeight == 0); };
   auto drawPaperGuides = [&](int stripTop, int stripBottom) {
     assert(stripTop == 0 && stripBottom == 100);
   };
-""" + render + r"""
+  const struct { int textWeight = 2; } SETTINGS;
+""" + weighted + "\n" + render + r"""
   BoardConfig::a4 = true;
   renderGrayscalePass(0, 100);
   assert(order == 3);

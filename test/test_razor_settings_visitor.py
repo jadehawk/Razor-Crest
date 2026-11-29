@@ -48,7 +48,16 @@ assert "forEachBaseSetting(" in settings.split("size_t countBaseSettings()", 1)[
 assert "forEachSetting(" in header
 assert "s = buildOrientationSetting()" in header
 assert 'isCarousel && wants("continueReadingBookLimit")' in header
-assert "countBaseSettings() + 1 +" in header
+# Reserve space for the carousel limit plus all dynamic reader-bar descriptors.
+reader_fields = header.split("// The nested reader status-bar configuration", 1)[1].split("// UI callers own", 1)[0]
+placement_count = len(re.findall(r'\{Item::\w+, StrId::\w+, "readerBar\w+"\}', reader_fields))
+direct_count = len(re.findall(r'\badd\(\s*StrId::STR_SB_', reader_fields))
+individual_count = len(re.findall(r'if \(wants\("readerBar\w+"\)\)', reader_fields))
+paired_count = 2 * len(re.findall(r'for \(const bool \w+ : \{true, false\}\)', reader_fields))
+reserve = re.search(r"v\.reserve\(countBaseSettings\(\) \+ (\d+) \+", header)
+assert reserve and int(reserve.group(1)) >= 1 + placement_count + direct_count + individual_count + paired_count
+assert placement_count == 12
+assert '"readerBarTopTextOffset"' in reader_fields and '"readerBarBottomTextOffset"' in reader_fields
 assert "static const std::vector<SettingInfo> baseList" not in settings
 vocab_entry = visitor.index("StrId::STR_SAVE_VOCABULARY_LOOKUPS")
 assert vocab_entry < visitor.index("// --- Controls ---")
