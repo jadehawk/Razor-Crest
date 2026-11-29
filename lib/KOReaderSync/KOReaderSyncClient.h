@@ -1,5 +1,7 @@
 #pragma once
 #include <cstdint>
+#include <cstddef>
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -121,6 +123,13 @@ class KOReaderSyncClient {
    * Get human-readable error message.
    */
   static const char* errorString(Error error);
+
+  // Stream a read from the configured account using native transport and auth.
+  // Callers must authorize the relative API path before invoking this service.
+  // No redirects; returns zero on transport failure or incomplete response.
+  static int readResource(const std::string& path,
+                          const std::function<bool(const uint8_t*, size_t)>& onData,
+                          const std::function<bool()>& shouldAbort = nullptr);
 
   /** HTTP status code from the last request (for diagnostics). */
   static int lastHttpCode;

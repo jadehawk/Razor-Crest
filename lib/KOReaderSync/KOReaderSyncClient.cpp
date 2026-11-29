@@ -41,6 +41,17 @@ void applyCustomHeaders(freeink::SecureHttpClient& http) {
   }
 }
 
+// Keep native progress sync and configured-account reads on one policy.
+bool beginSyncRequest(freeink::SecureHttpClient& http, const std::string& url, bool authenticated = true) {
+  // Existing firmware policy: encrypted HTTPS without peer verification.
+  // Certificate validation is a separate firmware-wide improvement.
+  http.setInsecure();
+  if (!http.begin(url)) return false;
+  applyCustomHeaders(http);
+  if (authenticated) applyAuthHeaders(http);
+  return true;
+}
+
 // True when free heap is too low to risk a TLS handshake.
 bool insufficientHeap() {
   const auto heap = HalMemory::getDefaultHeap();
@@ -54,6 +65,21 @@ bool insufficientHeap() {
 }
 }  // namespace
 
+int KOReaderSyncClient::readResource(const std::string& path,
+                                     const std::function<bool(const uint8_t*, size_t)>& onData,
+                                     const std::function<bool()>& shouldAbort) {
+  if (!KOREADER_STORE.hasCredentials() || path.empty() || path.front() != '/' ||
+      path.starts_with("//") || insufficientHeap()) return 0;
+  freeink::SecureHttpClient http;
+  if (!beginSyncRequest(http, KOREADER_STORE.getBaseUrl() + path)) return 0;
+  http.setFollowRedirects(0);
+  const auto started = millis();
+  const int status = http.GET(onData, [&] {
+    return (shouldAbort && shouldAbort()) || millis() - started >= 60000;
+  });
+  return status > 0 && http.responseComplete() ? status : 0;
+}
+
 KOReaderSyncClient::Error KOReaderSyncClient::authenticate() {
   lastHttpCode = 0;
   if (!KOREADER_STORE.hasCredentials()) {
@@ -66,13 +92,10 @@ KOReaderSyncClient::Error KOReaderSyncClient::authenticate() {
   if (insufficientHeap()) return LOW_MEMORY;
 
   freeink::SecureHttpClient http;
-  http.setInsecure();
-  if (!http.begin(url)) {
+  if (!beginSyncRequest(http, url)) {
     LOG_ERR("KOSync", "Bad URL: %s", url.c_str());
     return NETWORK_ERROR;
   }
-  applyCustomHeaders(http);
-  applyAuthHeaders(http);
   const int httpCode = http.GET();
   http.end();
   lastHttpCode = httpCode;
@@ -106,12 +129,10 @@ KOReaderSyncClient::Error KOReaderSyncClient::createUser() {
   serializeJson(doc, body);
 
   freeink::SecureHttpClient http;
-  http.setInsecure();
-  if (!http.begin(url)) {
+  if (!beginSyncRequest(http, url, false)) {
     LOG_ERR("KOSync", "Bad URL: %s", url.c_str());
     return NETWORK_ERROR;
   }
-  applyCustomHeaders(http);
   http.addHeader("Accept", "application/vnd.koreader.v1+json");
   http.addHeader("Content-Type", "application/json");
   const int httpCode = http.sendRequest("POST", body);
@@ -140,13 +161,10 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
   if (insufficientHeap()) return LOW_MEMORY;
 
   freeink::SecureHttpClient http;
-  http.setInsecure();
-  if (!http.begin(url)) {
+  if (!beginSyncRequest(http, url)) {
     LOG_ERR("KOSync", "Bad URL: %s", url.c_str());
     return NETWORK_ERROR;
   }
-  applyCustomHeaders(http);
-  applyAuthHeaders(http);
   if (timeoutMs) http.setTimeout(timeoutMs);
   const int httpCode = http.GET();
   lastHttpCode = httpCode;
@@ -282,13 +300,10 @@ KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgr
   LOG_DBG("KOSync", "Request body: %s", body.c_str());
 
   freeink::SecureHttpClient http;
-  http.setInsecure();
-  if (!http.begin(url)) {
+  if (!beginSyncRequest(http, url)) {
     LOG_ERR("KOSync", "Bad URL: %s", url.c_str());
     return NETWORK_ERROR;
   }
-  applyCustomHeaders(http);
-  applyAuthHeaders(http);
   http.addHeader("Content-Type", "application/json");
   if (timeoutMs) http.setTimeout(timeoutMs);
   const int httpCode = http.sendRequest("PUT", body);

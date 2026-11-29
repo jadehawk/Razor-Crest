@@ -19,7 +19,9 @@ class DessenPermissions {
   bool isSharedCredential(std::string_view path) const;
   bool allowsLibrary() const { return ready() && library; }
   bool allowsBook(std::string_view path) const;
-  bool allowsNetwork() const { return ready() && originCount != 0; }
+  bool allowsNetwork() const { return ready() && (originCount != 0 || kosyncRead); }
+  bool allowsKosyncRead() const { return ready() && kosyncRead; }
+  static bool validKosyncBase(std::string_view base);
   bool allowsHandoff() const { return allowsNetwork() && handoff; }
   bool allowsDeviceIdentity(std::string_view url) const;
   bool allowsHistoryIdentity() const { return ready() && historyIdentity; }
@@ -39,6 +41,6 @@ class DessenPermissions {
   std::array<std::string, MAX_ORIGINS> origins;
   std::string appDir;
   size_t ruleCount = 0, originCount = 0;
-  bool handoff = false, deviceIdentity = false, historyIdentity = false, library = false, valid = false,
+  bool handoff = false, deviceIdentity = false, historyIdentity = false, kosyncRead = false, library = false, valid = false,
        authorized = false;
 };

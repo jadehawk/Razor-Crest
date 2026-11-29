@@ -33,6 +33,7 @@ fn move_response(buffer:&mut [u8],offset:usize,n:usize){
 }
 struct Pairing {
     phase: PairPhase,
+    standard_scope: u64,
     secret: [u8; 64],
     code: [u8; 9],
     access_token: [u8; 72],
@@ -44,13 +45,16 @@ struct Pairing {
     pending: bool,
 }
 impl Pairing {
-    #[inline(never)]
-    fn new() -> Self {
-        let mut result = Self {
-            phase: PairPhase::Ready, secret: [0; 64], code: [0; 9],
+    fn empty() -> Self {
+        Self {
+            phase: PairPhase::Ready, standard_scope:0, secret: [0; 64], code: [0; 9],
             access_token: [0; 72], web_code: [0; 9], web_expires: 0, web_valid: false,
             started: 0, message: b"Generate a pairing code to begin", pending: false,
-        };
+        }
+    }
+    #[inline(never)]
+    fn new(native_scope:u64) -> Self {
+        let mut result = Self::empty();
         let mut file = [0u8; 192];
         let n = dsn_fs_read(TOKEN_PATH, &mut file);
         if n > 0 && (n as usize) <= file.len() {
@@ -63,8 +67,25 @@ impl Pairing {
                 }
             }
         }
+        if result.phase != PairPhase::Paired {
+            let n=StatsSettings::path(&mut file,STANDARD_CACHE_FILE);
+            let mut cached=[0u8;STANDARD_CACHE_BYTES];
+            if n>0 {
+                let size=dsn_fs_read(&file[..n],&mut cached);
+                if size>0 && size as usize<=cached.len() {
+                    let data=&cached[..size as usize];
+                    if let Some(scope)=standard_cache_scope(data).filter(|&id|id==native_scope) {
+                        result.standard_scope=scope;
+                        result.phase=PairPhase::Paired;
+                    }else{let _=dsn_fs_delete(&file[..n]);}
+                }
+            }
+        }
         result
     }
+
+    fn standard(&self)->bool {self.standard_scope!=0}
+    fn scope(&self)->u64 {if self.standard(){self.standard_scope}else if self.phase==PairPhase::Paired{hist_hash(&self.access_token)}else{0}}
 
     #[inline(never)]
     fn send(head: &[u8], body: &[u8], buffer: &mut [u8], _interactive: bool) -> Result<usize, PairPhase> {
@@ -101,7 +122,7 @@ impl Pairing {
     // production server. No URL, debug output, UI string or QR contains it.
     #[inline(never)]
     fn authorized(&self, prefix: &[u8], buffer: &mut [u8], interactive: bool) -> Result<usize, PairPhase> {
-        if self.phase != PairPhase::Paired || !valid_token(&self.access_token) {
+        if self.standard() || self.phase != PairPhase::Paired || !valid_token(&self.access_token) {
             return Err(PairPhase::ServerError);
         }
         let mut head = [0u8; 192];
@@ -114,7 +135,7 @@ impl Pairing {
 
     #[inline(never)]
     fn load_web_login(&mut self, payload: &mut [u8]) {
-        if self.phase != PairPhase::Paired { return; }
+        if self.standard() || self.phase != PairPhase::Paired { return; }
         let mut path = [0u8; 192];
         let suffix = b"/web-login.json";
         let n = dsn_fs_app_dir(&mut path);
@@ -259,12 +280,15 @@ impl Pairing {
     fn disconnect(&mut self) -> bool {
         // Remove only this application's saved files. Never report success
         // if the persisted pairing credential could not be removed.
-        if dsn_fs_delete(TOKEN_PATH) != 0 {
+        let mut path=[0u8;192];
+        let n=StatsSettings::path(&mut path,STANDARD_CACHE_FILE);
+        let failed=if self.standard(){n==0 || dsn_fs_delete(&path[..n])!=0}else{dsn_fs_delete(TOKEN_PATH)!=0};
+        if failed {
             self.message = b"Could not forget pairing. Retry.";
             return false;
         }
         clear_account_cache();
-        *self = Self::new();
+        *self = Self::empty();
         true
     }
 
@@ -323,6 +347,27 @@ impl Ui {
         }
     }
 
+    #[inline(never)]
+    fn configured_confirmation(&self,url:&[u8]){
+        dsn_clear();self.header(7);
+        let top=13+self.ls+self.lt;let w=self.w-2*G;
+        self.panel(G,top,w,self.content_bottom()-top-13);
+        let y=top+10;
+        dsn_text_box(G+8,y,w-16,2*self.lt,b"Use configured sync account?",TITLE,CENTER,2,BOLD);
+        let y=y+2*self.lt+8;
+        text(G+8,y,w-16,self.ls,configured_name(url),SMALL,CENTER,BOLD);
+        dsn_text_box(G+8,y+self.ls+5,w-16,2*self.ls,url,SMALL,CENTER,2,0);
+        dsn_text_box(G+8,y+3*self.ls+10,w-16,2*self.ls,b"Requires CrossPoint-compatible statistics API.",SMALL,CENTER,2,0);
+        text(G+8,y+5*self.ls+15,w-16,self.ls,b"Official CrossPoint server:",SMALL,CENTER,0);
+        dsn_text_box(G+8,y+6*self.ls+18,w-16,2*self.ls,SYNC_CROSSPOINT,SMALL,CENTER,2,0);
+        if self.touch{
+            let (yes,no,y,yw,nw,h)=self.configured_sync_buttons();
+            for (x,bw,label) in [(yes,yw,b"Sync now".as_slice()),(no,nw,b"Cancel".as_slice())]{
+                dsn_stroke(x,y,bw,h,BLACK,2,7,15);
+                text(x+4,y+(h-self.lb)/2,bw-8,self.lb,label,BODY,CENTER,BOLD);
+            }
+        }
+    }
     #[inline(never)]
     fn sync_unpair_confirmation(&self, disconnecting: bool) {
         self.network_dialog(7,if disconnecting{b"Disconnecting reader..."}else{b"Disconnect this reader?"},
@@ -424,7 +469,7 @@ fn clear_account_cache(){
         let n = dsn_fs_app_dir(&mut path);
         if n > 0 {
             let end = n as usize;
-            for suffix in [b"/server-overview.json".as_slice(), b"/web-login.json",
+            for suffix in [b"/server-overview.json".as_slice(), b"/web-login.json", STANDARD_CACHE_FILE,
                            b"/server-overview.json.bak", b"/web-login.json.bak",
                            b"/server-overview.json.part", b"/web-login.json.part",
                            b"/history-upload-v1", b"/history-upload-v1.bak", b"/history-upload-v1.part", CALENDAR_CACHE_FILE, b"/server-calendar.bin.bak", b"/server-calendar.bin.part"] {

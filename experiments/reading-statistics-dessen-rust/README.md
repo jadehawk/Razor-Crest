@@ -130,3 +130,34 @@ shows excluded books still present in the native history index.
 Sleep selection uses full titles in the picker and short names in Settings.
 Books Local is not a sleep page; an obsolete selection is disabled through
 the same wallpaper restoration procedure as Off.
+
+## Experimental configured sync provider (Phase 3)
+
+An unpaired reader with a supported KOSync account configured in firmware
+can select Use configured sync account in Settings. The app receives only the configured server URL and opaque account identity;
+it never requests or stores the username, password or password hash. Native permission
+and read-only virtual networking resolve the configured server. Account identity
+is opaque and scoped to the app; cache is discarded on account change.
+Manual refresh and opt-in automatic refresh use the same provider. Existing
+Techy-Notes pairing, guest mode, QR login and uploads are independent.
+
+The standard overview supplies lifetime totals and the last seven UTC days,
+not monthly totals or daily history. Best Streak and Read Today use the
+longest_streak and today_seconds fields. Missing optional metrics and
+Read Today snapshots from an earlier UTC day (when a clock is available)
+show N/A rather than a misleading zero. Older account caches remain readable. Server
+calendar, history import/export and uploads are not implemented for the standard
+provider. Configured-account requests reuse native KOSync authentication, custom
+proxy headers, and HTTP/HTTPS transport. Like existing progress sync, HTTPS
+does not verify the server certificate or hostname; HTTP is unencrypted.
+Use a trusted network and server. Redirects remain disabled for app requests.
+
+The release uses a 90 KiB allocation. To reproduce the
+application tests with the isolated SDK and FreeInk checkout, use:
+
+    make APP_MEM=92160 test
+
+The application uses 90 KiB and includes native server identification, refresh
+error recovery and physical calendar page-boundary navigation. The candidate must not be published until stack margin, real-device networking,
+suspension/resume and hardware networking are verified. No firmware build was
+performed.

@@ -1,5 +1,6 @@
 #if CROSSPOINT_DESSEN_APPS
 #include "DessenPermissions.h"
+#include "DessenKosyncPolicy.h"
 
 #include <ArduinoJson.h>
 
@@ -162,7 +163,7 @@ bool DessenPermissions::addRule(std::string_view path, uint8_t access, bool cred
 }
 
 bool DessenPermissions::parse(std::string_view manifest, std::string_view appDirectory) {
-  valid = authorized = handoff = deviceIdentity = historyIdentity = library = false;
+  valid = authorized = handoff = deviceIdentity = historyIdentity = kosyncRead = library = false;
   ruleCount = originCount = 0;
   if (manifest.empty() || manifest.size() > MAX_MANIFEST || !canonical(appDirectory, appDir) || appDir == "/")
     return false;
@@ -245,7 +246,6 @@ bool DessenPermissions::parse(std::string_view manifest, std::string_view appDir
     handoff = network["handoff"] | false;
     if (!network["device_identity"].isNull() && !network["device_identity"].is<bool>()) return false;
     deviceIdentity = network["device_identity"] | false;
-    if (handoff && !originCount) return false;
   }
   // Optional grants live outside the strict required permission schema, so
   // older hosts can load the same manifest without granting new capabilities.
@@ -253,6 +253,10 @@ bool DessenPermissions::parse(std::string_view manifest, std::string_view appDir
     const auto optional = document["optional_permissions"];
     if (!optional.is<JsonObjectConst>()) return false;
     const auto grants = optional.as<JsonObjectConst>();
+    if (!grants["kosync_read"].isUnbound()) {
+      if (!grants["kosync_read"].is<bool>()) return false;
+      kosyncRead = grants["kosync_read"].as<bool>();
+    }
     if (!grants["history_identity"].isUnbound()) {
       if (!grants["history_identity"].is<bool>()) return false;
       historyIdentity = grants["history_identity"].as<bool>();
@@ -262,6 +266,7 @@ bool DessenPermissions::parse(std::string_view manifest, std::string_view appDir
       deviceIdentity = grants["device_identity"].as<bool>();
     }
   }
+  if (handoff && !originCount && !kosyncRead) return false;
   if (deviceIdentity) {
     if (!originCount) return false;
     for (size_t i = 0; i < originCount; ++i)
@@ -305,6 +310,14 @@ bool DessenPermissions::isSharedCredential(std::string_view path) const {
   for (size_t i = 0; i < ruleCount; ++i)
     if (rules[i].credential && rules[i].path == normalized) return true;
   return false;
+}
+
+bool DessenPermissions::validKosyncBase(std::string_view base) {
+  std::string origin;
+  if (!originOf(base, origin, false)) return false;
+  const auto slash = base.find('/', base.starts_with("https://") ? 8 : 7);
+  if (base.find('?') != base.npos) return false;
+  return slash == base.npos || dessenKosync::safePath(base.substr(slash));
 }
 
 bool DessenPermissions::allowsUrl(std::string_view url) const {

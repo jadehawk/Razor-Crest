@@ -34,38 +34,63 @@ impl StatsSettings {
         if !self.save_failed{self.auto_fetch=!self.auto_fetch;}    }
 }
 // The same compact row order drives drawing, focus and touch hit testing.
-const SETTINGS_ORDER:[u8;7]=[0,1,3,2,4,5,6];
-fn settings_visible(row:u8,sleep:bool,upload:bool,paired:bool,manage:bool)->bool {
-    match row{1=>sleep,3=>upload&&paired,4|5=>paired,6=>manage,_=>true}
+const SETTINGS_ORDER:[u8;7]=[3,2,4,5,0,1,6];
+fn settings_visible(row:u8,sleep:bool,upload:bool,mode:u8,manage:bool)->bool {
+    match row{4=>mode==1||mode==3,1=>sleep,3=>upload&&mode==1,5=>mode==1||mode==2,6=>manage,_=>true}
 }
-fn settings_step(focus:u8,forward:bool,sleep:bool,upload:bool,paired:bool,manage:bool)->u8{
-    let mut i=SETTINGS_ORDER.iter().position(|&v|v==focus).unwrap_or(0);
+fn settings_step(focus:u8,forward:bool,sleep:bool,upload:bool,mode:u8,manage:bool)->u8{
+    let order=SETTINGS_ORDER;
+    let mut i=order.iter().position(|&v|v==focus).unwrap_or(0);
     loop{
         i=(i+if forward{1}else{6})%7;
-        let row=SETTINGS_ORDER[i];
-        if settings_visible(row,sleep,upload,paired,manage){return row;}
+        let row=order[i];
+        if settings_visible(row,sleep,upload,mode,manage){return row;}
     }
 }
 fn settings_default(paired:bool,upload:bool)->u8 {
     if !paired{2}else if upload{3}else{0}
 }
 impl Ui {
-    fn settings_bounds(&self,row:u8,sleep:bool,upload:bool,paired:bool,manage:bool)->(i32,i32,i32,i32){
+    // Shared geometry for the three cards and every physical/touch action.
+    // Keep the short landscape layout usable without enlarging the guest heap.
+    #[inline(never)]
+    fn settings_layout(&self,sleep:bool,upload:bool,mode:u8,manage:bool)->(i32,i32,i32,i32,i32){
         let top=13+self.ls+self.lt;
-        let count=SETTINGS_ORDER.iter().filter(|&&r|settings_visible(r,sleep,upload,paired,manage)).count() as i32;
-        let i=SETTINGS_ORDER.iter().take_while(|&&r|r!=row)
-            .filter(|&&r|settings_visible(r,sleep,upload,paired,manage)).count() as i32;
-        let y=top+3*self.ls+23;
-        let h=((self.content_bottom()-y-2*self.ls-20)/count).min(self.lb+24).max(self.ls+5);
-        (G+12,y+i*h,self.w-2*G-24,h-4)
+        let actions=1+i32::from(mode==1||mode==3)+i32::from(mode==1||mode==2)+i32::from(upload&&mode==1);
+        let prefs=1+i32::from(sleep)+i32::from(manage);
+        let gap=6;
+        let head=self.ls+10;
+        let info=5*self.ls+14;
+        let action_top=top+info+gap;
+        let row=((self.content_bottom()-action_top-2*head-gap-2*self.ls-19)/(actions+prefs)).min(self.lb+20).max(self.ls+3);
+        let pref_top=action_top+head+actions*row+gap;
+        (action_top,pref_top,head,row,prefs)
     }
     #[inline(never)]
-    fn settings_page(&self,settings:&StatsSettings,server:&ServerOverall,paired:bool,focus:u8,sleep:bool,upload:bool,message:&[u8],refresh:Option<bool>,manage:bool){
+    fn settings_bounds(&self,row:u8,sleep:bool,upload:bool,mode:u8,manage:bool)->(i32,i32,i32,i32){
+        let (action_top,pref_top,head,h,_)=self.settings_layout(sleep,upload,mode,manage);
+        let action=matches!(row,2..=5);
+        let i=match row{
+            2=>i32::from(upload&&mode==1),4=>1+i32::from(upload&&mode==1),
+            5=>1+i32::from(upload&&mode==1)+i32::from(mode==1||mode==3),
+            1=>1,6=>1+i32::from(sleep),_=>0
+        };
+        let y=if action{action_top}else{pref_top};
+        (G+8,y+head+i*h,self.w-2*G-16,h-3)
+    }
+    #[inline(never)]
+    fn settings_page(&self,settings:&StatsSettings,server:&ServerOverall,mode:u8,focus:u8,sleep:bool,upload:bool,message:&[u8],refresh:Option<bool>,manage:bool,sync_url:&[u8]){
+        let paired=mode==1||mode==2;
         dsn_clear();self.header(7);
         let top=13+self.ls+self.lt;let w=self.w-2*G;
-        self.panel(G,top,w,self.content_bottom()-top-13);
-        text(G+12,top+6,w-24,self.ls,b"Server synchronization",SMALL,LEFT,BOLD);
-        text(G+12,top+self.ls+9,w-24,self.ls,if paired{b"Server: Paired"}else{b"Server: Not paired"},SMALL,LEFT,BOLD);
+        let (action_top,pref_top,head,rh,prefs)=self.settings_layout(sleep,upload,mode,manage);
+        self.panel(G,top,w,action_top-top-6);
+        text(G+10,top+4,w-20,self.ls,b"Connection",SMALL,LEFT,BOLD);
+        dsn_line(G+8,top+self.ls+6,G+w-8,top+self.ls+6,1,DARK);
+        text(G+10,top+self.ls+9,w-20,self.ls,if mode==2{b"Connected via KOSync"}else if mode==1{b"Connected via pairing code"}else{b"Not connected"},SMALL,LEFT,0);
+        text(G+10,top+2*self.ls+9,w-20,self.ls,if mode==2{configured_name(sync_url)}else if paired{b"Techy-Notes Sync"}else if mode==3{b"Configured KOSync server"}else{b"No KOSync account configured"},SMALL,LEFT,BOLD);
+        let address:&[u8]=if mode==1{b"sync.techy-notes.com"}else if sync_url.is_empty(){b"--"}else{sync_url};
+        dsn_text_box(G+10,top+3*self.ls+9,w-20,self.ls,address,SMALL,LEFT,1,0);
         let now=dsn_time();let age=now.saturating_sub(server.last_synced);
         // Keep the entire status within the shared 24-byte label buffer.
         let last=if server.last_synced==0{label!(s(b"Last refresh: Never"))}
@@ -77,17 +102,21 @@ impl Ui {
                     else{(age/86400,b"d ago")};
                 label!(s(b"Last refresh: "),n(value),s(unit))
             };
-        text(G+12,top+2*self.ls+12,w-24,self.ls,last.get(),SMALL,LEFT,0);
+        text(G+10,top+4*self.ls+9,w-20,self.ls,last.get(),SMALL,LEFT,0);
+        self.panel(G,action_top,w,pref_top-action_top-6);
+        text(G+10,action_top+4,w-20,self.ls,b"Sync Actions",SMALL,LEFT,BOLD);
+        self.panel(G,pref_top,w,head+prefs*rh);
+        text(G+10,pref_top+4,w-20,self.ls,b"Preferences",SMALL,LEFT,BOLD);
         for row in SETTINGS_ORDER{
-            if !settings_visible(row,sleep,upload,paired,manage){continue;}
-            let (x,y,bw,bh)=self.settings_bounds(row,sleep,upload,paired,manage);
+            if !settings_visible(row,sleep,upload,mode,manage){continue;}
+            let (x,y,bw,bh)=self.settings_bounds(row,sleep,upload,mode,manage);
             dsn_stroke(x,y,bw,bh,BLACK,if !self.touch&&focus==row{2}else{1},7,15);
             let caption:&[u8]=match row{
                 0=>b"Auto-fetch server statistics",
                 1=>sleep_setting_label(if settings.sleep_page==1&&!paired{2}else{settings.sleep_page}),
-                2=>if paired&&upload{b"Refresh only"}else if paired{b"Refresh now"}else{b"Pair Reader"},
+                2=>if paired&&upload{b"Refresh only"}else if paired{b"Refresh now"}else{b"Use - Techy-Notes Server"},
                 3=>b"Upload & refresh",
-                4=>b"Open Web Stats",
+                4=>if paired{b"Open Web Stats"}else{b"Use - KOSYNC Account"},
                 5=>b"Disconnect Reader",
                 _=>b"Manage Hidden Books"
             };

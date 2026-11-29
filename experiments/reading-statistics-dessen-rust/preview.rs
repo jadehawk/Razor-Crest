@@ -124,11 +124,22 @@ impl Ui {
         (left, right, button_y, yes_w, no_w, bh)
     }
 
+    // Reserve the complete two-line official URL and a clear gap before
+    // the action row. Drawing and touch hit testing share this geometry.
+    fn configured_sync_buttons(&self)->(i32,i32,i32,i32,i32,i32){
+        let (yes,no,y,yw,nw,h)=self.overall_sync_confirmation_buttons(b"Sync now");
+        let url_end=13+self.ls+self.lt+36+2*self.lt+8*self.ls;
+        let by=(y+48).max(url_end+16).min(self.content_bottom()-13-h-10);
+        (yes,no,by,yw,nw,h)
+    }
+
     #[inline(never)]
     fn overall_preview(&self, carousel: &BookCarousel, rec:&[u8],
-                       server: &ServerOverall, paired: bool, syncing: bool, cover_scratch: &mut [u8; 2304]) {
+                       server: &ServerOverall, paired: bool, syncing: bool, cover_scratch: &mut [u8; 2304],sync_url:&[u8]) {
         dsn_clear();
         self.header(0);
+        let source=if server.standard{configured_name(sync_url)}else{b"Techy-Notes Sync"};
+        if !self.sleep_render{dsn_text_box(self.w/4,5,self.w/2,self.ls,source,SMALL,CENTER,1,BOLD);}
         checkpoint(210);
         let x = G;
         let w = self.w - G * 2;
@@ -144,7 +155,7 @@ impl Ui {
         let stale = server.stale(dsn_time());
         let show_icon = !self.sleep_render && paired && (server.icon_revealed || stale);
         let half = w / 2;
-        text(x + 8, y + 6, half - 16, self.ls, b"THIS MONTH", SMALL, CENTER, BOLD);
+        text(x + 8, y + 6, half - 16, self.ls, if server.standard{b"LAST 7 DAYS"}else{b"THIS MONTH"}, SMALL, CENTER, BOLD);
         text(x + half + 8, y + 6, half - if show_icon { 54 } else { 16 }, self.ls, b"ALL TIME", SMALL, CENTER, BOLD);
         if show_icon {
             let (bx, by, bw, bh) = self.overall_refresh_bounds();
@@ -191,7 +202,7 @@ impl Ui {
             metric(label!(n(server.month_active_days))),
             metric(label!(n(server.books))),
         ];
-        let labels: [&[u8]; 3] = [b"Day Streak", b"Active Days", b"Books"];
+        let labels: [&[u8]; 3] = [b"Day Streak", b"Active Days", if server.standard{b"Finished"}else{b"Books"}];
         for i in 0..3 {
             let cx = x + (w * (2 * i + 1)) / 6;
             if i > 0 { dsn_line(x + w * i / 3, line_y + 5, x + w * i / 3, y + hero_h - 7, 1, DARK); }
@@ -208,12 +219,18 @@ impl Ui {
             metric(label!(n(server.sessions))).get(), 0);
         self.metric(x + mw + gap, y + hero_h + gap, w - mw - gap, mh,
             b"Avg. Session", metric(average_session(server.total_seconds, server.sessions)).get(), 3);
-        let best_label = metric(dur(server.best_day_seconds));
-        let avg_label = metric(dur(server.daily_average_seconds));
+        let now=dsn_time();
+        let today_stale=now>=946_684_800 && server.last_synced>=946_684_800 && now/86400!=server.last_synced/86400;
+        let best_label = if server.standard{
+            if server.longest_streak==MISSING_STAT{label!(s(b"N/A"))}else{metric(label!(n(server.longest_streak),s(b"d")))}
+        }else{metric(dur(server.best_day_seconds))};
+        let avg_label = if server.standard{
+            if server.today_seconds==MISSING_STAT || today_stale{label!(s(b"N/A"))}else{metric(dur(server.today_seconds))}
+        }else{metric(dur(server.daily_average_seconds))};
         self.metric(x, y + hero_h + gap + mh + gap, mw, mh,
-            b"Best Day", best_label.get(), 3);
+            if server.standard{b"Best Streak"}else{b"Best Day"}, best_label.get(), if server.standard{2}else{3});
         self.metric(x + mw + gap, y + hero_h + gap + mh + gap, w - mw - gap, mh,
-            b"Daily Avg.", avg_label.get(), 2);
+            if server.standard{b"Read Today"}else{b"Daily Avg."}, avg_label.get(), if server.standard{4}else{2});
         self.panel(x, recent_y, w, recent_h);
         let counter_w = if carousel.count > 1 && !self.sleep_render { 56 } else { 0 };
         text(x + 9, recent_y + 7, w - 18, self.lb, b"Continue Reading", BODY, CENTER, BOLD);

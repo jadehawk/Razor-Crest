@@ -118,9 +118,9 @@ def main(sdk,app):
         listed=frame(run(str(host),app,root,keys=b"dddddb",portrait=True,installed=True))
         assert "Dungeon Crawler Carl Book 1" not in listed and "Standalone Book" in listed,listed
         assert (folder/"book-list.bin").read_bytes()[22]==2
-        hidden=run(str(host),app,root,keys=b"unnnnc",portrait=True,installed=True)
+        hidden=run(str(host),app,root,keys=b"upc",portrait=True,installed=True)
         assert "Hidden Books" in hidden and "Dungeon Crawler Carl Book 1" in frame(hidden),hidden[-2000:]
-        restored=run(str(host),app,root,keys=b"unnnncccb",portrait=True,installed=True)
+        restored=run(str(host),app,root,keys=b"upcccb",portrait=True,installed=True)
         assert "Restore Book" in restored and (folder/"book-list.bin").read_bytes()==b"",restored[-2000:]
         assert "Dungeon Crawler Carl Book 1" in frame(run(str(host),app,root,keys=b"dddddb",portrait=True,installed=True))
         # Read both views offline after reopening. No network fixture is supplied.
@@ -130,6 +130,10 @@ def main(sdk,app):
         trace=run(str(host),app,root,keys=b"ddddpnb",portrait=True,installed=True)
         last_month=date.today().replace(day=1)-timedelta(days=1)
         assert last_month.strftime("%B %Y") in trace and "Prev Month" in trace and "Next Month" in trace
+        boundary=run(str(host),app,root,keys=b"ddddpnnb",portrait=True,installed=True)
+        assert "Books" in boundary.split("refresh")[-2], boundary[-3000:]
+        repeated=run(str(host),app,root,keys=b"dddd"+b"pnnu"*20+b"b",portrait=True,installed=True)
+        assert repeated.count("Reading Calendar")>=20 and repeated.count("Books")>=20
         # Exercise a six-row month on both X3-like metrics and portrait touch.
         month=date.today().replace(day=1)
         for months_back in range(12):

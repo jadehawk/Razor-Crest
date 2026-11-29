@@ -610,6 +610,8 @@ void DessenAppActivity::loop() {
     RenderLock lock;
     state = host.state();
     if (state == dessen::State::Busy) {
+      pendingInput = fui::InputSnapshot{};
+      pendingSwipe = dessen::FreeInkHost::SwipeNone;
       if (services->wantsKeyboard()) {
         lock.unlock();
         openKeyboard();
@@ -660,11 +662,16 @@ void DessenAppActivity::loop() {
       appSwipe = dessen::FreeInkHost::WakeTick;
       suppressTimerFrameRestore = true;
     }
-    deliver = state == dessen::State::Waiting && (hasEvent(snap) || appSwipe != dessen::FreeInkHost::SwipeNone);
-    if (deliver) {
+    // Keep a single pending input across a yielding redraw. A button release
+    // while the guest is Running must not be discarded before wait_event.
+    if ((state == dessen::State::Waiting || state == dessen::State::Running) &&
+        (hasEvent(snap) || appSwipe != dessen::FreeInkHost::SwipeNone) &&
+        !hasEvent(pendingInput) && pendingSwipe == dessen::FreeInkHost::SwipeNone) {
       pendingInput = snap;
       pendingSwipe = appSwipe;
     }
+    deliver = state == dessen::State::Waiting &&
+              (hasEvent(pendingInput) || pendingSwipe != dessen::FreeInkHost::SwipeNone);
   }
 
   // A launcher/home app asked to open a firmware screen and end. goTo*/goHome
@@ -773,9 +780,12 @@ void DessenAppActivity::render(RenderLock&&) {
   bool drew = false;
   dessen::State state = dessen::State::Running;
   for (int i = 0; i < MAX_STEPS_PER_RENDER; i++) {
+    const bool waitingForInput = host.state() == dessen::State::Waiting;
     state = host.step(uiTarget, device, pendingInput, pendingSwipe, STEP_BUDGET);
-    pendingInput = fui::InputSnapshot{};
-    pendingSwipe = dessen::FreeInkHost::SwipeNone;
+    if (waitingForInput) {
+      pendingInput = fui::InputSnapshot{};
+      pendingSwipe = dessen::FreeInkHost::SwipeNone;
+    }
     if (host.takeRefreshRequest()) {
       renderer.displayBuffer();
       // Only touch devices can open the global control-center overlay.

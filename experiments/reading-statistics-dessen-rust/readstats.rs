@@ -43,6 +43,7 @@ include!("settings.rs");
 include!("session_history.rs");
 include!("native_history.rs");
 include!("history_upload.rs");
+include!("crosspoint_sync.rs");
 include!("server.rs"); // Account-scoped server totals; local offline fallback.
 fn next_page(page: i32) -> i32 { match page { 5 => 7, 7 => 0, 6 => 7, _ => page + 1 } }
 fn prev_page(page: i32) -> i32 { match page { 0 => 7, 6 => 7, 7 => 5, _ => page - 1 } }
@@ -266,13 +267,13 @@ fn hit(x:i32,y:i32,bounds:(i32,i32,i32,i32))->bool {
 }
 impl Ui {
     #[inline(never)]
-    fn modal_decision(&self,e:u32,label:&[u8])->u8 {
+    fn modal_decision(&self,e:u32,label:&[u8],configured:bool)->u8 {
         match e&255 {
             1=>1,2=>2,
             5=>{
                 let x=((e>>8)&0xfff) as i32;
                 let y=((e>>20)&0xfff) as i32;
-                let (yes,no,by,yw,nw,bh)=self.overall_sync_confirmation_buttons(label);
+                let (yes,no,by,yw,nw,bh)=if configured{self.configured_sync_buttons()}else{self.overall_sync_confirmation_buttons(label)};
                 if hit(x,y,(yes,by,yw,bh)){1}
                 else if hit(x,y,(no,by,nw,bh)){2}
                 else{0}
@@ -392,13 +393,18 @@ pub extern "C" fn main() -> i32 {
     let carousel = unsafe { &mut *core::ptr::addr_of_mut!(CAROUSEL) };
     carousel.load(&mut home.rec);
     let mut carousel_record=true;
-    let mut pairing = Pairing::new();
+    let native_scope=standard_account_scope();
+    static mut SYNC_SERVER:[u8;160]=[0;160];
+    let sync_url=unsafe{&mut *core::ptr::addr_of_mut!(SYNC_SERVER)};
+    let sync_len=if native_scope!=0{configured_server(sync_url)}else{0};
+    let sync_url=&sync_url[..sync_len];
+    let mut pairing = Pairing::new(native_scope);
     pairing.load_web_login(&mut home.cover);
     let mut server = ServerOverall::new();
-    if pairing.phase == PairPhase::Paired { server.load_cached(&mut home.cover); }
+    if pairing.phase == PairPhase::Paired { server.load_cached(&pairing,&mut home.cover); }
     let mut page = if pairing.phase == PairPhase::Paired { 0 } else { 1 };
     let mut settings = StatsSettings::load();
-    let upload_supported = history_supported();
+    let native_upload_supported = history_supported();
     let mut confirm_history_upload = false;
     let mut uploading_history = false;
     let mut history_message: &[u8] = b"";
@@ -412,13 +418,11 @@ pub extern "C" fn main() -> i32 {
     }
     let mut sleep_focus=settings.sleep_page.min(5);
     let mut capture_sleep = sleep_capture_supported && (1..=5).contains(&settings.sleep_page);
-    if sleep_capture_supported && sleep_account_changed(if pairing.phase==PairPhase::Paired{hist_hash(&pairing.access_token)}else{0}){
+    if sleep_capture_supported && sleep_account_changed(pairing.scope()){
         // Root wallpaper has no app-aware firmware routing. Reconcile on launch
         // before using a potentially stale account snapshot.
         let restored=sleep_publish(false,0,&mut home.cover);
-        server=ServerOverall::new();
-        pairing.web_valid=false;
-        clear_account_cache();
+        if !pairing.standard(){server=ServerOverall::new();pairing.web_valid=false;clear_account_cache();}
         if !restored{settings.save_failed=true;capture_sleep=false;}
     }
 
@@ -431,6 +435,7 @@ pub extern "C" fn main() -> i32 {
     let mut was_paired = pairing.phase == PairPhase::Paired;
     let mut confirm_disconnect = false;
     let mut disconnecting = false;
+    let mut standard_requested=false;
     let mut syncing_month = settings.auto_fetch &&
         pairing.phase == PairPhase::Paired && server.stale(dsn_time());
     let mut show_server_after_refresh = false;
@@ -447,6 +452,11 @@ pub extern "C" fn main() -> i32 {
     let mut calendar_offset = 0u32; // months before the current month
     loop {
         let paired = pairing.phase == PairPhase::Paired;
+        let standard=pairing.standard();
+        let mode=if standard{2}else if paired{1}else if native_scope!=0{3}else{0};
+        let upload_supported=native_upload_supported && !standard;
+        let server_calendar=paired && !standard;
+        if !settings_visible(settings_focus,sleep_capture_supported,upload_supported,mode,manage_books){settings_focus=settings_default(paired,upload_supported);}
         if paired && !was_paired {
             server = ServerOverall::new();
             // Initial account snapshot is part of successful pairing, independent of Auto Sync.
@@ -455,9 +465,10 @@ pub extern "C" fn main() -> i32 {
         }
         was_paired = paired;
         let first_page = if paired { 0 } else { 1 };
+        if page==6 && standard {page=7;}
         if page == 0 && first_page == 1 { page = 1; }
         if page == 7 && previous_page != 7 {
-            settings_focus = settings_default(paired, upload_supported);
+            settings_focus = if standard{2}else{settings_default(paired, upload_supported)};
         }
         if page!=5 {if previous_page==5 && manage_books {carousel.select(carousel.selected,&mut home.rec);carousel_record=true;} book_filter.ready=false;}
         previous_page = page;
@@ -495,7 +506,7 @@ pub extern "C" fn main() -> i32 {
             ui.network_dialog(6, if generating_web_login { b"Generating web login..." } else { b"Generate a web login?" },
                 if generating_web_login { b"Connecting to Wi-Fi. Please wait." } else { b"The reader will connect to Wi-Fi." }, generating_web_login,b"Continue");
         } else if confirm_month_sync {
-            ui.overall_sync_confirmation();
+            if standard_requested {ui.configured_confirmation(sync_url);}else if standard {ui.network_dialog(page,b"Refresh server statistics?",sync_url,false,b"Sync now");}else{ui.overall_sync_confirmation();}
         } else if syncing_month && page != 0 {
             ui.network_dialog(page, b"Syncing...", b"Connecting to Wi-Fi. Please wait.", true,b"Continue");
         } else if page == 0 {
@@ -503,9 +514,9 @@ pub extern "C" fn main() -> i32 {
             checkpoint(206);
             if !carousel_record {carousel.select(carousel.selected,&mut home.rec);carousel_record=true;}
             ui.overall_preview(carousel, &home.rec, &server,
-                               pairing.phase == PairPhase::Paired, syncing_month, &mut home.cover);
+                               pairing.phase == PairPhase::Paired, syncing_month, &mut home.cover,sync_url);
         } else if page == 7 {
-            ui.settings_page(&settings, &server, paired, settings_focus, sleep_capture_supported, upload_supported, history_message, history_refresh,manage_books);
+            ui.settings_page(&settings, &server, mode, settings_focus, sleep_capture_supported, upload_supported, history_message, history_refresh,manage_books,sync_url);
         } else if page == 6 {
             ui.sync_page(&pairing);
         } else if page <= 2 {
@@ -538,7 +549,7 @@ pub extern "C" fn main() -> i32 {
             // With no reliable RTC, the validated offline server snapshot can
             // supply the month for All Devices even if this reader has no dates.
             let mut calendar_base=if have_clock {st.end}else{0};
-            if page==4 && paired && calendar_all && !st.date_current &&
+            if page==4 && server_calendar && calendar_all && !st.date_current &&
                 cached_calendar(&pairing,&mut home.cover)!=0 {
                 calendar_base=calendar_base.max(le32(&home.cover,4));
             }
@@ -567,15 +578,15 @@ pub extern "C" fn main() -> i32 {
                         stock_calendar(first,count,&mut local_days,&mut home.cover);
                     }
                 }
-                let size=if paired && calendar_all {cached_calendar(&pairing,&mut home.cover)}else{0};
+                let size=if server_calendar && calendar_all {cached_calendar(&pairing,&mut home.cover)}else{0};
                 current_cover_loaded=false;
-                ui.calendar_page(&st,shown_year,shown_month,shown_day,paired && calendar_all,&home.cover[..size],&local_days);
+                ui.calendar_page(&st,shown_year,shown_month,shown_day,server_calendar && calendar_all,&home.cover[..size],&local_days);
             }else{
                 ui.extra_page(&st, page - 1, book_offset,book_selected, books_ready,&book_filter,&home.rec[..128], &mut home.cover);
             }
         }
         if capture {
-            let ok=sleep_publish(true,if paired{hist_hash(&pairing.access_token)}else{0},&mut home.cover);
+            let ok=sleep_publish(true,pairing.scope(),&mut home.cover);
             settings.save_failed=!ok;
             ui.sleep_render=false;
             page=restore_page;calendar_offset=restore_month;
@@ -617,6 +628,7 @@ pub extern "C" fn main() -> i32 {
             if !disconnect_failed {
                 server = ServerOverall::new();
                 page=7;
+                settings_focus=2;
                 capture_sleep = sleep_capture_supported && (1..=5).contains(&settings.sleep_page);
             }
             if disconnect_failed{history_message=b"Could not disconnect. Retry.";}
@@ -637,14 +649,21 @@ pub extern "C" fn main() -> i32 {
         if syncing_month {
             syncing_month = false;
             current_cover_loaded=false;
-            let refreshed = server.fetch(&pairing,&mut home.cover);
-            if refreshed {server.fetch_calendar(&pairing,&mut home.cover);}
+            history_message=b""; history_refresh=None;
+            let refreshed = if standard || standard_requested {
+                standard_requested=false;
+                match server.fetch_standard(&mut pairing,&mut home.cover){Ok(())=>{was_paired=true;true},Err(message)=>{history_message=message;false}}
+            }else{server.fetch(&pairing,&mut home.cover)};
+            if refreshed {server.fetch_calendar(&pairing,&mut home.cover);}else if history_message.is_empty(){history_message=b"Server refresh failed. Retry.";}
+            // Network handoff discards the host reading-history provider. Rebuild on demand before calendar/books.
+            book_filter.ready=false;
             if show_server_after_refresh {
                 show_server_after_refresh = false;
                 if refreshed { page = 0; }
                 else if page == 6 { pairing.message = b"Paired. Server refresh failed."; }
-                else if page == 7 {
-                    history_message = b"Server refresh failed. Retry.";
+                else {
+                    page=7;
+                    if history_message.is_empty(){history_message = b"Server refresh failed. Retry.";}
                     history_refresh = None;
                 }
             }
@@ -661,7 +680,7 @@ pub extern "C" fn main() -> i32 {
             }
             let e = dsn_wait_event();
             if book_error {
-                if ui.modal_decision(e,b"Continue")==0{continue;}
+                if ui.modal_decision(e,b"Continue",false)==0{continue;}
                 book_error=false;break;
             }
             if book_confirm && book_action!=4{
@@ -689,7 +708,7 @@ pub extern "C" fn main() -> i32 {
                 book_confirm=false;break;
             }
             if book_confirm {
-                let decision=ui.modal_decision(e,b"Continue");
+                let decision=ui.modal_decision(e,b"Continue",false);
                 if decision==0{continue;}
                 if decision==1{
                     let path=&home.cover[92..268];
@@ -729,7 +748,7 @@ pub extern "C" fn main() -> i32 {
                 confirm_auto_sync || confirm_web_login || confirm_month_sync {
                 let label=if confirm_disconnect {b"Disconnect".as_slice()}
                     else if confirm_month_sync {b"Sync now"}else{b"Continue"};
-                let decision=ui.modal_decision(e,label);
+                let decision=ui.modal_decision(e,label,confirm_month_sync && standard_requested);
                 if decision==0 {continue;}
                 if decision==1 {
                     if confirm_disconnect {disconnecting=true;}
@@ -748,6 +767,7 @@ pub extern "C" fn main() -> i32 {
                 confirm_auto_sync=false;
                 confirm_web_login=false;
                 confirm_month_sync=false;
+                if decision!=1 {standard_requested=false;}
                 break;
             }
             if page==7 && matches!(e&255,1|5){
@@ -757,8 +777,8 @@ pub extern "C" fn main() -> i32 {
                     if x<G+55 && y<13+ui.ls+ui.lt{return 0;}
                     row=255;
                     for r in SETTINGS_ORDER{
-                        if settings_visible(r,sleep_capture_supported,upload_supported,paired,manage_books)&&
-                            hit(x,y,ui.settings_bounds(r,sleep_capture_supported,upload_supported,paired,manage_books)){
+                        if settings_visible(r,sleep_capture_supported,upload_supported,mode,manage_books)&&
+                            hit(x,y,ui.settings_bounds(r,sleep_capture_supported,upload_supported,mode,manage_books)){
                             row=r;break;
                         }
                     }
@@ -769,7 +789,7 @@ pub extern "C" fn main() -> i32 {
                     1=>{sleep_focus=if settings.sleep_page==1&&!paired{2}else{settings.sleep_page.min(5)};choose_sleep=true;},
                     3=>confirm_history_upload=true,
                     2=>if paired{confirm_month_sync=true;}else{page=6;confirm_pairing=true;},
-                    4=>{page=6;if !pairing.web_login_available(){confirm_web_login=true;}},
+                    4=>if paired && !standard{page=6;if !pairing.web_login_available(){confirm_web_login=true;}}else if mode==3{standard_requested=true;confirm_month_sync=true;},
                     5=>confirm_disconnect=true,
                     6=>{page=5;book_filter.hidden=true;book_filter.ready=false;book_offset=0;book_selected=0;},
                     _=>{}
@@ -793,7 +813,7 @@ pub extern "C" fn main() -> i32 {
                 break;
             }
             match e & 0xff {
-                1 if page == 4 && paired => {calendar_all=!calendar_all;calendar_offset=0;break;}
+                1 if page == 4 && server_calendar => {calendar_all=!calendar_all;calendar_offset=0;break;}
                 1 if page == 0 => {
                     if let Some(book) = carousel.current(&home.rec) { dsn_open_book(book.field(&home.rec,0)); }
                 }
@@ -829,11 +849,11 @@ pub extern "C" fn main() -> i32 {
                     let forward = matches!(kind,4|7|9);
                     let front = matches!(kind,3|4) && e & SIDE_KEY == 0;
                     if front && page == 7 {
-                        settings_focus = settings_step(settings_focus,forward,sleep_capture_supported,upload_supported,paired,manage_books);
-                    } else if page == 4 && (have_clock || (paired && calendar_all)) &&
+                        settings_focus = settings_step(settings_focus,forward,sleep_capture_supported,upload_supported,mode,manage_books);
+                    } else if page == 4 && (have_clock || (server_calendar && calendar_all)) &&
                         (front || (matches!(kind,9|10) && hit(((e>>8)&0xfff) as i32,((e>>20)&0xfff) as i32,ui.calendar_bounds()))) {
                         let newer=forward; // Left swipe and physical Next advance toward the current month.
-                        if newer && calendar_offset==0 && !front{page=5;}
+                        if newer && calendar_offset==0{page=5;}
                         else{calendar_offset=if newer{calendar_offset.saturating_sub(1)}else{(calendar_offset+1).min(11)};}
                     } else if page==5 && front && ui.rich_books && st.native_stats && book_filter.count(st.book_count)>0 {
                         book_selected=if forward{(book_selected+1).min(book_filter.count(st.book_count)-1)}else{book_selected.saturating_sub(1)};
@@ -882,7 +902,7 @@ pub extern "C" fn main() -> i32 {
                         }
                     } else if page == 4 && hit(x,y,ui.calendar_bounds()) {
                         let top=ui.calendar_bounds().1+ui.lb+5;
-                        if paired && y>=top && y<top+ui.ls {
+                        if server_calendar && y>=top && y<top+ui.ls {
                             calendar_all=!calendar_all;calendar_offset=0;
                             break;
                         }

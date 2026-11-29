@@ -135,6 +135,7 @@ class CrosspointServices : public dessen::Services {
  private:
   static constexpr size_t MAX_SHARED_CREDENTIAL_SIZE = 4096;
   void cleanupDownload();
+  int kosyncAccount(uint8_t* out, uint32_t cap);
   enum class Op : uint8_t { None, Net, Fetch, Keygen, TextInput, WifiStart, WifiConnecting, ReadingStats };
 
   static int resolve(const char* path, uint32_t maxLen = 255);  // validates an app path (already the SD path)
@@ -159,6 +160,7 @@ class CrosspointServices : public dessen::Services {
   bool done_ = false;
   int result_ = 0;
   std::string head_, url_, dest_, prompt_;
+  uint8_t kosyncScope_[8]{};
   const uint8_t* body_ = nullptr;
   uint32_t bodySize_ = 0;
   uint8_t* out_ = nullptr;  // net resp / keygen pub / text buffer

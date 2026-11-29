@@ -41,6 +41,9 @@
 #include <string_view>
 
 #include "DessenReadingStats.h"
+#include "DessenKosyncPolicy.h"
+#include <KOReaderCredentialStore.h>
+#include <KOReaderSyncClient.h>
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
 #include "components/UITheme.h"
@@ -1125,13 +1128,45 @@ int CrosspointServices::wifiConnectStart() {
   return dessen::kPending;
 }
 
+int CrosspointServices::kosyncAccount(uint8_t* out, uint32_t cap) {
+  if (!permissions_.allowsKosyncRead()) return DSN_ERR_DENIED;
+  const auto base = KOREADER_STORE.getBaseUrl();
+  if (!KOREADER_STORE.hasCredentials() || !DessenPermissions::validKosyncBase(base)) return DSN_ERR_UNAVAILABLE;
+  if (!out || cap < 8) return DSN_ERR_TOO_BIG;
+  uint8_t secret[32];
+  if (!crypto_ || !deviceSecret(secret)) return DSN_ERR_UNAVAILABLE;
+  // App-scoped opaque account identity, not an authentication credential.
+  std::string identity(reinterpret_cast<const char*>(secret), sizeof(secret));
+  identity += appName_; identity.push_back('\0');
+  identity += base; identity.push_back('\0');
+  identity += KOREADER_STORE.getUsername();
+  uint8_t digest[32];
+  crypto_->sha256(reinterpret_cast<const uint8_t*>(identity.data()), identity.size(), digest);
+  memcpy(out, digest, 8);
+  out[0] |= 1;
+  return 8;
+}
+
 int CrosspointServices::netStart(const char* head, const uint8_t* body, uint32_t bn, uint8_t* resp, uint32_t cap) {
   const std::string_view request(head ? head : "");
   const size_t space = request.find(' ');
   const size_t end = request.find_first_of("\r\n");
-  if (space == request.npos ||
-      !permissions_.allowsUrl(request.substr(space + 1, end == request.npos ? end : end - space - 1)))
+  if (request.starts_with(dessenKosync::PREFIX)) {
+    if (!permissions_.allowsKosyncRead() || !dessenKosync::requestAllowed(request, bn)) return DSN_ERR_DENIED;
+    if (request == dessenKosync::ACCOUNT) return kosyncAccount(resp, cap);
+    if (request == dessenKosync::SERVER) {
+      const auto base = KOREADER_STORE.getBaseUrl();
+      if (!KOREADER_STORE.hasCredentials() || !DessenPermissions::validKosyncBase(base)) return DSN_ERR_UNAVAILABLE;
+      if (!resp || base.size() > cap) return DSN_ERR_TOO_BIG;
+      memcpy(resp, base.data(), base.size());
+      return static_cast<int>(base.size());
+    }
+    const int ready = kosyncAccount(kosyncScope_, sizeof(kosyncScope_));
+    if (ready != 8) return ready;
+  } else if (space == request.npos ||
+      !permissions_.allowsUrl(request.substr(space + 1, end == request.npos ? end : end - space - 1))) {
     return DSN_ERR_UNAVAILABLE;
+  }
   if (bn > 8192 || cap > 32768) return DSN_ERR_TOO_BIG;
   readingStats_.reset();
   networkCancelled_.store(false, std::memory_order_relaxed);
@@ -1247,15 +1282,16 @@ bool CrosspointServices::exportNetworkRequest(std::unique_ptr<uint8_t[]>& data, 
   const bool net = pending_ == Op::Net;
   if (!net && pending_ != Op::Fetch) return false;
   const auto& first = net ? head_ : url_;
-  const uint32_t a = first.size(), b = net ? bodySize_ : dest_.size();
+  const bool configuredSync = net && std::string_view(first).starts_with(dessenKosync::PREFIX);
+  const uint32_t a = first.size(), b = configuredSync ? sizeof(kosyncScope_) : net ? bodySize_ : dest_.size();
   if (!a || a > 1024 || b > (net ? 8192u : 255u)) return false;
-  const uint32_t fields[] = {net ? 1u : 2u, a, b, net ? outOffset_ : 0u, net ? outCap_ : 0u};
+  const uint32_t fields[] = {configuredSync ? 3u : net ? 1u : 2u, a, b, net ? outOffset_ : 0u, net ? outCap_ : 0u};
   size = sizeof(fields) + a + b;
   data = makeUniqueNoThrow<uint8_t[]>(size);
   if (!data) return false;
   memcpy(data.get(), fields, sizeof(fields));
   memcpy(data.get() + sizeof(fields), first.data(), a);
-  if (b) memcpy(data.get() + sizeof(fields) + a, net ? body_ : reinterpret_cast<const uint8_t*>(dest_.data()), b);
+  if (b) memcpy(data.get() + sizeof(fields) + a, configuredSync ? kosyncScope_ : net ? body_ : reinterpret_cast<const uint8_t*>(dest_.data()), b);
   return true;
 }
 
@@ -1264,19 +1300,29 @@ bool CrosspointServices::importNetworkRequest(const uint8_t* data, uint32_t size
   if (!data || size < sizeof(fields) || size > MAX_NETWORK_REQUEST || !permissions_.allowsHandoff()) return false;
   memcpy(fields, data, sizeof(fields));
   const uint32_t kind = fields[0], a = fields[1], b = fields[2], offset = fields[3], cap = fields[4];
-  if ((kind != 1 && kind != 2) || !a || a > 1024 || b > (kind == 1 ? 8192u : 255u) || size != sizeof(fields) + a + b ||
+  if ((kind != 1 && kind != 2 && kind != 3) || !a || a > 1024 || b > (kind == 1 ? 8192u : 255u) || size != sizeof(fields) + a + b ||
       memchr(data + sizeof(fields), 0, a))
     return false;
   const std::string first(reinterpret_cast<const char*>(data + sizeof(fields)), a);
   const uint8_t* second = data + sizeof(fields) + a;
-  if (kind == 1) {
+  if (kind == 1 || kind == 3) {
     if (cap < 4 || cap > 32768 || offset > guestSize || cap > guestSize - offset) return false;
-    if (b) {
-      detachedBody_ = makeUniqueNoThrow<uint8_t[]>(b);
-      if (!detachedBody_) return false;
-      memcpy(detachedBody_.get(), second, b);
+    if (kind == 3) {
+      uint8_t scope[8];
+      if (b != sizeof(scope) || !std::string_view(first).starts_with(dessenKosync::PREFIX) ||
+          (first == dessenKosync::ACCOUNT || first == dessenKosync::SERVER) || kosyncAccount(scope, sizeof(scope)) != 8 ||
+          memcmp(scope, second, sizeof(scope))) return false;
+      if (netStart(first.c_str(), nullptr, 0, nullptr, cap) != dessen::kPending ||
+          memcmp(kosyncScope_, second, sizeof(scope))) return false;
+    } else {
+      if (std::string_view(first).starts_with(dessenKosync::PREFIX)) return false;
+      if (b) {
+        detachedBody_ = makeUniqueNoThrow<uint8_t[]>(b);
+        if (!detachedBody_) return false;
+        memcpy(detachedBody_.get(), second, b);
+      }
+      if (netStart(first.c_str(), detachedBody_.get(), b, nullptr, cap) != dessen::kPending) return false;
     }
-    if (netStart(first.c_str(), detachedBody_.get(), b, nullptr, cap) != dessen::kPending) return false;
     outOffset_ = offset;
   } else {
     if (!b || offset || cap || memchr(second, 0, b)) return false;
@@ -1457,9 +1503,31 @@ bool CrosspointServices::serviceAsyncWork() {
       }
       if (result_ < 0) break;
 
+      // Resolve the virtual target only now, after any VM suspension/reboot.
+      // The serialized request contains only a relative route, never auth headers.
+      const bool configuredSync = request.starts_with(dessenKosync::PREFIX);
+      std::string configuredUrl;
+      if (configuredSync) {
+        if (!permissions_.allowsKosyncRead() || !dessenKosync::requestAllowed(request, bodySize_) ||
+            !KOREADER_STORE.hasCredentials()) { result_ = DSN_ERR_DENIED; break; }
+        uint8_t scope[8];
+        if (kosyncAccount(scope, sizeof(scope)) != 8 || memcmp(scope, kosyncScope_, sizeof(scope))) {
+          result_ = DSN_ERR_DENIED; break;
+        }
+        const auto base = KOREADER_STORE.getBaseUrl();
+        if (!DessenPermissions::validKosyncBase(base)) { result_ = DSN_ERR_UNAVAILABLE; break; }
+        configuredUrl = base + std::string(request.substr(dessenKosync::PREFIX.size()));
+        url = configuredUrl;
+        const auto& user = KOREADER_STORE.getUsername();
+        if (user.empty() || std::any_of(user.begin(), user.end(), [](unsigned char c) { return c < 32 || c == 127; })) {
+          result_ = DSN_ERR_INVALID; break;
+        }
+        // Credentials and custom proxy headers are applied only inside the native client.
+      }
+
       // The installation manifest must explicitly allow physical identity
       // disclosure to its HTTPS origins. dsn_device_id stays app-scoped.
-      if (permissions_.allowsDeviceIdentity(url)) {
+      if (!configuredSync && permissions_.allowsDeviceIdentity(url)) {
         readerHardwareIdentity::Id id;
         if (readerHardwareIdentity::read(id)) {
           if (headers.size() > 13) {
@@ -1488,9 +1556,12 @@ bool CrosspointServices::serviceAsyncWork() {
       LOG_INF("DSN", "HTTP start: free=%u max_block=%u", static_cast<unsigned>(ESP.getFreeHeap()),
               static_cast<unsigned>(ESP.getMaxAllocHeap()));
       BoundedOutput response(outCap_ - 4);
-      const int status = HttpDownloader::request(
-          method.c_str(), std::string(url), headers, body_, bodySize_,
-          [&](const uint8_t* bytes, size_t len) { return response.append(bytes, len); }, &networkCancelled_);
+      const auto onData = [&](const uint8_t* bytes, size_t len) { return response.append(bytes, len); };
+      const int status = configuredSync
+          ? KOReaderSyncClient::readResource(std::string(request.substr(dessenKosync::PREFIX.size())), onData,
+                                           [&] { return networkCancelled_.load(std::memory_order_relaxed); })
+          : HttpDownloader::request(method.c_str(), std::string(url), headers, body_, bodySize_, onData,
+                                    &networkCancelled_);
       LOG_INF("DSN", "HTTP finished: status=%d output_error=%d", status, response.error);
       if (status == 0) {
         result_ = response.error ? response.error : DSN_ERR_IO;

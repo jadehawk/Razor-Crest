@@ -2,7 +2,7 @@
   "id": "reading-statistics",
   "title": "Reading Statistics",
   "description": "Reading statistics, device-code pairing and optional server refresh",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "permissions": {
     "filesystem": {
       "app_directory": ["read", "write", "delete", "list"],
@@ -21,6 +21,7 @@
   },
   "optional_permissions": {
     "device_identity": true,
-    "history_identity": true
+    "history_identity": true,
+    "kosync_read": true
   }
 }

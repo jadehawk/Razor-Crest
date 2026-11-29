@@ -4,6 +4,7 @@
 #include <string>
 
 #include "../src/activities/plugins/DessenPermissions.h"
+#include "../src/activities/plugins/DessenKosyncPolicy.h"
 
 int main(int argc, char** argv) {
   using Access = DessenPermissions::Access;
@@ -92,6 +93,40 @@ int main(int argc, char** argv) {
       localHistory.parse(R"({"permissions":{},"optional_permissions":{"history_identity":false}})", "/plugins/reader"));
   localHistory.authorize();
   assert(!localHistory.allowsHistoryIdentity());
+  DessenPermissions sync;
+  assert(sync.parse(R"({"permissions":{"network":{"origins":[],"handoff":true}},"optional_permissions":{"kosync_read":true}})", "/plugins/reader"));
+  assert(!sync.allowsKosyncRead());
+  sync.authorize();
+  assert(sync.allowsKosyncRead() && sync.allowsHandoff());
+  assert(!sync.allowsUrl("https://any.example/a"));
+  assert(!sync.allows("/.crosspoint/koreader.json", Access::Read));
+  assert(!sync.allowsDeviceIdentity("https://any.example/a"));
+  assert(sync.parse(R"({"permissions":{}})", "/plugins/reader"));
+  sync.authorize();
+  assert(!sync.allowsKosyncRead());
+  assert(!sync.parse(R"({"permissions":{},"optional_permissions":{"kosync_read":"true"}})", "/plugins/reader"));
+  assert(DessenPermissions::validKosyncBase("https://sync.example:8443/kosync"));
+  assert(DessenPermissions::validKosyncBase("http://sync.example:8080/kosync"));
+  assert(DessenPermissions::validKosyncBase("http://192.168.1.2:8080"));
+  for (auto url : {"ftp://sync.example", "https://sync.example?u=x", "https://sync.example#x",
+                   "https://user@sync.example", "https://sync.example/../a", "https://sync.example/%2f"}) {
+    assert(!DessenPermissions::validKosyncBase(url));
+  }
+  for (auto request : {"GET kosync:account", "GET kosync:server", "GET kosync:/api/v1/stats/overview?tz=-300&days=365",
+                       "GET kosync:/api/v1/stats/summary", "GET kosync:/api/v1/stats/books/abcdef123456"}) {
+    assert(dessenKosync::requestAllowed(request, 0));
+    assert(!dessenKosync::requestAllowed(request, 1));
+  }
+  for (auto request : {"POST kosync:/api/v1/stats/overview", "GET kosync://evil.example/a",
+                       "GET kosync:https://evil.example/a", "GET kosync:/api/v1/account",
+                       "GET kosync:/api/v1/stats/overview/../account", "GET kosync:/api/v1/stats/overview%2f",
+                       "GET kosync:/api/v1/stats/overview?tz=0&tz=1",
+                       "GET kosync:/api/v1/stats/overview?days=0&",
+                       "GET kosync:/api/v1/stats/overview?url=https://evil.example",
+                       "GET kosync:/api/v1/stats/overview\nHost: evil.example",
+                       "GET kosync:/api/v1/stats/books/abc/extra"}) {
+    assert(!dessenKosync::requestAllowed(request, 0));
+  }
   assert(p.allowsUrl("https://EXAMPLE.COM:443/a"));
   for (auto url :
        {"http://example.com/", "https://example.com.evil/", "https://example.com@evil/", "https://evil@example.com/",

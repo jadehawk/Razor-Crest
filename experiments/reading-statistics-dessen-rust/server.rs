@@ -13,6 +13,7 @@ fn json_u32(json: &[u8], name: &[u8]) -> Option<u32> {
 
 struct ServerOverall {
     calendar_supported: bool,
+    standard: bool,
     attempted: bool,
     attempts: u8,
     available: bool,
@@ -27,29 +28,51 @@ struct ServerOverall {
     page_turns: u32,
     best_day_seconds: u32,
     daily_average_seconds: u32,
+    longest_streak: u32,
+    today_seconds: u32,
 }
 impl ServerOverall {
     fn new() -> Self {
-        Self { calendar_supported: false, attempted: false, attempts: 0, available: false, last_synced: 0, icon_revealed: false, total_seconds: 0, month_seconds: 0,
+        Self { calendar_supported: false, standard:false, attempted: false, attempts: 0, available: false, last_synced: 0, icon_revealed: false, total_seconds: 0, month_seconds: 0,
             month_active_days: 0, current_streak: 0, books: 0, sessions: 0,
-            page_turns: 0, best_day_seconds: 0, daily_average_seconds: 0 }
+            page_turns: 0, best_day_seconds: 0, daily_average_seconds: 0, longest_streak:MISSING_STAT, today_seconds:MISSING_STAT }
     }
     fn stale(&self, now: u32) -> bool {
         !self.available || (now >= 946_684_800 &&
             (self.last_synced < 946_684_800 || now.saturating_sub(self.last_synced) >= 86_400))
     }
     #[inline(never)]
-    fn load_cached(&mut self, response: &mut [u8]) {
+    fn load_cached(&mut self, pairing:&Pairing, response: &mut [u8]) {
+        self.standard=pairing.standard();
         self.attempted = true;
         self.available = false;
         let response = &mut response[..640];
         let mut path = [0u8; 192];
         let n = dsn_fs_app_dir(&mut path);
-        if n <= 0 || n as usize + STATS_CACHE_FILE.len() > path.len() { return; }
+        let file=if self.standard{STANDARD_CACHE_FILE}else{STATS_CACHE_FILE};
+        if n <= 0 || n as usize + file.len() > path.len() { return; }
         let end = n as usize;
-        path[end..end + STATS_CACHE_FILE.len()].copy_from_slice(STATS_CACHE_FILE);
-        let size = dsn_fs_read(&path[..end + STATS_CACHE_FILE.len()], response);
-        if size > 0 && size as usize <= response.len() { self.parse_overview(&response[..size as usize]); }
+        path[end..end + file.len()].copy_from_slice(file);
+        let size = dsn_fs_read(&path[..end + file.len()], response);
+        if size > 0 && size as usize <= response.len() {
+            let data=&response[..size as usize];
+            if self.standard {
+                if standard_cache_scope(data)==Some(pairing.standard_scope){
+                    self.total_seconds=le32(data,12);
+                    self.month_seconds=le32(data,16);
+                    self.month_active_days=le32(data,20);
+                    self.current_streak=le32(data,24);
+                    self.books=le32(data,28);
+                    self.sessions=le32(data,32);
+                    self.last_synced=le32(data,36);
+                    if data.len()==STANDARD_CACHE_BYTES{
+                        self.longest_streak=le32(data,40);
+                        self.today_seconds=le32(data,44);
+                    }
+                    self.available=true;
+                }
+            }else{self.parse_overview(data);}
+        }
     }
 
     fn parse_overview(&mut self, payload: &[u8]) {
@@ -115,7 +138,7 @@ impl ServerOverall {
 
     #[inline(never)]
     fn fetch_calendar(&self, pairing:&Pairing, scratch:&mut [u8]) {
-        if !self.calendar_supported {return;}
+        if pairing.standard() || !self.calendar_supported {return;}
         if pairing.authorized(CALENDAR_HEAD,scratch,false)!=Ok(CALENDAR_BYTES) ||
             !valid_calendar(&scratch[..CALENDAR_BYTES]) {return;}
         scratch[CALENDAR_BYTES..CALENDAR_BYTES+8].copy_from_slice(&hist_hash(&pairing.access_token).to_le_bytes());
@@ -146,6 +169,7 @@ fn valid_calendar(data:&[u8])->bool {
 
 #[inline(never)]
 fn cached_calendar(pairing:&Pairing,scratch:&mut [u8])->usize {
+    if pairing.standard(){return 0;}
     let mut path=[0u8;192];
     let n=StatsSettings::path(&mut path,CALENDAR_CACHE_FILE);
     if n==0 || dsn_fs_read(&path[..n],&mut scratch[..CALENDAR_BYTES+16])!=(CALENDAR_BYTES+16) as i32 {return 0;}

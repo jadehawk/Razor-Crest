@@ -34,7 +34,7 @@ def main(host, app):
             assert secret.exists() and all(c.exists() for c in caches)
             confirmed = run(host, app, root, keys=prefix + (b"Y" if touch else b"c"), touch=touch, portrait=portrait)
             assert "Disconnecting reader..." in confirmed and "Please wait." in confirmed
-            assert confirmed.index("Disconnecting reader...") < confirmed.index("Server: Not paired")
+            assert confirmed.index("Disconnecting reader...") < confirmed.index("Not connected")
             assert not secret.exists() and not any(c.exists() for c in caches)
             assert stats.read_bytes() == b"local reading statistics"
             assert history.read_bytes()==b"local history"

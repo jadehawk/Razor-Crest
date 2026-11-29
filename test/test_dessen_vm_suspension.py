@@ -80,6 +80,16 @@ class SuspensionTests(unittest.TestCase):
         self.assertIn("cancelFlag->load", transport)
         self.assertIn("millis() - started >= 60000", transport)
 
+    def test_navigation_release_survives_running_redraw(self):
+        loop = APP.split("void DessenAppActivity::loop()",1)[1].split("void DessenAppActivity::render(",1)[0]
+        render = APP.split("void DessenAppActivity::render(",1)[1]
+        self.assertIn("state == dessen::State::Waiting || state == dessen::State::Running",loop)
+        self.assertIn("!hasEvent(pendingInput)",loop)
+        self.assertIn("const bool waitingForInput = host.state() == dessen::State::Waiting",render)
+        self.assertIn("if (waitingForInput) {",render)
+        self.assertLess(render.index("host.step("),render.index("if (waitingForInput) {"))
+        self.assertIn("pendingInput = fui::InputSnapshot{}",loop.split("if (state == dessen::State::Busy)",1)[1].split("if (services->wantsKeyboard())",1)[0])
+
     def test_interrupted_staging_is_owned_and_cleaned(self):
         self.assertIn("cleanupDessenTemporaryFiles()", APP)
         self.assertIn('"/.crosspoint/dsn-write.tmp"', APP)
