@@ -106,7 +106,7 @@ for thickness in range(1, 5):
 # The list and toolbar More panels share this menu builder. Both can open the
 # same decorators subpage; existing Text Settings remains a distinct shortcut.
 assert "DECORATORS," in menu_h
-assert "MAX_MENU_ITEMS = 20" in menu_h
+assert "MAX_MENU_ITEMS = 22" in menu_h
 assert "items.push_back({MenuAction::DECORATORS, StrId::STR_DECORATORS})" in menu_cpp
 assert "case EpubReaderMenuActivity::MenuAction::DECORATORS:" in reader
 assert "makeUniqueNoThrow<PaperGuidesActivity>" in reader

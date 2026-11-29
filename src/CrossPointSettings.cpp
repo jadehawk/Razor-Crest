@@ -89,6 +89,26 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   };
   forEachBaseSetting(visit);
 
+  const auto& bar = readerStatusBar;
+  auto barJson = doc["readerStatusBar"].to<JsonObject>();
+  auto positions = barJson["positions"].to<JsonArray>();
+  for (auto pos : bar.positions) positions.add(static_cast<uint8_t>(pos));
+  barJson["enabled"] = bar.enabled;
+  barJson["bookOffset"] = bar.bookProgress.offset;
+  barJson["chapterOffset"] = bar.chapterProgress.offset;
+  barJson["topText"] = bar.topText;
+  barJson["bottomText"] = bar.bottomText;
+  barJson["bookEdge"] = static_cast<uint8_t>(bar.bookProgress.edge);
+  barJson["chapterEdge"] = static_cast<uint8_t>(bar.chapterProgress.edge);
+  barJson["bookThickness"] = bar.bookProgress.thickness;
+  barJson["chapterThickness"] = bar.chapterProgress.thickness;
+  barJson["chapterMarkers"] = bar.chapterMarkers;
+  barJson["chapterMarkerWidth"] = bar.chapterMarkerWidth;
+  barJson["fontSize"] = bar.fontSize;
+  barJson["separator"] = static_cast<uint8_t>(bar.separator);
+  barJson["titleOverflow"] = static_cast<uint8_t>(bar.titleOverflow);
+  barJson["preset"] = static_cast<uint8_t>(bar.preset);
+
   // Front button remap — managed by RemapFrontButtons sub-activity, not in SettingsList.
   doc["continueReadingBookLimit"] = continueReadingBookLimit;
   doc["autoRotate"] = autoRotate;
@@ -204,6 +224,48 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
     }
   };
   forEachBaseSetting(visit);
+
+  using namespace reader_status_bar;
+  auto& bar = readerStatusBar;
+  const auto barJson = doc["readerStatusBar"];
+  if (barJson.is<JsonObjectConst>()) {
+    bar = presetConfig(Preset::Classic);
+    const auto positions = barJson["positions"].as<JsonArrayConst>();
+    for (int i = 0; i < itemCount; ++i) {
+      bar.positions[i] = static_cast<Position>(positions[i] | static_cast<uint8_t>(bar.positions[i]));
+    }
+    bar.enabled = barJson["enabled"] | true;
+    bar.bookProgress.offset = std::clamp(barJson["bookOffset"] | 0, -maxProgressOffset, maxProgressOffset);
+    bar.chapterProgress.offset = std::clamp(barJson["chapterOffset"] | 0, -maxProgressOffset, maxProgressOffset);
+    bar.topText = barJson["topText"] | bar.topText;
+    bar.bottomText = barJson["bottomText"] | bar.bottomText;
+    bar.bookProgress.edge = static_cast<Edge>(barJson["bookEdge"] | uint8_t{0});
+    bar.chapterProgress.edge = static_cast<Edge>(barJson["chapterEdge"] | uint8_t{0});
+    bar.bookProgress.thickness = barJson["bookThickness"] | uint8_t{1};
+    bar.chapterProgress.thickness = barJson["chapterThickness"] | uint8_t{1};
+    bar.chapterMarkers = barJson["chapterMarkers"] | false;
+    bar.chapterMarkerWidth = std::clamp(barJson["chapterMarkerWidth"] | 1, 1, int{maxChapterMarkerWidth});
+    bar.fontSize = barJson["fontSize"] | uint8_t{0};
+    bar.separator = static_cast<Separator>(barJson["separator"] | uint8_t{0});
+    bar.titleOverflow = static_cast<TitleOverflow>(barJson["titleOverflow"] | uint8_t{0});
+    bar.preset = static_cast<Preset>(barJson["preset"] | static_cast<uint8_t>(Preset::Custom));
+  } else {
+    bar = presetConfig(Preset::Classic);
+    bar.set(Item::Battery, statusBarBattery ? Position::BottomLeft : Position::Off);
+    bar.set(Item::Clock, statusBarClock == STATUS_BAR_CLOCK_LEFT    ? Position::BottomLeft
+                         : statusBarClock == STATUS_BAR_CLOCK_RIGHT ? Position::BottomRight
+                                                                    : Position::Off);
+    bar.set(Item::BookTitle, statusBarTitle == BOOK_TITLE ? Position::BottomCenter : Position::Off);
+    bar.set(Item::ChapterTitle, statusBarTitle == CHAPTER_TITLE ? Position::BottomCenter : Position::Off);
+    bar.set(Item::PageNumbers, statusBarChapterPageCount ? Position::BottomRight : Position::Off);
+    bar.set(Item::BookPercent, statusBarBookProgressPercentage ? Position::BottomRight : Position::Off);
+    bar.bookProgress.edge = statusBarProgressBar == BOOK_PROGRESS ? Edge::Bottom : Edge::Off;
+    bar.chapterProgress.edge = statusBarProgressBar == CHAPTER_PROGRESS ? Edge::Bottom : Edge::Off;
+    bar.bookProgress.thickness = bar.chapterProgress.thickness = statusBarProgressBarThickness;
+    if (doc["statusBarChapterPageCount"].is<uint8_t>()) bar.preset = Preset::Custom;
+    needsResave = true;
+  }
+  sanitize(bar);
 
   autoRotate = clamp(doc["autoRotate"] | static_cast<uint8_t>(0), 2, 0);
 
@@ -359,22 +421,6 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   LOG_DBG("CPS", "Settings loaded from file");
 
   return true;
-}
-
-CrossPointSettings::StatusBarSpec CrossPointSettings::statusBarSpec() const {
-  StatusBarSpec spec;
-  spec.showChapterPageCount = statusBarChapterPageCount != 0;
-  spec.showBookProgressPercent = statusBarBookProgressPercentage != 0;
-  spec.titleMode = statusBarTitle;
-  spec.showBattery = statusBarBattery != 0;
-  spec.showBatteryPercent = hideBatteryPercentage == HIDE_NEVER;
-  spec.clockMode = statusBarClock;
-  spec.clock12h = clockFormat == 1;
-  spec.progressBarMode = statusBarProgressBar;
-  spec.progressBarHeightPx =
-      statusBarProgressBar != HIDE_PROGRESS ? static_cast<uint8_t>((statusBarProgressBarThickness + 1) * 2) : 0;
-  spec.xtcMode = xtcStatusBarMode;
-  return spec;
 }
 
 ReaderRenderSpec CrossPointSettings::readerRenderSpec(const uint16_t viewportWidth,

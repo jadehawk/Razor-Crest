@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "components/ReaderStatusBar.h"
+
 class Bitmap;
 class GfxRenderer;
 struct RecentBook;
@@ -297,10 +299,10 @@ class BaseTheme {
   static void drawSelectionActions(const GfxRenderer& renderer, Rect rect, int count = 3, int firstAction = 0);
   virtual Rect drawPopup(const GfxRenderer& renderer, const char* message) const;
   virtual void fillPopupProgress(const GfxRenderer& renderer, const Rect& layout, const int progress) const;
-  static void drawStatusBar(GfxRenderer& renderer, const float bookProgress, const int currentPage, const int pageCount,
-                            std::string title, const int paddingBottom = 0, const int textYOffset = 0,
-                            const bool fillMargin = true, const bool isPageBookmarked = false,
-                            const bool pageCountEstimated = false);
+  static int readerStatusBarHeight(const GfxRenderer& renderer, const reader_status_bar::Config& config,
+                                   reader_status_bar::Edge edge, bool hasChapters);
+  static void drawReaderStatusBar(GfxRenderer& renderer, const reader_status_bar::Config& config,
+                                  const reader_status_bar::Data& data, Rect area, bool clearBackground = false);
   static void drawHelpText(const GfxRenderer& renderer, Rect rect, const char* label);
   virtual void drawTextField(const GfxRenderer& renderer, Rect rect, const int textWidth, bool cursorMode = false,
                              int contentStartX = 0, int contentWidth = 0) const;

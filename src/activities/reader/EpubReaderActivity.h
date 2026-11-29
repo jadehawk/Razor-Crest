@@ -1,5 +1,4 @@
 #pragma once
-
 #include <Epub.h>
 #include <Epub/FootnoteEntry.h>
 #include <Epub/PageLink.h>
@@ -20,6 +19,7 @@
 #include "ReaderActivity.h"
 #include "ReaderToolbarUi.h"
 #include "components/OptionPopup.h"
+#include "components/ReaderStatusBar.h"
 
 class EpubReaderActivity final : public ReaderActivity {
 #ifdef BOARD_HAS_PSRAM
@@ -142,6 +142,17 @@ class EpubReaderActivity final : public ReaderActivity {
   // Chapter title shown in the status bar, cached per spine item.
   mutable int statusTitleSpine = -1;
   mutable std::string statusTitle;
+  mutable int statusChapterNumber = 0;
+  mutable int statusChapterCount = 0;
+  mutable int statusParagraphSpine = -1;
+  mutable int statusParagraphPage = -1;
+  mutable int statusParagraphPages = -1;
+  mutable int statusParagraphTotalPages = -1;
+  mutable bool statusMarksLoaded = false;
+  mutable uint8_t statusMarkCount = 0;
+  mutable uint16_t statusChapterMarks[64]{};
+  reader_status_bar::Config activeStatusBar() const;
+  void ensureStatusMarks(const reader_status_bar::Config& config);
 
   static constexpr int BUILD_PAGES_PER_CHUNK = 8;
   static constexpr int BACKGROUND_BUILD_PAGES_PER_TICK = 2;

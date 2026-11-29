@@ -156,6 +156,7 @@ class Section {
 
   // Look up the synthetic paragraph index for the given rendered page.
   std::optional<uint16_t> getParagraphIndexForPage(uint16_t page) const;
+  std::optional<uint16_t> getParagraphPagesLeft(uint16_t page) const;
 
   // Exact zero-based visible Unicode-codepoint offset where a rendered page
   // starts. Available from both an active build and finalized/partial caches.

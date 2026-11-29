@@ -10,6 +10,7 @@
 
 #include <cstdint>
 
+#include "components/ReaderStatusBar.h"
 #include "util/HomeButtonInput.h"
 #include "util/PowerButtonInput.h"
 
@@ -69,6 +70,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     XTC_STATUS_BAR_HIDE = 0,
     XTC_STATUS_BAR_BOTTOM = 1,
     XTC_STATUS_BAR_TOP = 2,
+    XTC_STATUS_BAR_BOTH = 3,
     XTC_STATUS_BAR_MODE_COUNT
   };
 
@@ -296,6 +298,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t xtcStatusBarMode = XTC_STATUS_BAR_HIDE;
   // Clock display in status bar (any board whose RTC probe succeeds)
   uint8_t statusBarClock = STATUS_BAR_CLOCK_HIDE;
+  reader_status_bar::Config readerStatusBar = reader_status_bar::presetConfig(reader_status_bar::Preset::Classic);
   // LEGACY, kept for migration only: quarter-hour UTC offset biased by 48
   // (48 = UTC+0). Superseded by clockTimezone; read once by
   // timezones::activeIndex() when clockTimezone is unset.
@@ -542,43 +545,10 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // offering a size nothing renders at. Both fields are persisted in one write.
   void clearSdFontFamily();
 
-  // Resolved status-bar composition. Consumers read the spec; only settings
-  // editors read the raw fields.
-  //
-  // Deliberately NOT built under storeMutex: every field it reads is a single
-  // byte, so a concurrent settings write can never produce a corrupt value —
-  // only a snapshot mixing pre- and post-change fields. That costs at most one
-  // e-ink frame drawn with a mixed status bar, which self-corrects on the next
-  // refresh. Locking here would instead put a mutex on the render path and
-  // stall it behind the SD write inside saveToFile(). Don't add one back.
-  struct StatusBarSpec {
-    bool showChapterPageCount = false;
-    bool showBookProgressPercent = false;
-    uint8_t titleMode = HIDE_TITLE;  // STATUS_BAR_TITLE
-    bool showBattery = false;
-    bool showBatteryPercent = false;
-    uint8_t clockMode = STATUS_BAR_CLOCK_HIDE;  // STATUS_BAR_CLOCK_MODE
-    bool clock12h = false;
-    uint8_t progressBarMode = HIDE_PROGRESS;  // STATUS_BAR_PROGRESS_BAR
-    uint8_t progressBarHeightPx = 0;          // (thickness+1)*2; 0 when the bar is hidden
-    uint8_t xtcMode = XTC_STATUS_BAR_HIDE;    // XTC_STATUS_BAR_MODE
-
-    bool showsProgressBar() const { return progressBarMode != HIDE_PROGRESS; }
-    bool showsTitle() const { return titleMode != HIDE_TITLE; }
-    bool showsClock() const { return clockMode != STATUS_BAR_CLOCK_HIDE; }
-    // Visibility of the text lane. Clock hardware presence is the caller's
-    // concern: pass halClock.isAvailable(), or true for layout reservation.
-    bool textLaneVisible(bool clockAvailable) const {
-      return showChapterPageCount || showBookProgressPercent || showsTitle() || showBattery ||
-             (showsClock() && clockAvailable);
-    }
-  };
-  StatusBarSpec statusBarSpec() const;
-
   // Resolved text-rendering configuration for the Epub layout engine. The
   // viewport is renderer/orientation-derived, so the caller supplies it —
   // passing it in keeps a spec from ever existing in a half-filled state.
-  // Unlocked for the same reason as statusBarSpec(); see the note above.
+  // Read without a mutex to keep rendering independent of SD writes.
   ReaderRenderSpec readerRenderSpec(uint16_t viewportWidth, uint16_t viewportHeight) const;
 
   static const char* getFilePath() { return "/.crosspoint/settings.json"; }

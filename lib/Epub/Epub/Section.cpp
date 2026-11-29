@@ -1089,6 +1089,33 @@ std::optional<uint16_t> Section::getParagraphIndexForPage(const uint16_t page) c
   return pIdx;
 }
 
+std::optional<uint16_t> Section::getParagraphPagesLeft(const uint16_t page) const {
+  HalFile f;
+  if (!Storage.openFileForRead("SCT", filePath, f)) return std::nullopt;
+  const uint32_t fileSize = f.size();
+  if (fileSize < HEADER_SIZE) return std::nullopt;
+  f.seek(HEADER_SIZE - sizeof(uint32_t) * 3);
+  uint32_t offset = 0;
+  serialization::readPod(f, offset);
+  if (!offset || offset >= fileSize || fileSize - offset < sizeof(uint16_t)) return std::nullopt;
+  f.seek(offset);
+  uint16_t count = 0;
+  serialization::readPod(f, count);
+  if (page >= count || fileSize - offset - sizeof(uint16_t) < count * sizeof(uint16_t)) return std::nullopt;
+  f.seek(offset + sizeof(uint16_t) + page * sizeof(uint16_t));
+  uint16_t paragraph = 0;
+  serialization::readPod(f, paragraph);
+  if (!paragraph) return std::nullopt;
+  uint16_t left = 0;
+  for (uint32_t i = static_cast<uint32_t>(page) + 1; i < count; ++i) {
+    uint16_t next = 0;
+    serialization::readPod(f, next);
+    if (next != paragraph) break;
+    ++left;
+  }
+  return left;
+}
+
 std::optional<uint16_t> Section::getPageForListItemIndex(const uint16_t liIndex) const {
   HalFile f;
   if (!Storage.openFileForRead("SCT", filePath, f)) {

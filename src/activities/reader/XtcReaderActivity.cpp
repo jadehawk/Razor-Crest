@@ -70,77 +70,69 @@ void XtcReaderActivity::renderBook() {
   saveProgress();
 }
 
-XtcReaderActivity::StatusBarInfo XtcReaderActivity::getStatusBarInfo() const {
-  const auto sb = SETTINGS.statusBarSpec();
-  const int bookPageCount = static_cast<int>(xtc->getPageCount());
-  const int bookPage = static_cast<int>(currentPage) + 1;
-  std::string title = sb.titleMode == CrossPointSettings::STATUS_BAR_TITLE::BOOK_TITLE ? xtc->getTitle() : "";
-
-  if (!xtc->hasChapters()) {
-    return StatusBarInfo{bookPage, bookPageCount, std::move(title)};
-  }
-
-  const auto& chapters = xtc->getChapters();
-  const auto chapterIt = std::find_if(chapters.begin(), chapters.end(), [this](const xtc::ChapterInfo& chapter) {
-    return currentPage >= chapter.startPage && currentPage <= chapter.endPage;
-  });
-
-  if (chapterIt == chapters.end() || chapterIt->endPage < chapterIt->startPage) {
-    return StatusBarInfo{bookPage, bookPageCount, std::move(title)};
-  }
-
-  if (sb.titleMode == CrossPointSettings::STATUS_BAR_TITLE::CHAPTER_TITLE) {
-    title = chapterIt->name.empty() ? tr(STR_UNNAMED) : chapterIt->name;
-  }
-
-  return StatusBarInfo{static_cast<int>(currentPage - chapterIt->startPage) + 1,
-                       static_cast<int>(chapterIt->endPage - chapterIt->startPage) + 1, std::move(title)};
-}
-
-void XtcReaderActivity::renderStatusBarOverlay(GfxRenderer& renderer, const StatusBarOverlayPosition position) const {
-  const auto sb = SETTINGS.statusBarSpec();
-  const bool drawBottom = sb.xtcMode == CrossPointSettings::XTC_STATUS_BAR_MODE::XTC_STATUS_BAR_BOTTOM &&
-                          position == StatusBarOverlayPosition::Bottom;
-  const bool drawTop = sb.xtcMode == CrossPointSettings::XTC_STATUS_BAR_MODE::XTC_STATUS_BAR_TOP &&
-                       position == StatusBarOverlayPosition::Top;
-  if (!drawBottom && !drawTop) {
-    return;
-  }
-
-  const int statusBarHeight = UITheme::getInstance().getStatusBarHeight();
-  if (statusBarHeight <= 0) {
-    return;
-  }
-
-  int orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft;
-  renderer.getOrientedViewableTRBL(&orientedMarginTop, &orientedMarginRight, &orientedMarginBottom,
-                                   &orientedMarginLeft);
-
-  int clearY;
-  int paddingBottom = 0;
-  if (position == StatusBarOverlayPosition::Bottom) {
-    clearY = renderer.getScreenHeight() - orientedMarginBottom - statusBarHeight - 4;
-    if (clearY < 0) {
-      clearY = 0;
+void XtcReaderActivity::renderStatusBarOverlay(GfxRenderer& renderer) const {
+  using namespace reader_status_bar;
+  const auto mode = SETTINGS.xtcStatusBarMode;
+  if (mode == CrossPointSettings::XTC_STATUS_BAR_HIDE) return;
+  auto config = SETTINGS.readerStatusBar;
+  if (!config.enabled) return;
+  if (mode != CrossPointSettings::XTC_STATUS_BAR_BOTH) {
+    const auto edge = mode == CrossPointSettings::XTC_STATUS_BAR_TOP ? Edge::Top : Edge::Bottom;
+    for (auto& pos : config.positions) {
+      if ((!config.topText && onEdge(pos, Edge::Top)) || (!config.bottomText && onEdge(pos, Edge::Bottom))) {
+        pos = Position::Off;
+      }
+      if (pos != Position::Off) {
+        const auto column = (static_cast<int>(pos) - 1) % 3;
+        pos = static_cast<Position>(column + (edge == Edge::Top ? 1 : 4));
+      }
     }
-  } else {
-    clearY = orientedMarginTop;
-    paddingBottom = renderer.getScreenHeight() - statusBarHeight - orientedMarginBottom - orientedMarginTop - 4;
+    config.topText = edge == Edge::Top;
+    config.bottomText = edge == Edge::Bottom;
+    if (config.bookProgress.edge != Edge::Off) config.bookProgress.edge = edge;
+    if (config.chapterProgress.edge != Edge::Off) config.chapterProgress.edge = edge;
   }
-  const int clearHeight = position == StatusBarOverlayPosition::Bottom
-                              ? renderer.getScreenHeight() - orientedMarginBottom - clearY
-                              : statusBarHeight + 4;
-  if (clearHeight > 0) {
-    renderer.fillRect(0, clearY, renderer.getScreenWidth(), clearHeight, false);
+  Data data;
+  const auto title = xtc->getTitle();
+  data.bookTitle = title.c_str();
+  data.pages = static_cast<int>(xtc->getPageCount());
+  data.page = static_cast<int>(currentPage) + 1;
+  data.bookPercent = data.pages > 0 ? static_cast<int>(100LL * data.page / data.pages) : 0;
+  data.hasChapters = false;
+  uint16_t marks[64]{};
+  if (xtc->hasChapters()) {
+    const auto& chapters = xtc->getChapters();
+    const auto it = std::find_if(chapters.begin(), chapters.end(), [this](const xtc::ChapterInfo& chapter) {
+      return currentPage >= chapter.startPage && currentPage <= chapter.endPage;
+    });
+    if (it != chapters.end()) {
+      data.hasChapters = true;
+      data.chapterTitle = it->name.empty() ? tr(STR_UNNAMED) : it->name.c_str();
+      data.chapterNumber = static_cast<int>(it - chapters.begin()) + 1;
+      data.chapterCount = static_cast<int>(chapters.size());
+      data.page = static_cast<int>(currentPage - it->startPage) + 1;
+      data.pages = static_cast<int>(it->endPage - it->startPage) + 1;
+      data.chapterPercent = static_cast<int>(100LL * data.page / data.pages);
+      data.chapterMinutes = estimateChapterMinutes(readerSession.trackedSeconds(), readerSession.qualifiedTurns(),
+                                                   data.pages - data.page);
+    }
+    if (config.chapterMarkers && chapters.size() <= 64 && xtc->getPageCount() > 0) {
+      for (const auto& chapter : chapters) {
+        if (chapter.startPage > 0 && chapter.startPage < xtc->getPageCount()) {
+          marks[data.chapterMarkCount++] = static_cast<uint16_t>(1000ULL * chapter.startPage / xtc->getPageCount());
+        }
+      }
+      data.chapterMarks = marks;
+    }
   }
-
-  const int pageCount = static_cast<int>(xtc->getPageCount());
-  const int displayPage = static_cast<int>(currentPage) + 1;
-  const float progress = pageCount > 0 ? (static_cast<float>(displayPage) * 100.0f) / pageCount : 0.0f;
-  const auto pageInfo = getStatusBarInfo();
-  GUI.drawStatusBar(renderer, progress, pageInfo.currentPage, pageInfo.pageCount, pageInfo.title, paddingBottom);
+  data.sessionPages = static_cast<int>(readerSession.forwardPages());
+  if (readerSession.qualifiedTurns() >= 5) {
+    data.bookMinutes = estimateBookMinutes(readerSession.trackedSeconds(), readerSession.localStartProgressBp(),
+                                           readerSession.localEndProgressBp(),
+                                           static_cast<uint16_t>(std::clamp(data.bookPercent, 0, 100) * 100));
+  }
+  GUI.drawReaderStatusBar(renderer, config, data, UITheme::getContentArea(renderer), true);
 }
-
 void XtcReaderActivity::renderPage() {
   const ReaderUtils::ReaderRefreshScope readerRefresh;
   const uint16_t pageWidth = xtc->getPageWidth();
@@ -279,11 +271,7 @@ void XtcReaderActivity::renderPage() {
 
   free(pageBuffer);
 
-  if (SETTINGS.statusBarSpec().xtcMode == CrossPointSettings::XTC_STATUS_BAR_MODE::XTC_STATUS_BAR_TOP) {
-    renderStatusBarOverlay(renderer, StatusBarOverlayPosition::Top);
-  } else {
-    renderStatusBarOverlay(renderer, StatusBarOverlayPosition::Bottom);
-  }
+  renderStatusBarOverlay(renderer);
 
   ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
 

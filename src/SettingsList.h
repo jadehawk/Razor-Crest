@@ -430,6 +430,137 @@ void forEachSetting(const SdCardFontRegistry* registry, const std::vector<Dictio
   };
   forEachBaseSetting(each);
   if (dictionaryPending) visitDictionary();
+  // The nested reader status-bar configuration is persisted explicitly.
+  // Expose its live fields through the same generic web settings API.
+  {
+    using namespace reader_status_bar;
+    constexpr auto category = StrId::STR_CUSTOMISE_STATUS_BAR;
+    auto add = [&](StrId label, const char* key, std::initializer_list<StrId> choices, auto getter, auto setter) {
+      if (!wants(key)) return;
+      auto setting = SettingInfo::DynamicEnum(
+          label, std::vector<StrId>(choices), getter,
+          [setter](uint8_t value) {
+            setter(value);
+            SETTINGS.readerStatusBar.preset = Preset::Custom;
+          },
+          key, category);
+      visit(setting);
+    };
+    struct Placement {
+      Item item;
+      StrId label;
+      const char* key;
+    };
+    static constexpr Placement fields[] = {
+        {Item::Battery, StrId::STR_BATTERY, "readerBarBattery"},
+        {Item::Clock, StrId::STR_CLOCK, "readerBarClock"},
+        {Item::BookTitle, StrId::STR_SB_BOOK_TITLE, "readerBarBookTitle"},
+        {Item::ChapterTitle, StrId::STR_SB_CHAPTER_TITLE, "readerBarChapterTitle"},
+        {Item::PageNumbers, StrId::STR_SB_PAGE_NUMBERS, "readerBarPageNumbers"},
+        {Item::BookPercent, StrId::STR_BOOK_PROGRESS_PERCENTAGE, "readerBarBookPercent"},
+        {Item::ChapterPercent, StrId::STR_SB_CHAPTER_PERCENT, "readerBarChapterPercent"},
+        {Item::ChapterNumber, StrId::STR_SB_CHAPTER_NUMBER, "readerBarChapterNumber"},
+        {Item::SessionPages, StrId::STR_SB_SESSION_PAGES, "readerBarSessionPages"},
+        {Item::ParagraphPages, StrId::STR_SB_PARAGRAPH_PAGES, "readerBarParagraphPages"},
+        {Item::ChapterTime, StrId::STR_SB_CHAPTER_TIME, "readerBarChapterTime"},
+        {Item::BookTime, StrId::STR_SB_BOOK_TIME, "readerBarBookTime"}};
+    if (wants("readerBarPreset")) {
+      auto setting = SettingInfo::DynamicEnum(
+          StrId::STR_SB_PRESET,
+          {StrId::STR_SB_CLASSIC, StrId::STR_SB_BALANCED, StrId::STR_SB_DETAILED, StrId::STR_SB_MINIMAL,
+           StrId::STR_SB_IMMERSIVE, StrId::STR_SB_CUSTOM},
+          [] { return static_cast<uint8_t>(SETTINGS.readerStatusBar.preset); },
+          [](uint8_t value) {
+            if (value < static_cast<uint8_t>(Preset::Custom)) {
+              const bool enabled = SETTINGS.readerStatusBar.enabled;
+              SETTINGS.readerStatusBar = presetConfig(static_cast<Preset>(value));
+              SETTINGS.readerStatusBar.enabled = enabled;
+            }
+          },
+          "readerBarPreset", category);
+      visit(setting);
+    }
+    add(
+        StrId::STR_SB_TOP_BAR, "readerBarTopText", {StrId::STR_STATE_OFF, StrId::STR_STATE_ON},
+        [] { return SETTINGS.readerStatusBar.topText; }, [](uint8_t v) { SETTINGS.readerStatusBar.topText = v != 0; });
+    add(
+        StrId::STR_SB_BOTTOM_BAR, "readerBarBottomText", {StrId::STR_STATE_OFF, StrId::STR_STATE_ON},
+        [] { return SETTINGS.readerStatusBar.bottomText; },
+        [](uint8_t v) { SETTINGS.readerStatusBar.bottomText = v != 0; });
+    for (const auto& field : fields) {
+      if (field.item == Item::Clock && !halClock.isAvailable()) continue;
+      add(
+          field.label, field.key,
+          {StrId::STR_STATE_OFF, StrId::STR_SB_TOP_LEFT, StrId::STR_SB_TOP_CENTER, StrId::STR_SB_TOP_RIGHT,
+           StrId::STR_SB_BOTTOM_LEFT, StrId::STR_SB_BOTTOM_CENTER, StrId::STR_SB_BOTTOM_RIGHT},
+          [item = field.item] { return static_cast<uint8_t>(SETTINGS.readerStatusBar.position(item)); },
+          [item = field.item](uint8_t v) { SETTINGS.readerStatusBar.set(item, static_cast<Position>(v)); });
+    }
+    add(
+        StrId::STR_SB_BOOK_PROGRESS, "readerBarBookEdge", {StrId::STR_STATE_OFF, StrId::STR_TOP, StrId::STR_BOTTOM},
+        [] { return static_cast<uint8_t>(SETTINGS.readerStatusBar.bookProgress.edge); },
+        [](uint8_t v) { SETTINGS.readerStatusBar.bookProgress.edge = static_cast<Edge>(v); });
+    add(
+        StrId::STR_SB_CHAPTER_PROGRESS, "readerBarChapterEdge",
+        {StrId::STR_STATE_OFF, StrId::STR_TOP, StrId::STR_BOTTOM},
+        [] { return static_cast<uint8_t>(SETTINGS.readerStatusBar.chapterProgress.edge); },
+        [](uint8_t v) { SETTINGS.readerStatusBar.chapterProgress.edge = static_cast<Edge>(v); });
+    add(
+        StrId::STR_SB_BOOK_THICKNESS, "readerBarBookThickness",
+        {StrId::STR_PROGRESS_BAR_THIN, StrId::STR_PROGRESS_BAR_MEDIUM, StrId::STR_PROGRESS_BAR_THICK},
+        [] { return SETTINGS.readerStatusBar.bookProgress.thickness; },
+        [](uint8_t v) { SETTINGS.readerStatusBar.bookProgress.thickness = v; });
+    add(
+        StrId::STR_SB_CHAPTER_THICKNESS, "readerBarChapterThickness",
+        {StrId::STR_PROGRESS_BAR_THIN, StrId::STR_PROGRESS_BAR_MEDIUM, StrId::STR_PROGRESS_BAR_THICK},
+        [] { return SETTINGS.readerStatusBar.chapterProgress.thickness; },
+        [](uint8_t v) { SETTINGS.readerStatusBar.chapterProgress.thickness = v; });
+    for (const bool book : {true, false}) {
+      const char* key = book ? "readerBarBookOffset" : "readerBarChapterOffset";
+      if (!wants(key)) continue;
+      auto setting = SettingInfo::DynamicEnum(
+          book ? StrId::STR_SB_BOOK_OFFSET : StrId::STR_SB_CHAPTER_OFFSET, {},
+          [book] {
+            const auto& bar = SETTINGS.readerStatusBar;
+            return static_cast<uint8_t>((book ? bar.bookProgress : bar.chapterProgress).offset + maxProgressOffset);
+          },
+          [book](uint8_t v) {
+            auto& bar = SETTINGS.readerStatusBar;
+            (book ? bar.bookProgress : bar.chapterProgress).offset = static_cast<int>(v) - maxProgressOffset;
+            bar.preset = Preset::Custom;
+          },
+          key, category);
+      setting.enumStringValues.assign(std::begin(progressOffsetLabels), std::end(progressOffsetLabels));
+      visit(setting);
+    }
+    add(
+        StrId::STR_SB_CHAPTER_MARKERS, "readerBarChapterMarkers", {StrId::STR_STATE_OFF, StrId::STR_STATE_ON},
+        [] { return SETTINGS.readerStatusBar.chapterMarkers; },
+        [](uint8_t v) { SETTINGS.readerStatusBar.chapterMarkers = v != 0; });
+    if (wants("readerBarChapterMarkerWidth")) {
+      auto setting = SettingInfo::DynamicEnum(
+          StrId::STR_SB_CHAPTER_MARKER_WIDTH, {},
+          [] { return static_cast<uint8_t>(SETTINGS.readerStatusBar.chapterMarkerWidth - 1); },
+          [](uint8_t v) {
+            SETTINGS.readerStatusBar.chapterMarkerWidth = std::clamp<int>(v + 1, 1, maxChapterMarkerWidth);
+            SETTINGS.readerStatusBar.preset = Preset::Custom;
+          },
+          "readerBarChapterMarkerWidth", category);
+      setting.enumStringValues.assign(std::begin(chapterMarkerWidthLabels), std::end(chapterMarkerWidthLabels));
+      visit(setting);
+    }
+    add(
+        StrId::STR_SB_FONT_SIZE, "readerBarFont", {StrId::STR_SB_SMALL, StrId::STR_SB_MEDIUM, StrId::STR_SB_LARGE},
+        [] { return SETTINGS.readerStatusBar.fontSize; }, [](uint8_t v) { SETTINGS.readerStatusBar.fontSize = v; });
+    add(
+        StrId::STR_SB_SEPARATOR, "readerBarSeparator", {StrId::STR_NONE_OPT, StrId::STR_SB_DOT, StrId::STR_SB_LINE},
+        [] { return static_cast<uint8_t>(SETTINGS.readerStatusBar.separator); },
+        [](uint8_t v) { SETTINGS.readerStatusBar.separator = static_cast<Separator>(v); });
+    add(
+        StrId::STR_SB_TITLE_OVERFLOW, "readerBarOverflow", {StrId::STR_SB_TRUNCATE, StrId::STR_SB_WRAP},
+        [] { return static_cast<uint8_t>(SETTINGS.readerStatusBar.titleOverflow); },
+        [](uint8_t v) { SETTINGS.readerStatusBar.titleOverflow = static_cast<TitleOverflow>(v); });
+  }
 }
 
 // UI callers own the list for runtime filtering and font/dictionary options.
@@ -437,7 +568,7 @@ inline std::vector<SettingInfo> getSettingsList(const SdCardFontRegistry* regist
                                                 const std::vector<DictionaryEntry>* dictionaries = nullptr) {
   std::vector<SettingInfo> v;
   // Room for every base entry and the dictionary, so the list never reallocates.
-  v.reserve(countBaseSettings() + 1 + (dictionaries && !dictionaries->empty() ? 1 : 0));
+  v.reserve(countBaseSettings() + 27 + (dictionaries && !dictionaries->empty() ? 1 : 0));
   forEachSetting(
       registry, dictionaries, [](const char*) { return true; }, [&v](SettingInfo& s) { v.push_back(std::move(s)); });
   return v;

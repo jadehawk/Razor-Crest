@@ -110,6 +110,8 @@ void EpubReaderMenuActivity::buildMenuItems(std::vector<MenuItem>& items, const 
   items.push_back({MenuAction::DELETE_CACHE, StrId::STR_DELETE_CACHE});
   items.push_back({MenuAction::TEXT_SETTINGS, StrId::STR_TEXT_SETTINGS});
   items.push_back({MenuAction::DECORATORS, StrId::STR_DECORATORS});
+  items.push_back({MenuAction::STATUS_BAR_TOGGLE, StrId::STR_SB_ENABLED});
+  items.push_back({MenuAction::STATUS_BAR_SETTINGS, StrId::STR_CUSTOMISE_STATUS_BAR});
 }
 
 void EpubReaderMenuActivity::toggleBluetooth() {
@@ -165,6 +167,13 @@ void EpubReaderMenuActivity::activateIndex(const int index) {
                        selectedPageTurnOption = idx;
                        requestUpdate();
                      });
+    requestUpdate();
+    return;
+  }
+
+  if (selectedAction == MenuAction::STATUS_BAR_TOGGLE) {
+    SETTINGS.readerStatusBar.enabled = !SETTINGS.readerStatusBar.enabled;
+    SETTINGS.saveToFile();
     requestUpdate();
     return;
   }
@@ -242,6 +251,8 @@ void EpubReaderMenuActivity::buildScreen(UiScreen& screen) {
       menuRowItems[i].value = I18N.get(orientationLabels[pendingOrientation]);
     } else if (action == MenuAction::AUTO_PAGE_TURN) {
       menuRowItems[i].value = pageTurnLabels[selectedPageTurnOption];
+    } else if (action == MenuAction::STATUS_BAR_TOGGLE) {
+      GUI.setCheckboxRow(menuRowItems[i], SETTINGS.readerStatusBar.enabled);
     } else if (action == MenuAction::NIGHT_MODE) {
       GUI.setCheckboxRow(menuRowItems[i], SETTINGS.screenInverted);
     } else if (action == MenuAction::BLUETOOTH) {

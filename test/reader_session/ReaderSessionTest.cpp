@@ -15,6 +15,18 @@ void turnAndRender(ReaderSession& session, bool forward, bool succeeded, uint32_
   session.onRenderComplete(ms, epoch, progress);
 }
 
+TEST(ReaderSession, CountsSuccessfulForwardPagesIndependentlyOfTiming) {
+  ReaderSession session;
+  anchor(session, 1000, 100, 1000);
+  turnAndRender(session, true, true, 1500, 100, 1100);
+  turnAndRender(session, false, true, 2000, 101, 1000);
+  turnAndRender(session, true, false, 2500, 101, 1000);
+  EXPECT_EQ(session.forwardPages(), 1u);
+  EXPECT_EQ(session.qualifiedTurns(), 0u);
+  session.reset();
+  EXPECT_EQ(session.forwardPages(), 0u);
+}
+
 TEST(ReaderSession, IgnoresDwellsUnderTwoSeconds) {
   ReaderSession session;
   anchor(session, 1000, 100, 1000);

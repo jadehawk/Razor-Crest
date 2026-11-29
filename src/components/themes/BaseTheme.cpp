@@ -1,5 +1,4 @@
 #include "BaseTheme.h"
-#include "HintLayout.h"
 
 #include <BoardConfig.h>
 #include <FreeInkUIGfxRenderer.h>
@@ -13,8 +12,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <string>
 
+#include "HintLayout.h"
 #include "I18n.h"
 #include "RecentBooksStore.h"
 #include "clippings/SelectionGeometry.h"
@@ -194,8 +196,7 @@ void BaseTheme::drawHintLabel(const GfxRenderer& renderer, const int fontId, con
   // labels such as "Previous"; use a narrower built-in font before wrapping.
   // This fallback affects only oversized labels, leaving other theme hints alone.
   int textFont = fontId;
-  if ((renderer.getTextWidth(fontId, label) > maxTextWidth ||
-       renderer.getTextHeight(fontId) > boxHeight - 4) &&
+  if ((renderer.getTextWidth(fontId, label) > maxTextWidth || renderer.getTextHeight(fontId) > boxHeight - 4) &&
       renderer.getTextHeight(NOTOSANS_12_FONT_ID) <= boxHeight - 4 &&
       renderer.getTextWidth(NOTOSANS_12_FONT_ID, label) < renderer.getTextWidth(fontId, label))
     textFont = NOTOSANS_12_FONT_ID;
@@ -933,175 +934,246 @@ void BaseTheme::fillPopupProgress(const GfxRenderer& renderer, const Rect& layou
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }
 
-void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, const int currentPage,
-                              const int pageCount, std::string title, const int paddingBottom, const int textYOffset,
-                              const bool fillMargin, const bool isPageBookmarked, const bool pageCountEstimated) {
-  auto metrics = UITheme::getInstance().getMetrics();
-  int orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft;
-  renderer.getOrientedViewableTRBL(&orientedMarginTop, &orientedMarginRight, &orientedMarginBottom,
-                                   &orientedMarginLeft);
-  const auto sb = SETTINGS.statusBarSpec();
-  const bool showStatusBarTextLane = sb.textLaneVisible(halClock.isAvailable());
+namespace {
+using namespace reader_status_bar;
 
-  // Draw Progress Text
-  const auto screenHeight = renderer.getScreenHeight();
-  const int statusBarHeight =
-      fillMargin ? UITheme::getReaderStatusBarHeight() : UITheme::getInstance().getStatusBarHeight();
-  auto textY =
-      screenHeight - statusBarHeight - orientedMarginBottom - paddingBottom - 4 + BoardConfig::ACTIVE.statusBarOffsetY;
+int barFont(const Config& config) {
+  return config.fontSize == 2 ? UI_12_FONT_ID : config.fontSize == 1 ? SMALL_FONT_ID : UI_10_FONT_ID;
+}
 
-  // The side clusters sit in the bottom corners: clear the panel's rounded corners too.
-  const int corner = BoardConfig::ACTIVE.bottomCornerRadius != 0 ? BoardConfig::ACTIVE.bottomCornerRadius
-                                                                 : BoardConfig::ACTIVE.cornerRadius;
-  const int leftClusterX = metrics.statusBarHorizontalMargin + std::max(orientedMarginLeft, corner) + 1;
-  const int rightClusterX =
-      renderer.getScreenWidth() - metrics.statusBarHorizontalMargin - std::max(orientedMarginRight, corner);
-  int leftClusterWidth = 0;
-  int rightClusterWidth = 0;
+int barLineHeight(const GfxRenderer& renderer, const Config& config) {
+  return std::max({renderer.getLineHeight(barFont(config)), renderer.getLineHeight(SMALL_FONT_ID),
+                   UITheme::getInstance().getMetrics().batteryHeight + 4, bookmarkStatusIconHeight});
+}
 
-  if (sb.showBookProgressPercent || sb.showChapterPageCount) {
-    // Right aligned text for progress counter
-    char progressStr[32];
+constexpr Item renderOrder[] = {Item::Battery,        Item::Clock,         Item::PageNumbers,  Item::BookPercent,
+                                Item::ChapterPercent, Item::ChapterNumber, Item::SessionPages, Item::ParagraphPages,
+                                Item::ChapterTime,    Item::BookTime,      Item::BookTitle,    Item::ChapterTitle};
 
-    // Draw the estimate marker separately so it can use the next UI font size.
-    const bool showEstimate = pageCountEstimated && sb.showChapterPageCount;
-
-    if (sb.showBookProgressPercent && sb.showChapterPageCount) {
-      snprintf(progressStr, sizeof(progressStr), "%d/%d  %.0f%%", currentPage, pageCount, bookProgress);
-    } else if (sb.showBookProgressPercent) {
-      snprintf(progressStr, sizeof(progressStr), "%.0f%%", bookProgress);
-    } else {
-      snprintf(progressStr, sizeof(progressStr), "%d/%d", currentPage, pageCount);
+const char* barItemText(Item item, const Data& data, const char* clock, char* buffer, size_t size) {
+  switch (item) {
+    case Item::Battery:
+      return buffer;  // formatted by the battery caller
+    case Item::Clock:
+      return clock;
+    case Item::BookTitle:
+      return data.bookTitle;
+    case Item::ChapterTitle:
+      return data.chapterTitle;
+    case Item::PageNumbers:
+      if (data.pages <= 0) return nullptr;
+      snprintf(buffer, size, "%s%d/%d", data.pageEstimated ? "~" : "", data.page, data.pages);
+      break;
+    case Item::BookPercent:
+      snprintf(buffer, size, "%d%%", std::clamp(data.bookPercent, 0, 100));
+      break;
+    case Item::ChapterPercent:
+      snprintf(buffer, size, "C:%d%%", std::clamp(data.chapterPercent, 0, 100));
+      break;
+    case Item::ChapterNumber:
+      if (data.chapterNumber <= 0 || data.chapterCount <= 0) return nullptr;
+      snprintf(buffer, size, "Ch %d/%d", data.chapterNumber, data.chapterCount);
+      break;
+    case Item::SessionPages:
+      if (data.sessionPages < 0) return nullptr;
+      snprintf(buffer, size, "+%d", data.sessionPages);
+      break;
+    case Item::ParagraphPages:
+      if (data.paragraphPages < 0) return nullptr;
+      snprintf(buffer, size, "P:%d", data.paragraphPages);
+      break;
+    case Item::ChapterTime:
+    case Item::BookTime: {
+      const int minutes = item == Item::ChapterTime ? data.chapterMinutes : data.bookMinutes;
+      if (minutes < 0) return nullptr;
+      const char prefix = item == Item::ChapterTime ? 'C' : 'B';
+      if (minutes < 60)
+        snprintf(buffer, size, "%c:%dm", prefix, minutes);
+      else
+        snprintf(buffer, size, "%c:%dh%02dm", prefix, minutes / 60, minutes % 60);
+      break;
     }
-
-    int progressTextWidth = renderer.getTextWidth(SMALL_FONT_ID, progressStr);
-    const int estimateWidth = showEstimate ? renderer.getTextWidth(UI_10_FONT_ID, "~") : 0;
-    constexpr int estimateGap = 2;
-    const int estimateSpacing = showEstimate ? estimateGap : 0;
-    const int progressX = rightClusterX - estimateWidth - estimateSpacing - progressTextWidth;
-    if (showEstimate) {
-      const int estimateY = textY + (renderer.getLineHeight(SMALL_FONT_ID) - renderer.getLineHeight(UI_10_FONT_ID)) / 2;
-      renderer.drawText(UI_10_FONT_ID, progressX, estimateY, "~");
-    }
-    renderer.drawText(SMALL_FONT_ID, progressX + estimateWidth + estimateSpacing, textY, progressStr);
-
-    rightClusterWidth += estimateWidth + estimateSpacing + progressTextWidth;
+    default:
+      return nullptr;
   }
+  return buffer;
+}
 
-  // Draw Progress Bar
-  if (sb.showsProgressBar()) {
-    size_t progress;
-    if (sb.progressBarMode == CrossPointSettings::STATUS_BAR_PROGRESS_BAR::BOOK_PROGRESS) {
-      progress = static_cast<size_t>(bookProgress);
-    } else {
-      // Chapter progress
-      progress = (pageCount > 0) ? (static_cast<float>(currentPage) / pageCount) * 100 : 0;
-    }
-    if (BoardConfig::isEegoA4() && fillMargin) {
-      // EEGO A4: a slim line hugging the bottom bezel instead of a slab filling
-      // the bottom inset. Its top row sits edgeGap px above the panel edge and
-      // it fills down to the edge, so no gap shows under it at any viewing
-      // angle. Both ends stop where the rounded corners start to cut in.
-      constexpr int edgeGap = 7;
-      const int barY = screenHeight - edgeGap - sb.progressBarHeightPx - paddingBottom;
-      const int radius = corner;
-      const int d = std::max(0, radius - edgeGap);
-      const int intrusion =
-          radius > 0 ? static_cast<int>(std::ceil(radius - std::sqrt(static_cast<float>(radius * radius - d * d)))) : 0;
-      const int barLeft = std::max(orientedMarginLeft, intrusion + 1);
-      const int barRight = renderer.getScreenWidth() - std::max(orientedMarginRight, intrusion + 1);
-      const int barWidth = std::max(0, barRight - barLeft) * static_cast<int>(std::min<size_t>(progress, 100)) / 100;
-      renderer.fillRect(barLeft, barY, barWidth, sb.progressBarHeightPx + edgeGap, true);
-    } else {
-      const int barMarginLeft = fillMargin ? 0 : orientedMarginLeft;
-      const int barMarginRight = fillMargin ? 0 : orientedMarginRight;
-      const int progressBarMaxWidth = renderer.getScreenWidth() - barMarginLeft - barMarginRight;
-      const int progressBarY = renderer.getScreenHeight() - orientedMarginBottom - sb.progressBarHeightPx -
-                               paddingBottom + (fillMargin ? 1 : 0);
-      const int barWidth = progressBarMaxWidth * progress / 100;
-      const int barHeight = sb.progressBarHeightPx + (fillMargin ? orientedMarginBottom - 1 : 0);
-      renderer.fillRect(barMarginLeft, progressBarY, barWidth, barHeight, true);
-    }
+// Bound temporary text to 95 bytes and cut at UTF-8 boundaries. No vector or
+// string allocation is needed for clipping or the optional second title line.
+size_t fitBarText(const GfxRenderer& renderer, int font, const char* source, int width, char (&out)[96],
+                  bool ellipsis) {
+  if (!source || width <= 0) {
+    out[0] = '\0';
+    return 0;
   }
-
-  // Draw Battery
-  const bool showBatteryPercentage = sb.showBatteryPercent;
-
-  if (sb.showBattery) {
-    GUI.drawBatteryLeft(renderer,
-                        Rect{leftClusterX + leftClusterWidth, textY, metrics.batteryWidth, metrics.batteryHeight},
-                        showBatteryPercentage);
-    int batteryWidth = metrics.batteryWidth;
-
-    if (showBatteryPercentage) {
-      const uint16_t percentage = powerManager.getBatteryPercentage();
-      // width of icon + spacing + text for layout purposes
-      batteryWidth +=
-          batteryPercentSpacing + renderer.getTextWidth(SMALL_FONT_ID, (std::to_string(percentage) + "%").c_str());
+  constexpr char suffix[] = "\xe2\x80\xa6";
+  const size_t length = strlen(source);
+  size_t count = std::min(length, sizeof(out) - sizeof(suffix));
+  while (count && (static_cast<unsigned char>(source[count]) & 0xc0) == 0x80) --count;
+  for (;;) {
+    memcpy(out, source, count);
+    if (ellipsis && count < length)
+      memcpy(out + count, suffix, sizeof(suffix));
+    else
+      out[count] = '\0';
+    if (renderer.getTextWidth(font, out) <= width) return count;
+    if (!count) {
+      out[0] = '\0';
+      return 0;
     }
-
-    leftClusterWidth += batteryWidth;
+    do {
+      --count;
+    } while (count && (static_cast<unsigned char>(source[count]) & 0xc0) == 0x80);
   }
+}
 
-  // Draw Clock (any board whose RTC probe succeeded)
-  if (sb.showsClock() && halClock.isAvailable()) {
-    char timeBuf[9];
-    if (halClock.formatTime(timeBuf, sizeof(timeBuf), sb.clock12h)) {
-      int clockTextWidth = renderer.getTextWidth(SMALL_FONT_ID, timeBuf);
-      int clockX = 0;
-      // Position to the left or right of the progress text (with a small gap)
-      if (sb.clockMode == CrossPointSettings::STATUS_BAR_CLOCK_LEFT) {
-        clockX = leftClusterX + leftClusterWidth + (leftClusterWidth > 0 ? 10 : 0);
-        leftClusterWidth += clockTextWidth + 10;
-      } else if (sb.clockMode == CrossPointSettings::STATUS_BAR_CLOCK_RIGHT) {
-        clockX = rightClusterX - rightClusterWidth - (rightClusterWidth > 0 ? 10 : 0) - clockTextWidth;
-        rightClusterWidth += clockTextWidth + 10;
+bool titleItem(Item item) { return item == Item::BookTitle || item == Item::ChapterTitle; }
+}  // namespace
+
+int BaseTheme::readerStatusBarHeight(const GfxRenderer& renderer, const reader_status_bar::Config& config,
+                                     reader_status_bar::Edge edge, bool hasChapters) {
+  return reader_status_bar::bandHeight(config, edge, hasChapters, halClock.isAvailable(),
+                                       barLineHeight(renderer, config), 4);
+}
+
+void BaseTheme::drawReaderStatusBar(GfxRenderer& renderer, const reader_status_bar::Config& config,
+                                    const reader_status_bar::Data& data, Rect area, bool clearBackground) {
+  using namespace reader_status_bar;
+  if (area.width <= 0 || area.height <= 0) return;
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const int font = barFont(config);
+  const int lineH = barLineHeight(renderer, config);
+  const bool clockAvailable = halClock.isAvailable();
+  char clock[9]{};
+  if (clockAvailable && config.position(Item::Clock) != Position::Off)
+    halClock.formatTime(clock, sizeof(clock), SETTINGS.clockFormat == 1);
+  char battery[8]{};
+  const bool batteryPercent = SETTINGS.hideBatteryPercentage == CrossPointSettings::HIDE_NEVER;
+  snprintf(battery, sizeof(battery), "%u%%", static_cast<unsigned>(powerManager.getBatteryPercentage()));
+  const int batteryW = metrics.batteryWidth +
+                       (batteryPercent ? batteryPercentSpacing + renderer.getTextWidth(SMALL_FONT_ID, battery) : 0);
+  const int separatorW = config.separator == Separator::None ? 5 : 10;
+  const int inset = std::min(area.width / 4, metrics.statusBarHorizontalMargin + 1);
+  const int bandWidth = area.width - 2 * inset;
+  const bool topVisible = hasText(config, Edge::Top, data.hasChapters, clockAvailable);
+  const bool bottomVisible = hasText(config, Edge::Bottom, data.hasChapters, clockAvailable);
+
+  for (const Edge edge : {Edge::Top, Edge::Bottom}) {
+    const bool top = edge == Edge::Top;
+    const int height = readerStatusBarHeight(renderer, config, edge, data.hasChapters);
+    if (height <= 0 || height > area.height) continue;
+    const int bandY = top ? area.y : area.y + area.height - height;
+    if (clearBackground) renderer.fillRect(area.x, bandY, area.width, height, false);
+    int edgeY = top ? bandY : area.y + area.height;
+    auto drawProgress = [&](const Progress& progress, int percent, bool markers) {
+      if (progress.edge != edge) return;
+      const int thickness = progress.pixels();
+      if (!top) edgeY -= progress.slotPixels();
+      const int barY = edgeY + progress.offsetInSlot();
+      const int filled = area.width * std::clamp(percent, 0, 100) / 100;
+      if (filled) renderer.fillRect(area.x, barY, filled, thickness, true);
+      if (markers && data.chapterMarks) {
+        for (uint8_t i = 0; i < std::min<uint8_t>(data.chapterMarkCount, 64); ++i) {
+          const int x = area.width * data.chapterMarks[i] / 1000;
+          if (x <= 0 || x >= area.width) continue;
+          const auto span = chapterMarkerSpan(x, area.width, config.chapterMarkerWidth);
+          const int split = std::clamp(filled, span.start, span.end);
+          if (split > span.start) renderer.fillRect(area.x + span.start, barY, split - span.start, thickness, false);
+          if (span.end > split) renderer.fillRect(area.x + split, barY, span.end - split, thickness, true);
+        }
       }
-      renderer.drawText(SMALL_FONT_ID, clockX, textY, timeBuf);
-    }
-  }
+      if (top) edgeY += progress.slotPixels();
+    };
+    drawProgress(config.bookProgress, data.bookPercent, config.chapterMarkers);
+    if (data.hasChapters) drawProgress(config.chapterProgress, data.chapterPercent, false);
+    if (!(top ? topVisible : bottomVisible)) continue;
 
-  // Draw Bookmark
-  if (showStatusBarTextLane && isPageBookmarked) {
-    const int bookmarkGap = leftClusterWidth > 0 ? bookmarkStatusIconGap : 0;
-    const int bookmarkX = leftClusterX + leftClusterWidth + bookmarkGap;
-    const int bookmarkY = textY + 5;
-    drawBookmarkStatusIcon(renderer, bookmarkX, bookmarkY);
-    leftClusterWidth += bookmarkStatusIconWidth + bookmarkGap;
-  }
-
-  // Draw Title
-  if (!title.empty()) {
-    textY -= textYOffset;
-    // Centered chapter title text
-    // Page width minus existing content with 30px padding on each side
-    const int rendererableScreenWidth =
-        renderer.getScreenWidth() - (metrics.statusBarHorizontalMargin * 2) - orientedMarginLeft - orientedMarginRight;
-
-    const int titleMarginLeft = leftClusterWidth + 30;
-    const int titleMarginRight = rightClusterWidth + 30;
-
-    // Attempt to center title on the screen, but if title is too wide then later we will center it within the
-    // available space.
-    int titleMarginLeftAdjusted = std::max(titleMarginLeft, titleMarginRight);
-    int availableTitleSpace = rendererableScreenWidth - 2 * titleMarginLeftAdjusted;
-
-    int titleWidth;
-    titleWidth = renderer.getTextWidth(SMALL_FONT_ID, title.c_str());
-    if (titleWidth > availableTitleSpace) {
-      // Not enough space to center on the screen, center it within the remaining space instead
-      availableTitleSpace = rendererableScreenWidth - titleMarginLeft - titleMarginRight;
-      titleMarginLeftAdjusted = titleMarginLeft;
-    }
-    if (titleWidth > availableTitleSpace) {
-      title = renderer.truncatedText(SMALL_FONT_ID, title.c_str(), availableTitleSpace);
-      titleWidth = renderer.getTextWidth(SMALL_FONT_ID, title.c_str());
+    const int lines = textLines(config, edge, data.hasChapters, clockAvailable);
+    const int textY = top ? edgeY + 2 : edgeY - lines * lineH - 2;
+    const int first = top ? 1 : 4;
+    const bool bookmark = data.bookmarked && (top ? !bottomVisible : bottomVisible);
+    std::array<int, 3> desired{};
+    std::array<int, 3> titleCounts{};
+    if (bookmark) desired[0] = bookmarkStatusIconWidth;
+    auto textFor = [&](Item item, char* buffer, size_t size) -> const char* {
+      if (item == Item::Battery) return battery;
+      if (data.notice && titleItem(item)) {
+        const auto chapterPos = config.position(Item::ChapterTitle);
+        const bool chapterShown = data.hasChapters && ((config.topText && onEdge(chapterPos, Edge::Top)) ||
+                                                       (config.bottomText && onEdge(chapterPos, Edge::Bottom)));
+        if ((chapterShown && item == Item::ChapterTitle) || (!chapterShown && item == Item::BookTitle))
+          return data.notice;
+      }
+      return barItemText(item, data, clock, buffer, size);
+    };
+    for (auto item : renderOrder) {
+      if (!available(item, data.hasChapters, clockAvailable) || !onEdge(config.position(item), edge)) continue;
+      const int column = static_cast<int>(config.position(item)) - first;
+      char buffer[32]{};
+      const auto* text = textFor(item, buffer, sizeof(buffer));
+      if (!text || !*text) continue;
+      const int width = item == Item::Battery ? batteryW : renderer.getTextWidth(font, text);
+      if (desired[column]) desired[column] += separatorW;
+      desired[column] += std::max(0, width);
+      if (titleItem(item)) ++titleCounts[column];
     }
 
-    renderer.drawText(SMALL_FONT_ID,
-                      titleMarginLeftAdjusted + metrics.statusBarHorizontalMargin + orientedMarginLeft +
-                          (availableTitleSpace - titleWidth) / 2,
-                      textY, title.c_str());
+    const auto columns = allocateColumns(bandWidth, desired, 8);
+    for (int column = 0; column < 3; ++column) {
+      const auto& slot = columns[column];
+      if (slot.width <= 0) continue;
+      int x = area.x + inset + slot.x;
+      const int right = x + slot.width;
+      bool drawn = false;
+      if (bookmark && column == 0 && slot.width >= bookmarkStatusIconWidth) {
+        drawBookmarkStatusIcon(renderer, x, textY);
+        x += bookmarkStatusIconWidth;
+        drawn = true;
+      }
+      for (auto item : renderOrder) {
+        if (static_cast<int>(config.position(item)) != first + column ||
+            !available(item, data.hasChapters, clockAvailable))
+          continue;
+        char buffer[32]{};
+        const auto* text = textFor(item, buffer, sizeof(buffer));
+        if (!text || !*text) continue;
+        const int gap = drawn ? separatorW : 0;
+        int room = right - x - gap;
+        if (titleItem(item) && titleCounts[column] > 1) {
+          room = (room - separatorW * (titleCounts[column] - 1)) / titleCounts[column];
+        }
+        if (titleItem(item)) --titleCounts[column];
+        if (room <= 0) break;
+        const int width = item == Item::Battery ? batteryW : renderer.getTextWidth(font, text);
+        if (!titleItem(item) && width > room) continue;
+        if (drawn && config.separator != Separator::None) {
+          if (config.separator == Separator::Dot)
+            renderer.fillRect(x + gap / 2, textY + lineH / 2, 2, 2, true);
+          else
+            renderer.fillRect(x + gap / 2, textY + 2, 1, std::max(1, lineH - 4), true);
+        }
+        x += gap;
+        if (item == Item::Battery) {
+          GUI.drawBatteryLeft(renderer, Rect{x, textY, metrics.batteryWidth, metrics.batteryHeight}, batteryPercent);
+          x += batteryW;
+        } else if (titleItem(item) && width > room) {
+          char clipped[96]{};
+          const bool wrap = config.titleOverflow == TitleOverflow::Wrap && lines == 2;
+          const size_t consumed = fitBarText(renderer, font, text, room, clipped, !wrap);
+          renderer.drawText(font, x, textY, clipped);
+          if (wrap && consumed && text[consumed]) {
+            fitBarText(renderer, font, text + consumed, room, clipped, true);
+            renderer.drawText(font, x, textY + lineH, clipped);
+          }
+          x += room;
+        } else {
+          renderer.drawText(font, x, textY, text);
+          x += width;
+        }
+        drawn = true;
+      }
+    }
   }
 }
 

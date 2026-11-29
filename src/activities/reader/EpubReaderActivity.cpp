@@ -58,6 +58,7 @@
 #include "SilentRestart.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/settings/PaperGuidesActivity.h"
+#include "activities/settings/StatusBarSettingsActivity.h"
 #include "activities/settings/TextSettingsActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "clippings/ClippingText.h"
@@ -329,6 +330,9 @@ bool EpubReaderActivity::loadBook() {
     return false;
   }
   epub = std::move(loadedEpub);
+  statusTitleSpine = statusParagraphSpine = -1;
+  statusMarksLoaded = false;
+  statusMarkCount = 0;
   vocabularyMetadata.reset();
 #if CROSSPOINT_VECTOR_FONTS
   bookFontSystem.open(epub, renderer);
@@ -1383,6 +1387,27 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       openFootnoteSelect(true);
       break;
     }
+    case EpubReaderMenuActivity::MenuAction::STATUS_BAR_SETTINGS: {
+      // Release chapter buffers before opening the settings on non-PSRAM boards.
+      {
+        RenderLock lock;
+        if (section) {
+          rememberCurrentContentOffset();
+          cachedSpineIndex = currentSpineIndex;
+          cachedChapterTotalPageCount = section->pageCount;
+          nextPageNumber = section->currentPage;
+        }
+        section.reset();
+      }
+      auto settings = makeUniqueNoThrow<StatusBarSettingsActivity>(renderer, mappedInput);
+      if (!settings) {
+        LOG_ERR("ERS", "OOM: Reader status bar settings");
+        openReaderMenu();
+        break;
+      }
+      startActivityForResult(std::move(settings), [this](const ActivityResult&) { openReaderMenu(); });
+      break;
+    }
     case EpubReaderMenuActivity::MenuAction::DECORATORS: {
       // The same reader position preservation used for chapter selection:
       // release the section before pushing two nested lists on low-RAM boards.
@@ -1425,6 +1450,7 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       break;
     }
     case EpubReaderMenuActivity::MenuAction::BLUETOOTH:
+    case EpubReaderMenuActivity::MenuAction::STATUS_BAR_TOGGLE:
     case EpubReaderMenuActivity::MenuAction::NIGHT_MODE:
       // Handled in-place by EpubReaderMenuActivity so its On/Off value updates
       // without closing the menu.
@@ -1670,8 +1696,10 @@ void EpubReaderActivity::toggleAutoPageTurn(const uint8_t selectedPageTurnOption
   pageTurnDuration = (1UL * 60 * 1000) / PAGE_TURN_RATES[selectedPageTurnOption];
   automaticPageTurnActive = true;
 
-  const uint8_t statusBarHeight = UITheme::getInstance().getStatusBarHeight();
-  if (statusBarHeight == 0 || statusBarHeight == UITheme::getInstance().getProgressBarHeight()) {
+  const auto& config = SETTINGS.readerStatusBar;
+  const auto adjusted = activeStatusBar();
+  if (BaseTheme::readerStatusBarHeight(renderer, config, reader_status_bar::Edge::Bottom, true) !=
+      BaseTheme::readerStatusBarHeight(renderer, adjusted, reader_status_bar::Edge::Bottom, true)) {
     RenderLock lock;
     if (section) {
       rememberCurrentContentOffset();
@@ -2037,28 +2065,36 @@ void EpubReaderActivity::renderBook() {
   orientedMarginLeft += SETTINGS.screenMargin;
   orientedMarginRight += SETTINGS.screenMargin;
 
-  const uint8_t statusBarHeight = UITheme::getReaderStatusBarHeight();
-
-  if (automaticPageTurnActive &&
-      (statusBarHeight == 0 || statusBarHeight == UITheme::getInstance().getProgressBarHeight())) {
-    orientedMarginBottom +=
-        SETTINGS.screenMargin + statusBarHeight + UITheme::getInstance().getMetrics().statusBarVerticalMargin;
-  } else {
-    // statusBarOffsetY lowers the status line toward the edge; the text follows it down.
-    const int statusLane = SETTINGS.statusBarSpec().textLaneVisible(true)
-                               ? std::max(0, statusBarHeight - BoardConfig::ACTIVE.statusBarOffsetY)
-                               : statusBarHeight;
-    orientedMarginBottom += SETTINGS.screenMargin + statusLane;
-  }
+  const auto barConfig = activeStatusBar();
+  ensureStatusMarks(barConfig);
+  orientedMarginTop += BaseTheme::readerStatusBarHeight(renderer, barConfig, reader_status_bar::Edge::Top, true);
+  orientedMarginBottom += SETTINGS.screenMargin +
+                          BaseTheme::readerStatusBarHeight(renderer, barConfig, reader_status_bar::Edge::Bottom, true);
 
   const uint16_t viewportWidth = renderer.getScreenWidth() - orientedMarginLeft - orientedMarginRight;
   const uint16_t viewportHeight = renderer.getScreenHeight() - orientedMarginTop - orientedMarginBottom;
+  // A status-bar change (including stopping auto-turn) can change pagination.
+  const bool viewportChanged = buildViewportWidth > 0 && buildViewportHeight > 0 &&
+                               (buildViewportWidth != viewportWidth || buildViewportHeight != viewportHeight);
+  if (section && viewportChanged) {
+    rememberCurrentContentOffset();
+    cachedSpineIndex = currentSpineIndex;
+    cachedChapterTotalPageCount = section->pageCount;
+    nextPageNumber = section->currentPage;
+    section.reset();
+  }
+  // Preserve the old layout's text anchor even if the new layout has a cached section.
+  if (viewportChanged && currentSpineIndex == cachedSpineIndex && cachedVisibleTextOffset && !pendingOffsetJump &&
+      !pendingPageJump && pendingAnchor.empty() && !pendingPercentJump) {
+    pendingOffsetJump = cachedVisibleTextOffset;
+  }
   buildViewportWidth = viewportWidth;
   buildViewportHeight = viewportHeight;
 
   const ReaderRenderSpec renderSpec = SETTINGS.readerRenderSpec(viewportWidth, viewportHeight);
 
   if (!section) {
+    statusParagraphSpine = -1;
     idlePrewarmOffset = 0;
     const auto filepath = epub->getSpineItem(currentSpineIndex).href;
     LOG_DBG("ERS", "Loading file: %s, index: %d", filepath.c_str(), currentSpineIndex);
@@ -2997,46 +3033,123 @@ bool EpubReaderActivity::drawClippingHighlights(const Page& page, const int font
   return highlightedWords != 0;
 }
 
-void EpubReaderActivity::renderStatusBar() const {
-  const int currentPage = section ? section->currentPage + 1 : 1;
-  const float pageCount = section ? section->estimatedTotalPages() : 1;
-  const float sectionChapterProg = (pageCount > 0) ? (static_cast<float>(currentPage) / pageCount) : 0;
-  const float bookProgress = epub ? (epub->calculateProgress(currentSpineIndex, sectionChapterProg) * 100) : 0;
-
-  std::string title;
-  int textYOffset = 0;
-  const auto sb = SETTINGS.statusBarSpec();
-
-  const auto note = linkNoteTitle.draw(sb.showsTitle(), bleturner::linkNote());
-  if (note == bleturner::LinkNote::Connected) {
-    const auto peer = bleturner::linked();
-    char connected[64];
-    snprintf(connected, sizeof(connected), tr(STR_BT_CONNECTED_TO), peer.name[0] != '\0' ? peer.name : peer.addr);
-    title = connected;
-  } else if (note == bleturner::LinkNote::LowMemory) {
-    title = tr(STR_BT_LOW_MEMORY);
-  } else if (note != bleturner::LinkNote::None) {
-    title = note == bleturner::LinkNote::Connecting ? tr(STR_BT_CONNECTING) : tr(STR_BT_FAILED);
-  } else if (automaticPageTurnActive) {
-    title = tr(STR_AUTO_TURN_ENABLED) + std::to_string(60 * 1000 / pageTurnDuration);
-    const uint8_t statusBarHeight = UITheme::getInstance().getStatusBarHeight();
-    if (statusBarHeight == 0 || statusBarHeight == UITheme::getInstance().getProgressBarHeight()) {
-      textYOffset += UITheme::getInstance().getMetrics().statusBarVerticalMargin;
+void EpubReaderActivity::ensureStatusMarks(const reader_status_bar::Config& config) {
+  if (statusMarksLoaded || !epub || !config.enabled || !config.chapterMarkers ||
+      config.bookProgress.edge == reader_status_bar::Edge::Off)
+    return;
+  statusMarksLoaded = true;
+  statusMarkCount = 0;
+  {
+    const int tocCount = epub->getTocItemsCount();
+    // Do not scan an unbounded TOC for an optional decoration.
+    if (tocCount <= 256) {
+      int topLevel = 256;
+      for (int i = 0; i < tocCount; ++i) {
+        const auto toc = epub->getTocItem(i);
+        if (toc.spineIndex < 0 || toc.spineIndex >= epub->getSpineItemsCount()) continue;
+        if (toc.level < topLevel) {
+          topLevel = toc.level;
+          statusMarkCount = 0;
+        }
+        if (toc.level != topLevel) continue;
+        const int mark = static_cast<int>(epub->calculateProgress(toc.spineIndex, 0.0f) * 1000);
+        if (mark <= 0 || mark >= 1000 || (statusMarkCount && mark <= statusChapterMarks[statusMarkCount - 1])) continue;
+        if (statusMarkCount == std::size(statusChapterMarks)) {
+          statusMarkCount = 0;
+          break;
+        }
+        statusChapterMarks[statusMarkCount++] = static_cast<uint16_t>(mark);
+      }
     }
-  } else if (sb.titleMode == CrossPointSettings::STATUS_BAR_TITLE::CHAPTER_TITLE) {
-    // The lookup reads book.bin; a page render draws the bar several times.
-    if (statusTitleSpine != currentSpineIndex && epub) {
+  }
+}
+
+reader_status_bar::Config EpubReaderActivity::activeStatusBar() const {
+  using namespace reader_status_bar;
+  auto config = SETTINGS.readerStatusBar;
+  if (!config.enabled) return config;
+  const auto titleVisible = [&](Item item) {
+    const auto pos = config.position(item);
+    return (config.topText && onEdge(pos, Edge::Top)) || (config.bottomText && onEdge(pos, Edge::Bottom));
+  };
+  if (automaticPageTurnActive && !titleVisible(Item::BookTitle) && !titleVisible(Item::ChapterTitle)) {
+    config.bottomText = true;
+    config.set(Item::ChapterTitle, Position::BottomCenter);
+  }
+  return config;
+}
+
+void EpubReaderActivity::renderStatusBar() const {
+  using namespace reader_status_bar;
+  const auto config = activeStatusBar();
+  if (!config.enabled) return;
+  const auto visible = [&](Item item) {
+    const auto pos = config.position(item);
+    return (config.topText && onEdge(pos, Edge::Top)) || (config.bottomText && onEdge(pos, Edge::Bottom));
+  };
+  Data data;
+  data.page = section ? section->currentPage + 1 : 1;
+  const float pageCount = section ? section->estimatedTotalPages() : 1;
+  data.pages = std::max(1, static_cast<int>(pageCount));
+  const float chapterProgress = pageCount > 0 ? data.page / pageCount : 0;
+  const float bookProgress = epub ? epub->calculateProgress(currentSpineIndex, chapterProgress) : 0;
+  data.bookPercent = std::clamp(static_cast<int>(std::lround(bookProgress * 100)), 0, 100);
+  data.chapterPercent = std::clamp(static_cast<int>(std::lround(chapterProgress * 100)), 0, 100);
+  data.pageEstimated = section && section->isBuilding();
+  data.bookmarked = currentPageBookmarked;
+  data.bookTitle = epub ? epub->getTitle().c_str() : "";
+
+  if (epub && (visible(Item::ChapterTitle) || visible(Item::ChapterNumber))) {
+    if (statusTitleSpine != currentSpineIndex) {
       const int tocIndex = epub->getTocIndexForSpineIndex(currentSpineIndex);
-      statusTitle = tocIndex != -1 ? epub->getTocItem(tocIndex).title : tr(STR_UNNAMED);
+      statusTitle = tocIndex >= 0 ? epub->getTocItem(tocIndex).title : tr(STR_UNNAMED);
+      statusChapterNumber = tocIndex + 1;
+      statusChapterCount = epub->getTocItemsCount();
       statusTitleSpine = currentSpineIndex;
     }
-    title = epub ? statusTitle : tr(STR_UNNAMED);
-  } else if (sb.titleMode == CrossPointSettings::STATUS_BAR_TITLE::BOOK_TITLE) {
-    title = epub ? epub->getTitle() : "";
+    data.chapterTitle = statusTitle.c_str();
+    data.chapterNumber = statusChapterNumber;
+    data.chapterCount = statusChapterCount;
   }
-
-  GUI.drawStatusBar(renderer, bookProgress, currentPage, pageCount, title, 0, textYOffset, true, currentPageBookmarked,
-                    section ? section->isBuilding() : false);
+  if (visible(Item::SessionPages))
+    data.sessionPages = static_cast<int>(std::min<uint32_t>(readerSession.forwardPages(), INT32_MAX));
+  if (visible(Item::ChapterTime) && section && !data.pageEstimated)
+    data.chapterMinutes = estimateChapterMinutes(readerSession.trackedSeconds(), readerSession.qualifiedTurns(),
+                                                 std::max(0, data.pages - data.page));
+  if (visible(Item::BookTime) && readerSession.qualifiedTurns() >= 5)
+    data.bookMinutes = estimateBookMinutes(
+        readerSession.trackedSeconds(), readerSession.localStartProgressBp(), readerSession.localEndProgressBp(),
+        static_cast<uint16_t>(std::clamp(static_cast<int>(std::lround(bookProgress * 10000)), 0, 10000)));
+  if (visible(Item::ParagraphPages) && section && !data.pageEstimated) {
+    if (statusParagraphSpine != currentSpineIndex || statusParagraphPage != section->currentPage ||
+        statusParagraphTotalPages != data.pages) {
+      const auto remaining = section->getParagraphPagesLeft(section->currentPage);
+      statusParagraphPages = remaining ? static_cast<int>(*remaining) : -1;
+      statusParagraphSpine = currentSpineIndex;
+      statusParagraphPage = section->currentPage;
+      statusParagraphTotalPages = data.pages;
+    }
+    data.paragraphPages = statusParagraphPages;
+  }
+  if (config.chapterMarkers && config.bookProgress.edge != Edge::Off && statusMarksLoaded) {
+    data.chapterMarks = statusChapterMarks;
+    data.chapterMarkCount = statusMarkCount;
+  }
+  char notice[96]{};
+  const auto note = linkNoteTitle.draw(visible(Item::BookTitle) || visible(Item::ChapterTitle), bleturner::linkNote());
+  if (note == bleturner::LinkNote::Connected) {
+    const auto peer = bleturner::linked();
+    snprintf(notice, sizeof(notice), tr(STR_BT_CONNECTED_TO), peer.name[0] != '\0' ? peer.name : peer.addr);
+    data.notice = notice;
+  } else if (note == bleturner::LinkNote::LowMemory) {
+    data.notice = tr(STR_BT_LOW_MEMORY);
+  } else if (note != bleturner::LinkNote::None) {
+    data.notice = note == bleturner::LinkNote::Connecting ? tr(STR_BT_CONNECTING) : tr(STR_BT_FAILED);
+  } else if (automaticPageTurnActive) {
+    snprintf(notice, sizeof(notice), "%s%lu", tr(STR_AUTO_TURN_ENABLED), 60UL * 1000 / pageTurnDuration);
+    data.notice = notice;
+  }
+  GUI.drawReaderStatusBar(renderer, config, data, UITheme::getContentArea(renderer));
 }
 
 // ---------------------------------------------------------------------------
@@ -3323,6 +3436,7 @@ void EpubReaderActivity::renderOverlay() {
       using MA = EpubReaderMenuActivity::MenuAction;
       const auto action = self->moreItems[i].action;
       if (action == MA::NIGHT_MODE) GUI.setCheckboxRow(item, SETTINGS.screenInverted);
+      if (action == MA::STATUS_BAR_TOGGLE) GUI.setCheckboxRow(item, SETTINGS.readerStatusBar.enabled);
       if (action == MA::BLUETOOTH) GUI.setCheckboxRow(item, SETTINGS.ble.enabled);
       if (action == MA::FRONTLIGHT) GUI.setCheckboxRow(item, Frontlight.isOn());
     };
@@ -3739,6 +3853,12 @@ void EpubReaderActivity::activateMoreRow(int row) {
         renderOverlay();
         pushOverlayRefresh();
       }
+      return;
+    case MA::STATUS_BAR_TOGGLE:
+      SETTINGS.readerStatusBar.enabled = !SETTINGS.readerStatusBar.enabled;
+      SETTINGS.saveToFile();
+      discardOverlayPage();
+      requestUpdate();
       return;
     case MA::NIGHT_MODE:
       SETTINGS.screenInverted = SETTINGS.screenInverted == 0 ? 1 : 0;

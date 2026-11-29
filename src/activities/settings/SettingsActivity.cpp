@@ -272,8 +272,11 @@ void SettingsActivity::rebuildSettings() {
     }
     const bool sleepScreenRow = setting.valuePtr == &CrossPointSettings::sleepScreen;
     const bool isUiTheme = setting.nameId == StrId::STR_UI_THEME;
+    const bool isStatusBar = setting.nameId == StrId::STR_SB_ENABLED;
     settings.push_back(std::move(setting));
     if (isUiTheme) addAction(SettingsSection::Display, StrId::STR_UI_FONT, SettingAction::UiFont);
+    if (isStatusBar)
+      addAction(SettingsSection::Reader, StrId::STR_CUSTOMISE_STATUS_BAR, SettingAction::CustomiseStatusBar);
     // Custom and Cover + Custom use the independent wallpaper pack registry.
     // Keep its picker adjacent to Sleep Screen, never at the foot of Display.
     if (section == SettingsSection::Display && sleepScreenRow && sleepscreen::usesCustomSource(SETTINGS.sleepScreen)) {
@@ -294,7 +297,6 @@ void SettingsActivity::rebuildSettings() {
   if (halClock.isAvailable()) {
     addAction(SettingsSection::General, StrId::STR_CLOCK, SettingAction::ClockSettings);
   }
-  addAction(SettingsSection::Reader, StrId::STR_CUSTOMISE_STATUS_BAR, SettingAction::CustomiseStatusBar);
   addAction(SettingsSection::Reader, StrId::STR_CLEAR_READING_CACHE, SettingAction::ClearCache);
 
   addAction(SettingsSection::Library, StrId::STR_LIBRARY_REBUILD, SettingAction::RefreshLibrary);
