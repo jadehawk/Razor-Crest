@@ -131,7 +131,7 @@ void XtcReaderActivity::renderStatusBarOverlay(GfxRenderer& renderer) const {
                                            readerSession.localEndProgressBp(),
                                            static_cast<uint16_t>(std::clamp(data.bookPercent, 0, 100) * 100));
   }
-  GUI.drawReaderStatusBar(renderer, config, data, UITheme::getContentArea(renderer), true);
+  GUI.drawReaderStatusBar(renderer, config, data, UITheme::getContentArea(renderer), true, true);
 }
 void XtcReaderActivity::renderPage() {
   const ReaderUtils::ReaderRefreshScope readerRefresh;

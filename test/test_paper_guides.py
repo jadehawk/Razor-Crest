@@ -59,7 +59,8 @@ assert "UiListActivity::render(std::move(lock))" in guides_ui
 paint = reader.split("void EpubReaderActivity::renderContents(", 1)[1]
 bw_guides = paint.index("drawPaperGuides(0, renderer.getDisplayHeight());")
 bw_clippings = paint.index("drawClippingHighlights(*page", bw_guides)
-bw_text = paint.index("page->render(renderer, fontId", bw_guides)
+bw_text = paint.index("renderWeightedPage();", bw_clippings)
+assert "page->render(renderer, fontId" in paint.split("const auto renderWeightedPage =", 1)[1].split("};", 1)[0]
 assert bw_guides < bw_clippings < bw_text
 assert "auto renderGrayscalePass = [&](const int stripTop, const int stripBottom)" in paint
 assert "drawPaperGuides(stripTop, stripBottom);" in paint

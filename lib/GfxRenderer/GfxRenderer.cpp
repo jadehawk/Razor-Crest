@@ -549,7 +549,16 @@ static void renderCharScaled(const GfxRenderer& renderer, const EpdFontFamily& f
       }
       const bool ink = halving ? (is2Bit ? (maxRaw >= 2 || coverage >= 2) : maxRaw != 0)
                                : samples > 0 && coverage * 2 >= samples * 3;
-      if (ink) renderer.drawPixel(baseX + dstX, baseY + dstY, pixelState);
+      if (ink) {
+        const int x = baseX + dstX;
+        const int y = baseY + dstY;
+        renderer.drawPixel(x, y, pixelState);
+        if (const auto weight = renderer.getTextWeight()) {
+          renderer.drawPixel(x + 1, y, pixelState);
+          if (weight == 2) renderer.drawPixel(x + 2, y, pixelState);
+          renderer.drawPixel(x, y + 1, pixelState);
+        }
+      }
     }
   }
 }
@@ -579,13 +588,15 @@ static void renderCharImpl(const GfxRenderer& renderer, GfxRenderer::RenderMode 
   if constexpr (rotation == TextRotation::Rotated90CW) {
     const int ob = cursorX + fontData->ascender - top;
     const int ib = cursorY - left;
-    if (!renderer.glyphIntersectsStrip(ob, ib - (width - 1), ob + height - 1, ib)) {
+    if (!renderer.glyphIntersectsStrip(ob, ib - (width - 1) - renderer.getTextWeight(),
+                                       ob + height - 1 + (renderer.getTextWeight() != 0), ib)) {
       return;
     }
   } else {
     const int gx0 = cursorX + left;
     const int gy0 = cursorY - top;
-    if (!renderer.glyphIntersectsStrip(gx0, gy0, gx0 + width - 1, gy0 + height - 1)) {
+    if (!renderer.glyphIntersectsStrip(gx0, gy0, gx0 + width - 1 + renderer.getTextWeight(),
+                                       gy0 + height - 1 + (renderer.getTextWeight() != 0))) {
       return;
     }
   }
@@ -621,7 +632,8 @@ void GfxRenderer::drawGlyphBitmap(const uint8_t* bitmap, const int width, const 
                                   const glyphBitmap::Frame& frame, const bool twoBit, const RenderMode mode,
                                   const bool state) const {
   // Apply the logical clip rectangle before rotating, in glyph-local pixels.
-  glyphBitmap::Clip clip{0, 0, width, height};
+  const uint8_t weight = textWeight_;
+  glyphBitmap::Clip clip{0, 0, width + weight, height + (weight != 0)};
   glyphBitmap::clipToRect(frame, clipLeft_, clipTop_, clipRight_, clipBottom_, clip);
 
   // Writes go to the framebuffer, or to the strip scratch in tiled grayscale
@@ -643,6 +655,18 @@ void GfxRenderer::drawGlyphBitmap(const uint8_t* bitmap, const int width, const 
   const glyphBitmap::Plane plane = mode == BW              ? glyphBitmap::Plane::BW
                                    : mode == GRAYSCALE_MSB ? glyphBitmap::Plane::GrayMSB
                                                            : glyphBitmap::Plane::GrayLSB;
+  if (weight) {
+#ifdef BOARD_HAS_PSRAM
+    if (_grayPairMsb) {
+      glyphBitmap::drawWeighted(bitmap, width, height, twoBit,
+                                absoluteGrayPlanes ? glyphBitmap::Plane::BW : glyphBitmap::Plane::GrayLSB, state,
+                                target, clip, weight, _grayPairMsb);
+      return;
+    }
+#endif
+    glyphBitmap::drawWeighted(bitmap, width, height, twoBit, plane, state, target, clip, weight);
+    return;
+  }
 #ifdef BOARD_HAS_PSRAM
   if (_grayPairMsb) {
     glyphBitmap::drawGrayPair(bitmap, width, height, twoBit, absoluteGrayPlanes, state, target, _grayPairMsb, clip);

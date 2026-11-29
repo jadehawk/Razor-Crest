@@ -53,6 +53,7 @@ class GfxRenderer {
   RenderMode renderMode;
   mutable bool absoluteGrayPlanes = false;
   bool ditherImagesInBw = false;
+  mutable uint8_t textWeight_ = 0;
   Orientation orientation;
   bool fadingFix;
   uint8_t* frameBuffer = nullptr;
@@ -311,6 +312,22 @@ class GfxRenderer {
     clipBottom_ = y + height;
   }
   void drawPixel(int x, int y, bool state = true) const;
+  uint8_t getTextWeight() const { return textWeight_; }
+  // The reader/preview own the effect; restore it before drawing UI chrome.
+  class TextWeightScope {
+   public:
+    TextWeightScope(const GfxRenderer& renderer, uint8_t weight)
+        : renderer_(renderer), previous_(renderer.textWeight_) {
+      renderer_.textWeight_ = weight > 2 ? 2 : weight;
+    }
+    ~TextWeightScope() { renderer_.textWeight_ = previous_; }
+    TextWeightScope(const TextWeightScope&) = delete;
+    TextWeightScope& operator=(const TextWeightScope&) = delete;
+
+   private:
+    const GfxRenderer& renderer_;
+    uint8_t previous_;
+  };
   // Draw glyph ink with clipping and orientation resolved once per glyph.
   void drawGlyphBitmap(const uint8_t* bitmap, int width, int height, const glyphBitmap::Frame& frame, bool twoBit,
                        RenderMode mode, bool state) const;

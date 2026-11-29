@@ -143,6 +143,10 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   emit(SettingInfo::Toggle(StrId::STR_TEXT_AA, &CrossPointSettings::textAntiAliasing, "textAntiAliasing",
                            StrId::STR_CAT_READER)
            .withTextSettings());
+  emit(SettingInfo::Enum(StrId::STR_TEXT_WEIGHT, &CrossPointSettings::textWeight,
+                         {StrId::STR_NORMAL, StrId::STR_TEXT_WEIGHT_MEDIUM, StrId::STR_TEXT_WEIGHT_HEAVY}, "textWeight",
+                         StrId::STR_CAT_READER)
+           .withTextSettings());
   // Persist decorator preferences through the shared settings system, but use
   // the dedicated Reader > Decorators UI instead of flat device/WebUI rows.
   emit(SettingInfo::Enum(StrId::STR_PAPER_GUIDES, &CrossPointSettings::paperGuidesMode,

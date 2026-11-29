@@ -116,6 +116,7 @@ void renderPreview(const GfxRenderer& renderer, PreviewLayout& layout, int previ
     layout.key = key;
   }
 
+  const GfxRenderer::TextWeightScope weight(renderer, SETTINGS.textWeight);
   // Draw the sample twice so the paragraph gap is visible
   int y = top + previewPadding;
   const int textBottomLimit = top + height - labelReserved;

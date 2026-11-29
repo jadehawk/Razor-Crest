@@ -85,6 +85,8 @@ void StatusBarSettingsActivity::rebuildRows() {
   static constexpr RowDef device[] = {
       {Row::Battery, StrId::STR_BATTERY}, {Row::Clock, StrId::STR_CLOCK}, {Row::Reset, StrId::STR_SB_RESET_SECTION}};
   static constexpr RowDef appearance[] = {{Row::FontSize, StrId::STR_SB_FONT_SIZE},
+                                          {Row::TopTextOffset, StrId::STR_SB_TOP_TEXT_OFFSET},
+                                          {Row::BottomTextOffset, StrId::STR_SB_BOTTOM_TEXT_OFFSET},
                                           {Row::Separator, StrId::STR_SB_SEPARATOR},
                                           {Row::TitleOverflow, StrId::STR_SB_TITLE_OVERFLOW},
                                           {Row::XtcMode, StrId::STR_XTC_STATUS_BAR},
@@ -197,6 +199,8 @@ void StatusBarSettingsActivity::resetSection() {
       break;
     case Page::Appearance:
       config.fontSize = defaults.fontSize;
+      config.topTextOffset = defaults.topTextOffset;
+      config.bottomTextOffset = defaults.bottomTextOffset;
       config.separator = defaults.separator;
       config.titleOverflow = defaults.titleOverflow;
       SETTINGS.xtcStatusBarMode = CrossPointSettings::XTC_STATUS_BAR_HIDE;
@@ -319,6 +323,18 @@ void StatusBarSettingsActivity::activateIndex(int index) {
     case Row::FontSize:
       choose(StrId::STR_SB_FONT_SIZE, fonts, 3, config.fontSize, [](int v) { SETTINGS.readerStatusBar.fontSize = v; });
       break;
+    case Row::TopTextOffset:
+    case Row::BottomTextOffset: {
+      const bool top = row == Row::TopTextOffset;
+      const auto label = top ? StrId::STR_SB_TOP_TEXT_OFFSET : StrId::STR_SB_BOTTOM_TEXT_OFFSET;
+      optionPopup.show(I18N.get(label), textOffsetLabels, std::size(textOffsetLabels),
+                       textOffsetIndex(top ? config.topTextOffset : config.bottomTextOffset), [this, top](int v) {
+                         auto& bar = SETTINGS.readerStatusBar;
+                         (top ? bar.topTextOffset : bar.bottomTextOffset) = textOffsetFromIndex(v);
+                         saveCustom();
+                       });
+      break;
+    }
     case Row::Separator:
       choose(StrId::STR_SB_SEPARATOR, separators, 3, static_cast<int>(config.separator),
              [](int v) { SETTINGS.readerStatusBar.separator = static_cast<Separator>(v); });
@@ -392,6 +408,10 @@ const char* StatusBarSettingsActivity::rowValue(Row row, int index) {
       return progressOffsetLabels[config.chapterProgress.offset + maxProgressOffset];
     case Row::FontSize:
       return I18N.get(fonts[config.fontSize]);
+    case Row::TopTextOffset:
+      return textOffsetLabels[textOffsetIndex(config.topTextOffset)];
+    case Row::BottomTextOffset:
+      return textOffsetLabels[textOffsetIndex(config.bottomTextOffset)];
     case Row::Separator:
       return I18N.get(separators[static_cast<int>(config.separator)]);
     case Row::TitleOverflow:
@@ -407,7 +427,9 @@ int StatusBarSettingsActivity::footerStatusHeight() const {
   const auto& config = SETTINGS.readerStatusBar;
   const int bands = BaseTheme::readerStatusBarHeight(renderer, config, Edge::Top, true) +
                     BaseTheme::readerStatusBarHeight(renderer, config, Edge::Bottom, true);
-  return bands + previewBody + previewPadding * 2 + renderer.getLineHeight(UI_10_FONT_ID);
+  int top, right, bottom, left;
+  renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+  return bands + top + bottom + previewBody + previewPadding * 2 + renderer.getLineHeight(UI_10_FONT_ID);
 }
 
 void StatusBarSettingsActivity::buildScreen(UiScreen& screen) {
@@ -480,9 +502,11 @@ void StatusBarSettingsActivity::renderOverlay() {
   data.chapterMarkCount = std::size(marks);
   const Rect preview{frameX + 3, frameY + 3, frameW - 6, frameH - 6};
   GUI.drawReaderStatusBar(renderer, SETTINGS.readerStatusBar, data, preview);
+  int top, right, bottomInset, left;
+  renderer.getOrientedViewableTRBL(&top, &right, &bottomInset, &left);
   const int textY =
-      preview.y + BaseTheme::readerStatusBarHeight(renderer, SETTINGS.readerStatusBar, Edge::Top, true) + 5;
-  const int textBottom = preview.y + preview.height -
+      preview.y + top + BaseTheme::readerStatusBarHeight(renderer, SETTINGS.readerStatusBar, Edge::Top, true) + 5;
+  const int textBottom = preview.y + preview.height - bottomInset -
                          BaseTheme::readerStatusBarHeight(renderer, SETTINGS.readerStatusBar, Edge::Bottom, true);
   for (int y = textY; y + 2 < textBottom - 3; y += 8)
     renderer.fillRect(preview.x + 10, y, std::max(0, preview.width - (y + 8 >= textBottom ? 60 : 20)), 2, true);

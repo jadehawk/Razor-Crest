@@ -98,6 +98,8 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   barJson["chapterOffset"] = bar.chapterProgress.offset;
   barJson["topText"] = bar.topText;
   barJson["bottomText"] = bar.bottomText;
+  barJson["topTextOffset"] = bar.topTextOffset;
+  barJson["bottomTextOffset"] = bar.bottomTextOffset;
   barJson["bookEdge"] = static_cast<uint8_t>(bar.bookProgress.edge);
   barJson["chapterEdge"] = static_cast<uint8_t>(bar.chapterProgress.edge);
   barJson["bookThickness"] = bar.bookProgress.thickness;
@@ -239,6 +241,8 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
     bar.chapterProgress.offset = std::clamp(barJson["chapterOffset"] | 0, -maxProgressOffset, maxProgressOffset);
     bar.topText = barJson["topText"] | bar.topText;
     bar.bottomText = barJson["bottomText"] | bar.bottomText;
+    bar.topTextOffset = normalizeTextOffset(barJson["topTextOffset"] | 0);
+    bar.bottomTextOffset = normalizeTextOffset(barJson["bottomTextOffset"] | 0);
     bar.bookProgress.edge = static_cast<Edge>(barJson["bookEdge"] | uint8_t{0});
     bar.chapterProgress.edge = static_cast<Edge>(barJson["chapterEdge"] | uint8_t{0});
     bar.bookProgress.thickness = barJson["bookThickness"] | uint8_t{1};

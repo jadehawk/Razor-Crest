@@ -43,6 +43,8 @@ class StatusBarSettingsActivity final : public UiListActivity {
     ChapterTime,
     BookTime,
     FontSize,
+    TopTextOffset,
+    BottomTextOffset,
     Separator,
     TitleOverflow,
     XtcMode

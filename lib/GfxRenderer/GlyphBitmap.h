@@ -166,6 +166,48 @@ inline void draw(const uint8_t* bitmap, int width, int height, bool twoBit, Plan
   drawImpl<false>(bitmap, width, height, twoBit, plane, state, target, clip, nullptr);
 }
 
+// Synthetic ink weight: maximum coverage of the original glyph and the
+// shifted copies (one/two pixels right, one down). Decode a rolling horizontal
+// window once per row and write each output pixel once. No scratch bitmap.
+inline void drawWeighted(const uint8_t* bitmap, int width, int height, bool twoBit, Plane plane, bool state,
+                         const Target& target, Clip clip, uint8_t weight, uint8_t* secondBuffer = nullptr) {
+  if (!weight || width <= 0 || height <= 0) return;
+  weight = std::min<uint8_t>(weight, 2);
+  clip.left = std::max(clip.left, 0);
+  clip.top = std::max(clip.top, 0);
+  clip.right = std::min(clip.right, width + weight);
+  clip.bottom = std::min(clip.bottom, height + 1);
+  clipToRect(target.frame, 0, target.originY, target.width, target.originY + target.rows, clip);
+  if (clip.left >= clip.right || clip.top >= clip.bottom) return;
+
+  const uint8_t levels = !twoBit ? 0x02 : plane == Plane::BW ? 0x0e : plane == Plane::GrayMSB ? 0x06 : 0x04;
+  const bool clearBits = !twoBit || plane == Plane::BW ? state : false;
+  const uint8_t secondLevels = twoBit && plane != Plane::BW ? 0x06 : levels;
+  const auto sample = [&](int row, int x) -> uint8_t {
+    if (row < 0 || row >= height || x < 0 || x >= width) return 0;
+    const int pos = row * width + x;
+    return twoBit ? (bitmap[pos >> 2] >> (6 - (pos & 3) * 2)) & 3 : (bitmap[pos >> 3] >> (7 - (pos & 7))) & 1;
+  };
+  const auto& frame = target.frame;
+  const int strideBits = target.stride * 8;
+  const int stepX = frame.dxY * strideBits + frame.dxX;
+  const int stepY = frame.dyY * strideBits + frame.dyX;
+  int rowBit = (frame.y - target.originY) * strideBits + frame.x + clip.left * stepX + clip.top * stepY;
+  for (int y = clip.top; y < clip.bottom; ++y, rowBit += stepY) {
+    uint8_t previous = sample(y, clip.left - 1);
+    uint8_t previous2 = weight == 2 ? sample(y, clip.left - 2) : 0;
+    int dest = rowBit;
+    for (int x = clip.left; x < clip.right; ++x, dest += stepX) {
+      const uint8_t current = sample(y, x);
+      const uint8_t ink = std::max(std::max(current, previous), std::max(previous2, sample(y - 1, x)));
+      paint(target.buffer, dest, ink, levels, clearBits);
+      if (secondBuffer) paint(secondBuffer, dest, ink, secondLevels, clearBits);
+      previous2 = weight == 2 ? previous : 0;
+      previous = current;
+    }
+  }
+}
+
 // Identical geometry and clipping for both planes; decode each source pixel once.
 inline void drawGrayPair(const uint8_t* bitmap, int width, int height, bool twoBit, bool absolute, bool state,
                          const Target& lsb, uint8_t* msb, Clip clip) {

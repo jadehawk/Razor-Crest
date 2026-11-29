@@ -552,6 +552,24 @@ void forEachSetting(const SdCardFontRegistry* registry, const std::vector<Dictio
     add(
         StrId::STR_SB_FONT_SIZE, "readerBarFont", {StrId::STR_SB_SMALL, StrId::STR_SB_MEDIUM, StrId::STR_SB_LARGE},
         [] { return SETTINGS.readerStatusBar.fontSize; }, [](uint8_t v) { SETTINGS.readerStatusBar.fontSize = v; });
+    for (const bool top : {true, false}) {
+      const char* key = top ? "readerBarTopTextOffset" : "readerBarBottomTextOffset";
+      if (!wants(key)) continue;
+      auto setting = SettingInfo::DynamicEnum(
+          top ? StrId::STR_SB_TOP_TEXT_OFFSET : StrId::STR_SB_BOTTOM_TEXT_OFFSET, {},
+          [top] {
+            const auto& bar = SETTINGS.readerStatusBar;
+            return static_cast<uint8_t>(textOffsetIndex(top ? bar.topTextOffset : bar.bottomTextOffset));
+          },
+          [top](uint8_t v) {
+            auto& bar = SETTINGS.readerStatusBar;
+            (top ? bar.topTextOffset : bar.bottomTextOffset) = textOffsetFromIndex(v);
+            bar.preset = Preset::Custom;
+          },
+          key, category);
+      setting.enumStringValues.assign(std::begin(textOffsetLabels), std::end(textOffsetLabels));
+      visit(setting);
+    }
     add(
         StrId::STR_SB_SEPARATOR, "readerBarSeparator", {StrId::STR_NONE_OPT, StrId::STR_SB_DOT, StrId::STR_SB_LINE},
         [] { return static_cast<uint8_t>(SETTINGS.readerStatusBar.separator); },
@@ -568,7 +586,7 @@ inline std::vector<SettingInfo> getSettingsList(const SdCardFontRegistry* regist
                                                 const std::vector<DictionaryEntry>* dictionaries = nullptr) {
   std::vector<SettingInfo> v;
   // Room for every base entry and the dictionary, so the list never reallocates.
-  v.reserve(countBaseSettings() + 27 + (dictionaries && !dictionaries->empty() ? 1 : 0));
+  v.reserve(countBaseSettings() + 29 + (dictionaries && !dictionaries->empty() ? 1 : 0));
   forEachSetting(
       registry, dictionaries, [](const char*) { return true; }, [&v](SettingInfo& s) { v.push_back(std::move(s)); });
   return v;

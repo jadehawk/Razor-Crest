@@ -305,12 +305,14 @@ void checkStyleRowsFit(const BoardConfig::BoardProfile& profile, GfxRenderer::Or
   activity.renderer.orientation = orientation;
   activity.enterGeometry();
   const char* labels[] = {""" + style_labels + r"""};
-  for (const char* label : labels) {
+  for (size_t i = 0; i < std::size(labels); ++i) {
     fui::ListItem row;
-    row.label = label;
-    row.toggle = true;
+    row.label = labels[i];
+    row.toggle = i < 4;
+    if (!row.toggle) row.value = "Medium";
     activity.rowItems_.push_back(row);
   }
+  assert(std::string(labels[4]) == "Text Weight");
 
   Target target;
   fui::DeviceContext device;
@@ -326,7 +328,7 @@ void checkStyleRowsFit(const BoardConfig::BoardProfile& profile, GfxRenderer::Or
   auto theme = uiThemeTokens(target);
   for (bool checked : {false, true}) {
     for (auto& row : activity.rowItems_) row.toggleChecked = checked;
-    for (int focus : {0, 1, 2, 3, 4}) {
+    for (int focus = 0; focus <= static_cast<int>(std::size(labels)); ++focus) {
       activity.selected = focus;
       activity.nav.reset(focus);
       interactions.clear();
@@ -336,20 +338,25 @@ void checkStyleRowsFit(const BoardConfig::BoardProfile& profile, GfxRenderer::Or
       target.textStrings.clear();
       target.clippedText = false;
       activity.buildRows(screen);
-      if (activity.nav.drawnRows != 4) {
-        std::fprintf(stderr, "%s orientation %d: list height %d, full rows %d\n",
-                     profile.name, static_cast<int>(orientation), screen.contentRect().height, activity.nav.drawnRows);
+      const auto content = screen.contentRect();
+      assert(activity.nav.drawnRows > 0);
+      if (focus > 0) {
+        assert(activity.nav.top <= focus - 1);
+        assert(focus - 1 < activity.nav.top + activity.nav.drawnRows);
+        assert(std::find(target.textStrings.begin(), target.textStrings.end(), labels[focus - 1]) !=
+               target.textStrings.end());
       }
-      assert(activity.nav.top == 0);
-      assert(activity.nav.drawnRows == 4);
-      assert(target.textRects.size() == 4);
-      assert(!target.clippedText);
-      assert(target.textStrings[0].find("(no preview)") == std::string::npos);
-      for (int row = 0; row < 4; ++row) {
-        assert(target.textStrings[row] == labels[row]);
+      for (const auto& rect : target.textRects) {
+        assert(rect.y >= content.y && rect.bottom() <= content.bottom());
+        assert(rect.x >= content.x && rect.right() <= content.right());
+      }
+      for (int row = activity.nav.top; row < activity.nav.top + activity.nav.drawnRows; ++row) {
+        if (row >= static_cast<int>(std::size(labels))) break;
+        const auto it = std::find(target.textStrings.begin(), target.textStrings.end(), labels[row]);
+        assert(it != target.textStrings.end());
+        const auto index = static_cast<size_t>(it - target.textStrings.begin());
         assert(target.measureText(theme.smallText.font, labels[row], theme.smallText).width <=
-               target.textRects[row].width);
-        if (row != 0) assert(target.textStrings[row].find("(no preview)") != std::string::npos);
+               target.textRects[index].width);
       }
     }
   }

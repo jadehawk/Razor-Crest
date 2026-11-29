@@ -4,6 +4,109 @@
 
 using namespace reader_status_bar;
 
+TEST(ReaderStatusBar, TextOffsetsReclaimSpaceWithoutCollidingWithProgress) {
+  for (int i = 0; i <= 10; ++i) {
+    EXPECT_EQ(textOffsetFromIndex(i), -15 + i * 3);
+    EXPECT_EQ(textOffsetIndex(textOffsetFromIndex(i)), i);
+  }
+  EXPECT_EQ(normalizeTextOffset(-100), -15);
+  EXPECT_EQ(normalizeTextOffset(100), 15);
+  EXPECT_EQ(normalizeTextOffset(-4), -3);
+  EXPECT_EQ(normalizeTextOffset(5), 6);
+  for (const auto edge : {Edge::Top, Edge::Bottom}) {
+    const bool top = edge == Edge::Top;
+    for (int safe : {0, 3, 9, 20}) {
+      for (int bars = 0; bars <= 2; ++bars) {
+        for (int a = -5; a <= 5; ++a) {
+          for (int b = -5; b <= 5; ++b) {
+            Config config;
+            config.set(Item::BookTitle, top ? Position::TopCenter : Position::BottomCenter);
+            config.titleOverflow = TitleOverflow::Wrap;
+            if (bars >= 1) config.bookProgress.edge = edge;
+            if (bars >= 2) config.chapterProgress.edge = edge;
+            config.bookProgress.offset = a;
+            config.chapterProgress.offset = b;
+            const int lineHeight = 24;
+            const int gap = 4;
+            const auto baseline = bandLayout(config, edge, true, true, lineHeight, gap, safe);
+            EXPECT_EQ(baseline.height, progressHeight(config, edge, true) + 2 * lineHeight + gap);
+            int previousHeight = 0;
+            int extent = 0;
+            int used = 0;
+            for (const auto* progress : {&config.bookProgress, &config.chapterProgress}) {
+              if (progress->edge != edge) continue;
+              const int y = progressBarY(edge, top ? 0 : 800, used, *progress);
+              const int inner = top ? y + progress->pixels() : 800 - y;
+              extent = std::max(extent, inner);
+              used += progress->slotPixels();
+            }
+            EXPECT_EQ(progressExtent(config, edge, true), extent);
+            for (int inward = -15; inward <= 15; inward += 3) {
+              (top ? config.topTextOffset : config.bottomTextOffset) = top ? inward : -inward;
+              const auto layout = bandLayout(config, edge, true, true, lineHeight, gap, safe);
+              EXPECT_GE(layout.textStart, safe);
+              if (extent) {
+                EXPECT_GE(layout.textStart, extent + gap / 2);
+              }
+              EXPECT_GE(safe + layout.height, layout.textStart + 2 * lineHeight);
+              EXPECT_GE(layout.height, previousHeight);
+              EXPECT_EQ(layout.height, bandHeight(config, edge, true, true, lineHeight, gap, safe));
+              if (inward < 0) {
+                EXPECT_LE(layout.height, baseline.height);
+              }
+              if (inward > 0) {
+                EXPECT_EQ(layout.height, baseline.height + inward);
+              }
+              previousHeight = layout.height;
+            }
+          }
+        }
+      }
+    }
+  }
+  Config picco;
+  picco.set(Item::Clock, Position::TopLeft);
+  picco.chapterProgress.edge = Edge::Top;
+  picco.chapterProgress.offset = -5;
+  const auto before = bandLayout(picco, Edge::Top, true, true, 24, 4, 9);
+  picco.topTextOffset = -15;
+  const auto after = bandLayout(picco, Edge::Top, true, true, 24, 4, 9);
+  EXPECT_EQ(before.height - after.height, 15);
+  picco.topText = false;
+  EXPECT_EQ(bandHeight(picco, Edge::Top, true, true, 24, 4, 9), picco.chapterProgress.slotPixels());
+  picco.enabled = false;
+  EXPECT_EQ(bandHeight(picco, Edge::Top, true, true, 24, 4, 9), 0);
+}
+
+TEST(ReaderStatusBar, FontSizesAndBatteryGeometryIncreaseTogether) {
+  EXPECT_EQ(fontPointSize(0), 8);
+  EXPECT_EQ(fontPointSize(1), 10);
+  EXPECT_EQ(fontPointSize(2), 12);
+  EXPECT_EQ(fontPointSize(255), 8);
+  for (int baseWidth : {15, 16}) {
+    auto previous = batterySize(0, baseWidth, 12);
+    EXPECT_EQ(previous.width, baseWidth);
+    EXPECT_EQ(previous.height, 12);
+    EXPECT_EQ(previous.footprint(), baseWidth + 1);
+    for (uint8_t size = 1; size <= 2; ++size) {
+      const auto icon = batterySize(size, baseWidth, 12);
+      EXPECT_GT(icon.width, previous.width);
+      EXPECT_GT(icon.height, previous.height);
+      EXPECT_EQ(icon.footprint(), icon.width + 1);
+      for (int inkTop : {-5, 0, 5, 10, 20}) {
+        for (int inkHeight : {8, 12, 16, 24}) {
+          const int lineHeight = icon.height + 4;
+          const int y = batteryVerticalOffset(inkTop, inkHeight, icon.height, lineHeight);
+          EXPECT_GE(y, 0);
+          EXPECT_LE(y + icon.height, lineHeight);
+        }
+      }
+      previous = icon;
+    }
+  }
+  EXPECT_EQ(batteryVerticalOffset(5, 12, 12, 24), 5);
+}
+
 TEST(ReaderStatusBar, PresetsAndIndependentBars) {
   auto config = presetConfig(Preset::Detailed);
   EXPECT_TRUE(hasText(config, Edge::Top, true, true));
@@ -59,6 +162,57 @@ TEST(ReaderStatusBar, OffsetSlotsKeepBothBarsWithinBoundsAndStableHeight) {
               EXPECT_LE(bookStart + config.bookProgress.pixels(), chapterStart);
             else
               EXPECT_LE(chapterStart + config.chapterProgress.pixels(), bookStart);
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST(ReaderStatusBar, PhysicalProgressEdgesRespectSafeTextAndPreviewBounds) {
+  constexpr int screenHeight = 800;
+  constexpr int safeTop = 9;
+  constexpr int safeBottom = screenHeight - 3;
+  for (const Edge edge : {Edge::Top, Edge::Bottom}) {
+    const bool top = edge == Edge::Top;
+    const int outer = top ? 0 : screenHeight;
+    const int safe = top ? safeTop : safeBottom;
+    for (uint8_t firstThickness = 0; firstThickness < 3; ++firstThickness) {
+      for (uint8_t secondThickness = 0; secondThickness < 3; ++secondThickness) {
+        Progress first, second;
+        first.edge = second.edge = edge;
+        first.thickness = firstThickness;
+        second.thickness = secondThickness;
+        const int total = first.slotPixels() + second.slotPixels();
+        for (int a = -maxProgressOffset; a <= maxProgressOffset; ++a) {
+          for (int b = -maxProgressOffset; b <= maxProgressOffset; ++b) {
+            first.offset = a;
+            second.offset = b;
+            const int y1 = progressBarY(edge, outer, 0, first);
+            const int y2 = progressBarY(edge, outer, first.slotPixels(), second);
+            EXPECT_GE(y1, 0);
+            EXPECT_GE(y2, 0);
+            EXPECT_LE(y1 + first.pixels(), screenHeight);
+            EXPECT_LE(y2 + second.pixels(), screenHeight);
+            if (top) {
+              EXPECT_LE(y1 + first.pixels(), y2);
+              EXPECT_LE(y2 + second.pixels(), safe + total);
+              if (a == -maxProgressOffset) {
+                EXPECT_EQ(y1, 0);
+              }
+            } else {
+              EXPECT_LE(y2 + second.pixels(), y1);
+              EXPECT_GE(y2, safe - total);
+              if (a == maxProgressOffset) {
+                EXPECT_EQ(y1 + first.pixels(), screenHeight);
+              }
+            }
+            const int previewY = progressBarY(edge, safe, 0, first);
+            EXPECT_GE(previewY, safeTop);
+            EXPECT_LE(previewY + first.pixels(), safeBottom);
+            // The actual bar shifts by exactly the safe inset; its offset
+            // remains a one-pixel movement and the reserved text band is unchanged.
+            EXPECT_EQ(y1 - previewY, outer - safe);
           }
         }
       }

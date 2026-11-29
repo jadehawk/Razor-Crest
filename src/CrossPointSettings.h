@@ -326,6 +326,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t characterSpacing = CHARACTER_SPACING_OFFSET;
   int8_t getCharacterSpacing() const { return static_cast<int8_t>(characterSpacing - CHARACTER_SPACING_OFFSET); }
   uint8_t textAntiAliasing = 1;
+  uint8_t textWeight = 0;  // normal, medium, heavy
   // Procedural reading-page guides; do not alter EPUB layout or cached pagination.
   uint8_t paperGuidesMode = 0;       // 0=off, 1=ruled, 2=graph
   uint8_t paperGuidesDarkness = 0;   // 0=25%, 1=50%, 2=75%, 3=100%

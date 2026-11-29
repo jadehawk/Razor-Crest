@@ -105,29 +105,26 @@ void BaseTheme::fillBatteryIcon(const GfxRenderer& renderer, Rect rect, uint16_t
   renderer.fillRect(rect.x + 2, rect.y + 2, filledWidth, fillHeight);
 
   if (charging) {
-    drawBatteryLightningBolt(renderer, rect.x + 4, rect.y + 2);
+    drawBatteryLightningBolt(renderer, rect.x + 1 + (filledWidth - 5) / 2, rect.y + 2 + (fillHeight - 8) / 2);
   }
 }
 
-void BaseTheme::drawBatteryLeft(const GfxRenderer& renderer, Rect rect, const bool showPercentage) const {
-  // Left aligned: icon on left, percentage on right (reader mode)
-  const uint16_t percentage = powerManager.getBatteryPercentage();
-  // Center the icon on the digits' ink, which sits a font-dependent distance
-  // below the text line's top (the font scales with uiScale).
-  int y = rect.y + 6;
-  const auto fontIt = renderer.getFontMap().find(SMALL_FONT_ID);
+void BaseTheme::drawBatteryLeft(const GfxRenderer& renderer, Rect rect, int fontId, int lineHeight, uint16_t percentage,
+                                const char* percentageText) const {
+  // Align the icon with the selected font's digit ink, within the shared line.
+  int inkTop = 0;
+  int inkHeight = renderer.getLineHeight(fontId);
+  const auto fontIt = renderer.getFontMap().find(fontId);
   if (fontIt != renderer.getFontMap().end()) {
     if (const auto glyph = fontIt->second.getGlyph('0', EpdFontFamily::REGULAR)) {
-      const int inkTop = renderer.getFontAscenderSize(SMALL_FONT_ID) - static_cast<int>(glyph->top);
-      y = rect.y + inkTop + (static_cast<int>(glyph->height) - rect.height) / 2;
+      inkTop = renderer.getFontAscenderSize(fontId) - static_cast<int>(glyph->top);
+      inkHeight = static_cast<int>(glyph->height);
     }
   }
-
-  if (showPercentage) {
-    const auto percentageText = std::to_string(percentage) + "%";
-    renderer.drawText(SMALL_FONT_ID, rect.x + batteryPercentSpacing + rect.width, rect.y, percentageText.c_str());
+  const int y = rect.y + reader_status_bar::batteryVerticalOffset(inkTop, inkHeight, rect.height, lineHeight);
+  if (percentageText) {
+    renderer.drawText(fontId, rect.x + rect.width + 1 + batteryPercentSpacing, rect.y, percentageText);
   }
-
   const Rect iconRect{rect.x, y, rect.width, rect.height};
   drawBatteryOutline(renderer, rect.x, y, rect.width, rect.height);
   fillBatteryIcon(renderer, iconRect, percentage);
@@ -938,12 +935,20 @@ namespace {
 using namespace reader_status_bar;
 
 int barFont(const Config& config) {
-  return config.fontSize == 2 ? UI_12_FONT_ID : config.fontSize == 1 ? SMALL_FONT_ID : UI_10_FONT_ID;
+  switch (fontPointSize(config.fontSize)) {
+    case 12:
+      return UI_12_FONT_ID;
+    case 10:
+      return UI_10_FONT_ID;
+    default:
+      return SMALL_FONT_ID;
+  }
 }
 
 int barLineHeight(const GfxRenderer& renderer, const Config& config) {
-  return std::max({renderer.getLineHeight(barFont(config)), renderer.getLineHeight(SMALL_FONT_ID),
-                   UITheme::getInstance().getMetrics().batteryHeight + 4, bookmarkStatusIconHeight});
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const auto icon = batterySize(config.fontSize, metrics.batteryWidth, metrics.batteryHeight);
+  return std::max({renderer.getLineHeight(barFont(config)), icon.height + 4, bookmarkStatusIconHeight});
 }
 
 constexpr Item renderOrder[] = {Item::Battery,        Item::Clock,         Item::PageNumbers,  Item::BookPercent,
@@ -1033,12 +1038,16 @@ bool titleItem(Item item) { return item == Item::BookTitle || item == Item::Chap
 
 int BaseTheme::readerStatusBarHeight(const GfxRenderer& renderer, const reader_status_bar::Config& config,
                                      reader_status_bar::Edge edge, bool hasChapters) {
+  int top, right, bottom, left;
+  renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+  const int safeInset = edge == reader_status_bar::Edge::Top ? top : bottom;
   return reader_status_bar::bandHeight(config, edge, hasChapters, halClock.isAvailable(),
-                                       barLineHeight(renderer, config), 4);
+                                       barLineHeight(renderer, config), 4, safeInset);
 }
 
 void BaseTheme::drawReaderStatusBar(GfxRenderer& renderer, const reader_status_bar::Config& config,
-                                    const reader_status_bar::Data& data, Rect area, bool clearBackground) {
+                                    const reader_status_bar::Data& data, Rect area, bool clearBackground,
+                                    bool physicalProgressEdges) {
   using namespace reader_status_bar;
   if (area.width <= 0 || area.height <= 0) return;
   const auto& metrics = UITheme::getInstance().getMetrics();
@@ -1050,27 +1059,42 @@ void BaseTheme::drawReaderStatusBar(GfxRenderer& renderer, const reader_status_b
     halClock.formatTime(clock, sizeof(clock), SETTINGS.clockFormat == 1);
   char battery[8]{};
   const bool batteryPercent = SETTINGS.hideBatteryPercentage == CrossPointSettings::HIDE_NEVER;
-  snprintf(battery, sizeof(battery), "%u%%", static_cast<unsigned>(powerManager.getBatteryPercentage()));
-  const int batteryW = metrics.batteryWidth +
-                       (batteryPercent ? batteryPercentSpacing + renderer.getTextWidth(SMALL_FONT_ID, battery) : 0);
+  const uint16_t batteryLevel = powerManager.getBatteryPercentage();
+  snprintf(battery, sizeof(battery), "%u%%", static_cast<unsigned>(batteryLevel));
+  const auto icon = batterySize(config.fontSize, metrics.batteryWidth, metrics.batteryHeight);
+  const int batteryW =
+      icon.footprint() + (batteryPercent ? batteryPercentSpacing + renderer.getTextWidth(font, battery) : 0);
   const int separatorW = config.separator == Separator::None ? 5 : 10;
   const int inset = std::min(area.width / 4, metrics.statusBarHorizontalMargin + 1);
   const int bandWidth = area.width - 2 * inset;
   const bool topVisible = hasText(config, Edge::Top, data.hasChapters, clockAvailable);
   const bool bottomVisible = hasText(config, Edge::Bottom, data.hasChapters, clockAvailable);
 
+  int topInset, rightInset, bottomInset, leftInset;
+  renderer.getOrientedViewableTRBL(&topInset, &rightInset, &bottomInset, &leftInset);
   for (const Edge edge : {Edge::Top, Edge::Bottom}) {
     const bool top = edge == Edge::Top;
-    const int height = readerStatusBarHeight(renderer, config, edge, data.hasChapters);
-    if (height <= 0 || height > area.height) continue;
-    const int bandY = top ? area.y : area.y + area.height - height;
-    if (clearBackground) renderer.fillRect(area.x, bandY, area.width, height, false);
-    int edgeY = top ? bandY : area.y + area.height;
+    const int safeInset = top ? topInset : bottomInset;
+    const int outerEdge =
+        physicalProgressEdges ? (top ? 0 : renderer.getScreenHeight()) : (top ? area.y : area.y + area.height);
+    const int safeEdge = top ? outerEdge + safeInset : outerEdge - safeInset;
+    const auto layout = bandLayout(config, edge, data.hasChapters, clockAvailable, lineH, 4, safeInset);
+    const int height = layout.height;
+    if (height <= 0 || height > area.height - (physicalProgressEdges ? 0 : safeInset)) continue;
+    const int bandY = top ? safeEdge : safeEdge - height;
+    const int progressPixels = progressHeight(config, edge, data.hasChapters);
+    if (clearBackground) {
+      // XTC overlays clear the entire decoration, including any progress ink
+      // drawn beyond the safe text band. Text-only bands keep the old bounds.
+      const int clearTop = top && progressPixels ? outerEdge : bandY;
+      const int clearBottom = !top && progressPixels ? outerEdge : bandY + height;
+      renderer.fillRect(area.x, clearTop, area.width, clearBottom - clearTop, false);
+    }
+    int usedPixels = 0;
     auto drawProgress = [&](const Progress& progress, int percent, bool markers) {
       if (progress.edge != edge) return;
       const int thickness = progress.pixels();
-      if (!top) edgeY -= progress.slotPixels();
-      const int barY = edgeY + progress.offsetInSlot();
+      const int barY = progressBarY(edge, outerEdge, usedPixels, progress);
       const int filled = area.width * std::clamp(percent, 0, 100) / 100;
       if (filled) renderer.fillRect(area.x, barY, filled, thickness, true);
       if (markers && data.chapterMarks) {
@@ -1083,14 +1107,14 @@ void BaseTheme::drawReaderStatusBar(GfxRenderer& renderer, const reader_status_b
           if (span.end > split) renderer.fillRect(area.x + split, barY, span.end - split, thickness, true);
         }
       }
-      if (top) edgeY += progress.slotPixels();
+      usedPixels += progress.slotPixels();
     };
     drawProgress(config.bookProgress, data.bookPercent, config.chapterMarkers);
     if (data.hasChapters) drawProgress(config.chapterProgress, data.chapterPercent, false);
     if (!(top ? topVisible : bottomVisible)) continue;
 
     const int lines = textLines(config, edge, data.hasChapters, clockAvailable);
-    const int textY = top ? edgeY + 2 : edgeY - lines * lineH - 2;
+    const int textY = top ? outerEdge + layout.textStart : outerEdge - layout.textStart - lines * lineH;
     const int first = top ? 1 : 4;
     const bool bookmark = data.bookmarked && (top ? !bottomVisible : bottomVisible);
     std::array<int, 3> desired{};
@@ -1155,7 +1179,8 @@ void BaseTheme::drawReaderStatusBar(GfxRenderer& renderer, const reader_status_b
         }
         x += gap;
         if (item == Item::Battery) {
-          GUI.drawBatteryLeft(renderer, Rect{x, textY, metrics.batteryWidth, metrics.batteryHeight}, batteryPercent);
+          GUI.drawBatteryLeft(renderer, Rect{x, textY, icon.width, icon.height}, font, lineH, batteryLevel,
+                              batteryPercent ? battery : nullptr);
           x += batteryW;
         } else if (titleItem(item) && width > room) {
           char clipped[96]{};

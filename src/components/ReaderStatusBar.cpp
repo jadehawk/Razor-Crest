@@ -53,6 +53,8 @@ void sanitize(Config& config) {
     if (progress->thickness > 2) progress->thickness = 1;
     progress->offset = std::clamp<int>(progress->offset, -maxProgressOffset, maxProgressOffset);
   }
+  config.topTextOffset = normalizeTextOffset(config.topTextOffset);
+  config.bottomTextOffset = normalizeTextOffset(config.bottomTextOffset);
   config.chapterMarkerWidth = std::clamp<uint8_t>(config.chapterMarkerWidth, 1, maxChapterMarkerWidth);
   if (config.fontSize > 2) config.fontSize = 0;
   if (static_cast<uint8_t>(config.separator) > 2) config.separator = Separator::Line;

@@ -242,8 +242,8 @@ class BaseTheme {
   // slot. Rescaling a dithered bitmap aliases badly, so overflow is cropped.
   static bool drawCoverThumbFill(const GfxRenderer& renderer, const Bitmap& bitmap, Rect slot, int xOffset = 0);
   static void drawProgressBar(const GfxRenderer& renderer, Rect rect, size_t current, size_t total);
-  void drawBatteryLeft(const GfxRenderer& renderer, Rect rect,
-                       bool showPercentage = true) const;  // Left aligned (reader mode)
+  void drawBatteryLeft(const GfxRenderer& renderer, Rect rect, int fontId, int lineHeight, uint16_t percentage,
+                       const char* percentageText) const;
   virtual void fillBatteryIcon(const GfxRenderer& renderer, Rect rect, uint16_t percentage) const;
   virtual void drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                                const char* btn4) const;
@@ -302,7 +302,8 @@ class BaseTheme {
   static int readerStatusBarHeight(const GfxRenderer& renderer, const reader_status_bar::Config& config,
                                    reader_status_bar::Edge edge, bool hasChapters);
   static void drawReaderStatusBar(GfxRenderer& renderer, const reader_status_bar::Config& config,
-                                  const reader_status_bar::Data& data, Rect area, bool clearBackground = false);
+                                  const reader_status_bar::Data& data, Rect area, bool clearBackground = false,
+                                  bool physicalProgressEdges = false);
   static void drawHelpText(const GfxRenderer& renderer, Rect rect, const char* label);
   virtual void drawTextField(const GfxRenderer& renderer, Rect rect, const int textWidth, bool cursorMode = false,
                              int contentStartX = 0, int contentWidth = 0) const;

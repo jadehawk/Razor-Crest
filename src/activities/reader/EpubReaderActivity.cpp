@@ -2612,6 +2612,13 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   renderStatusBar();
   scope.endScanAndPrewarm();
   const auto tPrewarm = millis();
+  const auto renderWeightedPage = [&](bool placeholders = false) {
+    const GfxRenderer::TextWeightScope weight(renderer, SETTINGS.textWeight);
+    if (placeholders)
+      page->renderWithImagePlaceholders(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+    else
+      page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+  };
 
   // Black & White images: the page turns as plain B/W, images dither in the
   // B/W pass and text keeps its usual anti-aliasing.
@@ -2654,7 +2661,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     // A4 gray planes replace the full page, including its clipping highlights.
     if (BoardConfig::isEegoA4()) drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
     if (absoluteImageGrayscale || needsTextGrayscale) {
-      page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+      renderWeightedPage();
     } else {
       page->renderImages(renderer, fontId, orientedMarginLeft, orientedMarginTop);
     }
@@ -2664,7 +2671,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
 
   if (pageHasImagesNeedingDecode) {
     drawPaperGuides(0, renderer.getDisplayHeight());
-    page->renderWithImagePlaceholders(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+    renderWeightedPage(true);
     renderStatusBar();
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
     renderer.clearScreen();
@@ -2673,7 +2680,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   drawPaperGuides(0, renderer.getDisplayHeight());
   [[maybe_unused]] const bool drewClippingHighlights =
       drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
-  page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+  renderWeightedPage();
   renderStatusBar();
   const auto tBwRender = millis();
 
@@ -3149,7 +3156,7 @@ void EpubReaderActivity::renderStatusBar() const {
     snprintf(notice, sizeof(notice), "%s%lu", tr(STR_AUTO_TURN_ENABLED), 60UL * 1000 / pageTurnDuration);
     data.notice = notice;
   }
-  GUI.drawReaderStatusBar(renderer, config, data, UITheme::getContentArea(renderer));
+  GUI.drawReaderStatusBar(renderer, config, data, UITheme::getContentArea(renderer), false, true);
 }
 
 // ---------------------------------------------------------------------------

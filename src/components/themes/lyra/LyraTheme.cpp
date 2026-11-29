@@ -1,5 +1,4 @@
 #include "LyraTheme.h"
-#include "components/themes/HintLayout.h"
 
 #include <GfxRenderer.h>
 #include <HalGPIO.h>
@@ -26,6 +25,7 @@
 #include "components/icons/settings2.h"
 #include "components/icons/transfer.h"
 #include "components/icons/wifi.h"
+#include "components/themes/HintLayout.h"
 #include "fontIds.h"
 
 // Internal constants
@@ -69,19 +69,20 @@ const uint8_t* iconForName(UIIcon icon) {
 void LyraTheme::fillBatteryIcon(const GfxRenderer& renderer, Rect rect, uint16_t percentage) const {
   const bool charging = gpio.isUsbConnected();
 
+  const int innerWidth = rect.width - 5;
+  const int innerHeight = rect.height - 4;
+  if (innerWidth <= 0 || innerHeight <= 0) return;
   if (charging) {
-    // Solid fill when charging so lightning bolt is visible
-    renderer.fillRect(rect.x + 2, rect.y + 2, rect.width - 5, rect.height - 4);
-    drawBatteryLightningBolt(renderer, rect.x + 4, rect.y + 2);
+    // Solid fill when charging so the centered lightning bolt is visible.
+    renderer.fillRect(rect.x + 2, rect.y + 2, innerWidth, innerHeight);
+    drawBatteryLightningBolt(renderer, rect.x + 1 + (innerWidth - 5) / 2, rect.y + 2 + (innerHeight - 8) / 2);
   } else {
-    if (percentage > 10) {
-      renderer.fillRect(rect.x + 2, rect.y + 2, 3, rect.height - 4);
-    }
-    if (percentage > 40) {
-      renderer.fillRect(rect.x + 6, rect.y + 2, 3, rect.height - 4);
-    }
-    if (percentage > 70) {
-      renderer.fillRect(rect.x + 10, rect.y + 2, 3, rect.height - 4);
+    // Preserve the three-segment style at every reader battery size.
+    for (int i = 0; i < 3; ++i) {
+      if (percentage <= 10 + i * 30) break;
+      const int start = i * (innerWidth + 1) / 3;
+      const int end = (i + 1) * (innerWidth + 1) / 3 - 1;
+      if (end > start) renderer.fillRect(rect.x + 2 + start, rect.y + 2, end - start, innerHeight);
     }
   }
 }

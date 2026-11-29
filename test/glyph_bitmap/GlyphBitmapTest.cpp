@@ -142,3 +142,79 @@ TEST(GlyphBitmap, EmptyAndFullyClippedGlyphsDoNotWrite) {
     }
   }
 }
+
+TEST(GlyphBitmap, WeightedGlyphMatchesExpandedCoverageAcrossPlanesAndClips) {
+  constexpr int width = 7;
+  constexpr int height = 9;
+  for (bool twoBit : {false, true}) {
+    const int bits = twoBit ? 2 : 1;
+    const int mask = (1 << bits) - 1;
+    std::vector<uint8_t> source((width * height * bits + 7) / 8);
+    for (size_t i = 0; i < source.size(); ++i) source[i] = static_cast<uint8_t>(i * 73 + 0x1b);
+    for (uint8_t weight : {1, 2}) {
+      const int expandedWidth = width + weight;
+      const int expandedHeight = height + 1;
+      std::vector<uint8_t> coverage(expandedWidth * expandedHeight);
+      const auto add = [&](int x, int y, uint8_t ink) {
+        auto& cell = coverage[y * expandedWidth + x];
+        cell = std::max(cell, ink);
+      };
+      for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+          const int pos = (y * width + x) * bits;
+          const auto ink = static_cast<uint8_t>((source[pos / 8] >> (8 - bits - pos % 8)) & mask);
+          add(x, y, ink);
+          add(x + 1, y, ink);
+          if (weight == 2) add(x + 2, y, ink);
+          add(x, y + 1, ink);
+        }
+      }
+      std::vector<uint8_t> packed((coverage.size() * bits + 7) / 8);
+      for (size_t i = 0; i < coverage.size(); ++i) {
+        const int pos = static_cast<int>(i) * bits;
+        packed[pos / 8] |= coverage[i] << (8 - bits - pos % 8);
+      }
+      for (int orientation = 0; orientation < 4; ++orientation) {
+        for (const auto& axes : AXES) {
+          const auto [dxX, dxY, dyX, dyY] = axes;
+          for (const auto [x, y] : {std::pair{-3, -2}, std::pair{5, 7}, std::pair{15, 17}, std::pair{29, 31}}) {
+            const auto [px, py] = physical(orientation, x, y);
+            const auto [xx, xy] = physical(orientation, x + dxX, y + dxY);
+            const auto [yx, yy] = physical(orientation, x + dyX, y + dyY);
+            const glyphBitmap::Frame frame{px, py, xx - px, xy - py, yx - px, yy - py};
+            const glyphBitmap::Frame logical{x, y, dxX, dxY, dyX, dyY};
+            for (const auto [origin, rows] : {std::pair{0, 32}, std::pair{0, 7}, std::pair{7, 11}, std::pair{28, 4}}) {
+              for (const auto bounds : {Rect{-20, -20, 60, 60}, Rect{2, 3, 18, 20}}) {
+                glyphBitmap::Clip clip{0, 0, expandedWidth, expandedHeight};
+                glyphBitmap::clipToRect(logical, bounds.left, bounds.top, bounds.right, bounds.bottom, clip);
+                for (Plane plane : {Plane::BW, Plane::GrayLSB, Plane::GrayMSB}) {
+                  for (bool state : {false, true}) {
+                    std::vector<uint8_t> expected(rows * STRIDE + 32, 0xa5);
+                    auto actual = expected;
+                    glyphBitmap::Target target{actual.data() + 16, PANEL_WIDTH, STRIDE, origin, rows, frame};
+                    auto ref = target;
+                    ref.buffer = expected.data() + 16;
+                    glyphBitmap::draw(packed.data(), expandedWidth, expandedHeight, twoBit, plane, state, ref, clip);
+                    glyphBitmap::drawWeighted(source.data(), width, height, twoBit, plane, state, target, clip, weight);
+                    ASSERT_EQ(expected, actual);
+                    if (plane == Plane::GrayMSB) continue;
+                    std::vector<uint8_t> expectedMsb(rows * STRIDE + 32, 0xa5);
+                    auto actualMsb = expectedMsb;
+                    ref.buffer = expectedMsb.data() + 16;
+                    glyphBitmap::draw(packed.data(), expandedWidth, expandedHeight, twoBit,
+                                      plane == Plane::BW ? Plane::BW : Plane::GrayMSB, state, ref, clip);
+                    std::fill(actual.begin(), actual.end(), 0xa5);
+                    glyphBitmap::drawWeighted(source.data(), width, height, twoBit, plane, state, target, clip, weight,
+                                              actualMsb.data() + 16);
+                    ASSERT_EQ(expected, actual);
+                    ASSERT_EQ(expectedMsb, actualMsb);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
