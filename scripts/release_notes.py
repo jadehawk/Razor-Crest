@@ -15,7 +15,6 @@ DEVICE_LABELS = {
     "metalio-eink4": "MetalIO EInk4",
     "eego-a4": "EEGO A4",
     "picco": "BOOX Picco",
-    "onepage": "OnePage Reader",
 }
 GROUPS = ("Features", "Fixes", "Performance", "Other changes")
 MAX_ENTRIES = 60
@@ -117,7 +116,8 @@ def build_notes(channel, version, tag, source, repo, base, firmware_files,
         lines.append(f"| {label} | `{filename}` | {size:.2f} MiB |")
     lines += ["",
               "Choose only the image built for your device. BOOX Picco uses USB app-only "
-              "installation and does not support on-device OTA/SD firmware updates.",
+              "installation and does not support on-device OTA/SD firmware updates. "
+              "OnePage Reader is CrossPoint-only due to its application partition limit.",
               "",
               "### Changes since " + ("previous Stable" if channel == "stable" else "previous Nightly"),
               "",
