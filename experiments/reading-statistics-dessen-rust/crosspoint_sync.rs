@@ -29,9 +29,11 @@ fn configured_server(out:&mut [u8])->usize{
 impl ServerOverall{
     #[inline(never)]
     fn parse_standard(&mut self,data:&[u8]){
-        if let (Some(total),Some(week),Some(days),Some(streak),Some(books),Some(sessions))=(
-            json_u32(data,b"seconds"),json_u32(data,b"week_seconds"),json_u32(data,b"reading_days"),
-            json_u32(data,b"current_streak"),json_u32(data,b"books_finished"),json_u32(data,b"sessions")){
+        static KEYS: [&[u8]; 6] = [b"seconds",b"week_seconds",b"reading_days",
+            b"current_streak",b"books_finished",b"sessions"];
+        let mut values = [0u32; 6];
+        if json_fields(data,&KEYS,&mut values){
+            let [total,week,days,streak,books,sessions]=values;
             if week>total || streak>days{return;}
             self.standard=true;
             self.calendar_supported=false;
@@ -85,9 +87,7 @@ impl ServerOverall{
         }
         let hash=hist_hash(&response[..48]);
         response[48..56].copy_from_slice(&hash.to_le_bytes());
-        let mut path=[0u8;192];
-        let len=StatsSettings::path(&mut path,STANDARD_CACHE_FILE);
-        if len==0 || dsn_fs_write(&path[..len],&response[..STANDARD_CACHE_BYTES])!=0{return Err(b"Could not save server stats.");}
+        if !app_write(STANDARD_CACHE_FILE,&response[..STANDARD_CACHE_BYTES]){return Err(b"Could not save server stats.");}
         pairing.secret.fill(0);pairing.code.fill(0);
         pairing.standard_scope=scope;
         pairing.phase=PairPhase::Paired;

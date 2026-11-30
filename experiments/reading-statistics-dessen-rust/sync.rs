@@ -136,13 +136,7 @@ impl Pairing {
     #[inline(never)]
     fn load_web_login(&mut self, payload: &mut [u8]) {
         if self.standard() || self.phase != PairPhase::Paired { return; }
-        let mut path = [0u8; 192];
-        let suffix = b"/web-login.json";
-        let n = dsn_fs_app_dir(&mut path);
-        if n <= 0 || n as usize + suffix.len() > path.len() { return; }
-        let n = n as usize;
-        path[n..n + suffix.len()].copy_from_slice(suffix);
-        let len = dsn_fs_read(&path[..n + suffix.len()], payload);
+        let len = app_read(b"/web-login.json",payload);
         if len > 0 && len as usize <= payload.len() {
             self.parse_web_login(&payload[..len as usize]);
         }
@@ -469,10 +463,11 @@ fn clear_account_cache(){
         let n = dsn_fs_app_dir(&mut path);
         if n > 0 {
             let end = n as usize;
-            for suffix in [b"/server-overview.json".as_slice(), b"/web-login.json", STANDARD_CACHE_FILE,
+            static SUFFIXES: [&[u8]; 13] = [b"/server-overview.json", b"/web-login.json", STANDARD_CACHE_FILE,
                            b"/server-overview.json.bak", b"/web-login.json.bak",
                            b"/server-overview.json.part", b"/web-login.json.part",
-                           b"/history-upload-v1", b"/history-upload-v1.bak", b"/history-upload-v1.part", CALENDAR_CACHE_FILE, b"/server-calendar.bin.bak", b"/server-calendar.bin.part"] {
+                           b"/history-upload-v1", b"/history-upload-v1.bak", b"/history-upload-v1.part", CALENDAR_CACHE_FILE, b"/server-calendar.bin.bak", b"/server-calendar.bin.part"];
+            for suffix in SUFFIXES.iter().copied() {
                 if end + suffix.len() <= path.len() {
                     path[end..end + suffix.len()].copy_from_slice(suffix);
                     let _ = dsn_fs_delete(&path[..end + suffix.len()]);

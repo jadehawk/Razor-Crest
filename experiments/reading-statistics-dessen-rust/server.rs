@@ -11,6 +11,19 @@ fn json_u32(json: &[u8], name: &[u8]) -> Option<u32> {
     if n < 0 || n > u32::MAX as i64 { None } else { Some(n as u32) }
 }
 
+// Required metrics must all parse before the caller changes a cached snapshot.
+#[inline(never)]
+fn json_fields(payload: &[u8], keys: &[&[u8]], values: &mut [u32]) -> bool {
+    for (key, value) in keys.iter().zip(values.iter_mut()) {
+        let Some(n) = json_u32(payload, key) else { return false; };
+        *value = n;
+    }
+    true
+}
+static OVERVIEW_KEYS: [&[u8]; 9] = [
+    b"total_seconds", b"month_seconds", b"month_active_days", b"current_streak",
+    b"books", b"sessions", b"page_turns", b"best_day_seconds", b"daily_average_seconds"
+];
 struct ServerOverall {
     calendar_supported: bool,
     standard: bool,
@@ -49,13 +62,8 @@ impl ServerOverall {
         self.attempted = true;
         self.available = false;
         let response = &mut response[..640];
-        let mut path = [0u8; 192];
-        let n = dsn_fs_app_dir(&mut path);
         let file=if self.standard{STANDARD_CACHE_FILE}else{STATS_CACHE_FILE};
-        if n <= 0 || n as usize + file.len() > path.len() { return; }
-        let end = n as usize;
-        path[end..end + file.len()].copy_from_slice(file);
-        let size = dsn_fs_read(&path[..end + file.len()], response);
+        let size = app_read(file,response);
         if size > 0 && size as usize <= response.len() {
             let data=&response[..size as usize];
             if self.standard {
@@ -80,14 +88,10 @@ impl ServerOverall {
     #[inline(never)]
     fn parse_overview(&mut self, payload: &[u8]) {
         if json_string(payload, b"source") != Some(b"server".as_slice()) { return; }
-        if let (Some(total_seconds), Some(month_seconds), Some(month_active_days), Some(current_streak),
-            Some(books), Some(sessions), Some(page_turns),
-            Some(best_day_seconds), Some(daily_average_seconds)) = (
-            json_u32(payload, b"total_seconds"), json_u32(payload, b"month_seconds"), json_u32(payload, b"month_active_days"),
-            json_u32(payload, b"current_streak"), json_u32(payload, b"books"),
-            json_u32(payload, b"sessions"), json_u32(payload, b"page_turns"),
-            json_u32(payload, b"best_day_seconds"), json_u32(payload, b"daily_average_seconds")
-        ) {
+        let mut values = [0u32; 9];
+        if json_fields(payload, &OVERVIEW_KEYS, &mut values) {
+            let [total_seconds, month_seconds, month_active_days, current_streak,
+                books, sessions, page_turns, best_day_seconds, daily_average_seconds] = values;
             self.calendar_supported = json_u32(payload,b"calendar_version")==Some(1);
             self.last_synced = json_u32(payload, b"fetched_at").or_else(|| json_u32(payload, b"synced_at")).unwrap_or(0);
             self.total_seconds = total_seconds;
@@ -108,20 +112,18 @@ impl ServerOverall {
 
         let mut writer=HistoryJson::new(output);
         writer.raw(b"{\"source\":\"server\"");
-        let fields: [(&[u8], u32); 12] = [
-            (b"total_seconds",self.total_seconds),(b"month_seconds",self.month_seconds),
-            (b"month_active_days",self.month_active_days),(b"current_streak",self.current_streak),
-            (b"books",self.books),(b"sessions",self.sessions),(b"page_turns",self.page_turns),
-            (b"best_day_seconds",self.best_day_seconds),(b"daily_average_seconds",self.daily_average_seconds),
-            (b"synced_at",self.last_synced),(b"fetched_at",self.last_synced),(b"calendar_version",u32::from(self.calendar_supported))];
-        for (name,value) in fields {
-            writer.field(name,value as u64);
+        let values = [self.total_seconds,self.month_seconds,self.month_active_days,
+            self.current_streak,self.books,self.sessions,self.page_turns,
+            self.best_day_seconds,self.daily_average_seconds];
+        for (name,value) in OVERVIEW_KEYS.iter().zip(values.iter()) {
+            writer.field(name,*value as u64);
         }
+        writer.field(b"synced_at",self.last_synced as u64);
+        writer.field(b"fetched_at",self.last_synced as u64);
+        writer.field(b"calendar_version",u64::from(self.calendar_supported));
         writer.raw(b"}");
         let Some(used)=writer.finish() else{return;};
-        let mut path=[0u8;192];
-        let n=StatsSettings::path(&mut path,STATS_CACHE_FILE);
-        if n!=0 {let _=dsn_fs_write(&path[..n],&output[..used]);}
+        let _=app_write(STATS_CACHE_FILE,&output[..used]);
     }
 
     #[inline(never)]
@@ -147,9 +149,7 @@ impl ServerOverall {
         scratch[CALENDAR_BYTES..CALENDAR_BYTES+8].copy_from_slice(&hist_hash(&pairing.access_token).to_le_bytes());
         let hash=hist_hash(&scratch[..CALENDAR_BYTES+8]);
         scratch[CALENDAR_BYTES+8..CALENDAR_BYTES+16].copy_from_slice(&hash.to_le_bytes());
-        let mut path=[0u8;192];
-        let n=StatsSettings::path(&mut path,CALENDAR_CACHE_FILE);
-        if n!=0 {let _=dsn_fs_write(&path[..n],&scratch[..CALENDAR_BYTES+16]);}
+        let _=app_write(CALENDAR_CACHE_FILE,&scratch[..CALENDAR_BYTES+16]);
     }
     #[inline(never)]
     fn fetch(&mut self, pairing: &Pairing, response: &mut [u8]) -> bool {
@@ -174,9 +174,7 @@ fn valid_calendar(data:&[u8])->bool {
 #[inline(never)]
 fn cached_calendar(pairing:&Pairing,scratch:&mut [u8])->usize {
     if pairing.standard(){return 0;}
-    let mut path=[0u8;192];
-    let n=StatsSettings::path(&mut path,CALENDAR_CACHE_FILE);
-    if n==0 || dsn_fs_read(&path[..n],&mut scratch[..CALENDAR_BYTES+16])!=(CALENDAR_BYTES+16) as i32 {return 0;}
+    if app_read(CALENDAR_CACHE_FILE,&mut scratch[..CALENDAR_BYTES+16])!=(CALENDAR_BYTES+16) as i32 {return 0;}
     if valid_calendar(&scratch[..CALENDAR_BYTES]) &&
         hist_u64(scratch,CALENDAR_BYTES)==hist_hash(&pairing.access_token) &&
         hist_u64(scratch,CALENDAR_BYTES+8)==hist_hash(&scratch[..CALENDAR_BYTES+8]) {CALENDAR_BYTES} else {0}

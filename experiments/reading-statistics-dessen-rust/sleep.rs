@@ -69,10 +69,8 @@ fn sleep_publish(enable:bool,account:u64,scratch:&mut [u8])->bool {
 
 #[inline(never)]
 fn sleep_account_changed(account:u64)->bool{
-    let mut path=[0u8;192];
-    let n=StatsSettings::path(&mut path,b"/sleep-owner");
     let mut owner=[0u8;32];
-    n!=0 && dsn_fs_read(&path[..n],&mut owner)==32 && hist_u64(&owner,24)!=account
+    app_read(b"/sleep-owner",&mut owner)==32 && hist_u64(&owner,24)!=account
 }
 
 fn sleep_label(p:u8)->&'static [u8]{

@@ -299,6 +299,11 @@ struct Ui {
 include!("sleep.rs");
 include!("book_filters.rs");
 
+// Only one confirmation can be pending: the event loop consumes it before
+// dispatching any other UI action.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Confirmation { None, Disconnect, HistoryUpload, Pairing, AutoSync, WebLogin, MonthSync }
+
 #[no_mangle]
 pub extern "C" fn main() -> i32 {
     checkpoint(201);
@@ -406,7 +411,7 @@ pub extern "C" fn main() -> i32 {
     let mut page = if pairing.phase == PairPhase::Paired { 0 } else { 1 };
     let mut settings = StatsSettings::load();
     let native_upload_supported = history_supported();
-    let mut confirm_history_upload = false;
+    let mut confirm = Confirmation::None;
     let mut uploading_history = false;
     let mut history_message: &[u8] = b"";
     let mut history_refresh = None;
@@ -427,14 +432,9 @@ pub extern "C" fn main() -> i32 {
         if !restored{settings.save_failed=true;capture_sleep=false;}
     }
 
-    let mut confirm_month_sync = false;
-    let mut confirm_web_login = false;
     let mut generating_web_login = false;
-    let mut confirm_pairing = false;
     let mut generating_pairing = false;
-    let mut confirm_auto_sync = false;
     let mut was_paired = pairing.phase == PairPhase::Paired;
-    let mut confirm_disconnect = false;
     let mut disconnecting = false;
     let mut standard_requested=false;
     let mut syncing_month = settings.auto_fetch &&
@@ -473,7 +473,7 @@ pub extern "C" fn main() -> i32 {
         }
         if page!=5 {if previous_page==5 && manage_books {carousel.select(carousel.selected,&mut home.rec);carousel_record=true;} book_filter.ready=false;}
         previous_page = page;
-        let capture = !book_error && !book_confirm && !confirm_disconnect && !confirm_pairing && !confirm_web_login && !confirm_auto_sync && !confirm_month_sync && capture_sleep && !syncing_month && !uploading_history && !confirm_history_upload &&
+        let capture = !book_error && !book_confirm && confirm == Confirmation::None && capture_sleep && !syncing_month && !uploading_history &&
             !choose_sleep;
         let restore_page=page;
         let restore_month=calendar_offset;
@@ -493,20 +493,20 @@ pub extern "C" fn main() -> i32 {
             ui.network_dialog(5,b"Open Book?",&home.cover[12..12+n],false,b"Continue");
         } else if choose_sleep {
             ui.sleep_picker(sleep_focus,paired);
-        } else if disconnecting || confirm_disconnect {
+        } else if disconnecting || confirm == Confirmation::Disconnect {
             ui.sync_unpair_confirmation(disconnecting);
-        } else if confirm_history_upload || uploading_history {
+        } else if confirm == Confirmation::HistoryUpload || uploading_history {
             ui.network_dialog(7, if uploading_history {b"Uploading reading history..."} else {b"Upload this reader's history?"},
                 if uploading_history {b"Uploading and refreshing server statistics."} else {b"Upload only this reader's own history, never copied history. Server statistics will also refresh."}, uploading_history,b"Continue");
-        } else if confirm_pairing || generating_pairing {
+        } else if confirm == Confirmation::Pairing || generating_pairing {
             ui.network_dialog(6, if generating_pairing { b"Generating pairing code..." } else { b"Generate a pairing code?" },
                 if generating_pairing { b"Connecting to Wi-Fi. Please wait." } else { b"The reader will connect to Wi-Fi." }, generating_pairing,b"Continue");
-        } else if confirm_auto_sync {
+        } else if confirm == Confirmation::AutoSync {
             ui.network_dialog(7, b"Enable Auto Sync?", b"The reader will use Wi-Fi when server statistics need updating.", false,b"Continue");
-        } else if confirm_web_login || generating_web_login {
+        } else if confirm == Confirmation::WebLogin || generating_web_login {
             ui.network_dialog(6, if generating_web_login { b"Generating web login..." } else { b"Generate a web login?" },
                 if generating_web_login { b"Connecting to Wi-Fi. Please wait." } else { b"The reader will connect to Wi-Fi." }, generating_web_login,b"Continue");
-        } else if confirm_month_sync {
+        } else if confirm == Confirmation::MonthSync {
             if standard_requested {ui.configured_confirmation(sync_url);}else if standard {ui.network_dialog(page,b"Refresh server statistics?",sync_url,false,b"Sync now");}else{ui.overall_sync_confirmation();}
         } else if syncing_month && page != 0 {
             ui.network_dialog(page, b"Syncing...", b"Connecting to Wi-Fi. Please wait.", true,b"Continue");
@@ -598,7 +598,7 @@ pub extern "C" fn main() -> i32 {
         checkpoint(207);
         if !disconnecting && !generating_web_login && !generating_pairing && !syncing_month && !uploading_history {
             ui.draw_footer(if page==5 && book_filter.hidden{8}else{page}, carousel.count, paired, choose_sleep || (book_confirm && book_action!=4),
-                           book_error || (book_confirm && book_action==4) || confirm_disconnect || confirm_web_login || confirm_month_sync || confirm_pairing || confirm_auto_sync || confirm_history_upload);
+                           book_error || (book_confirm && book_action==4) || confirm != Confirmation::None);
         }
         dsn_refresh();
         if uploading_history {
@@ -745,29 +745,23 @@ pub extern "C" fn main() -> i32 {
                 }
                 continue;
             }
-            if confirm_disconnect || confirm_history_upload || confirm_pairing ||
-                confirm_auto_sync || confirm_web_login || confirm_month_sync {
-                let label=if confirm_disconnect {b"Disconnect".as_slice()}
-                    else if confirm_month_sync {b"Sync now"}else{b"Continue"};
-                let decision=ui.modal_decision(e,label,confirm_month_sync && standard_requested);
+            if confirm != Confirmation::None {
+                let label=if confirm == Confirmation::Disconnect {b"Disconnect".as_slice()}
+                    else if confirm == Confirmation::MonthSync {b"Sync now"}else{b"Continue"};
+                let decision=ui.modal_decision(e,label,confirm == Confirmation::MonthSync && standard_requested);
                 if decision==0 {continue;}
                 if decision==1 {
-                    if confirm_disconnect {disconnecting=true;}
-                    else if confirm_history_upload {uploading_history=true;}
-                    else if confirm_pairing {generating_pairing=true;}
-                    else if confirm_web_login {generating_web_login=true;}
-                    else if confirm_month_sync {show_server_after_refresh=true;syncing_month=true;}
+                    if confirm == Confirmation::Disconnect {disconnecting=true;}
+                    else if confirm == Confirmation::HistoryUpload {uploading_history=true;}
+                    else if confirm == Confirmation::Pairing {generating_pairing=true;}
+                    else if confirm == Confirmation::WebLogin {generating_web_login=true;}
+                    else if confirm == Confirmation::MonthSync {show_server_after_refresh=true;syncing_month=true;}
                     else {
                         settings.toggle_flag(false);
                         syncing_month=settings.auto_fetch && paired && server.stale(dsn_time());
                     }
                 }
-                confirm_disconnect=false;
-                confirm_history_upload=false;
-                confirm_pairing=false;
-                confirm_auto_sync=false;
-                confirm_web_login=false;
-                confirm_month_sync=false;
+                confirm=Confirmation::None;
                 if decision!=1 {standard_requested=false;}
                 break;
             }
@@ -786,12 +780,12 @@ pub extern "C" fn main() -> i32 {
                     if row==255{continue;}
                 }
                 match row{
-                    0=>if settings.auto_fetch{settings.toggle_flag(false);}else{confirm_auto_sync=true;},
+                    0=>if settings.auto_fetch{settings.toggle_flag(false);}else{confirm=Confirmation::AutoSync;},
                     1=>{sleep_focus=if settings.sleep_page==1&&!paired{2}else{settings.sleep_page.min(5)};choose_sleep=true;},
-                    3=>confirm_history_upload=true,
-                    2=>if paired{confirm_month_sync=true;}else{page=6;confirm_pairing=true;},
-                    4=>if paired && !standard{page=6;if !pairing.web_login_available(){confirm_web_login=true;}}else if mode==3{standard_requested=true;confirm_month_sync=true;},
-                    5=>confirm_disconnect=true,
+                    3=>confirm=Confirmation::HistoryUpload,
+                    2=>if paired{confirm=Confirmation::MonthSync;}else{page=6;confirm=Confirmation::Pairing;},
+                    4=>if paired && !standard{page=6;if !pairing.web_login_available(){confirm=Confirmation::WebLogin;}}else if mode==3{standard_requested=true;confirm=Confirmation::MonthSync;},
+                    5=>confirm=Confirmation::Disconnect,
                     6=>{page=5;book_filter.hidden=true;book_filter.ready=false;book_offset=0;book_selected=0;},
                     _=>{}
                 }
@@ -820,9 +814,9 @@ pub extern "C" fn main() -> i32 {
                 }
                 1 if page == 2 && home.has_book() => { dsn_open_book(home.field(0)); }
                 1 if page == 6 => {
-                    if paired {confirm_web_login=true;}
+                    if paired {confirm=Confirmation::WebLogin;}
                     else if pairing.phase==PairPhase::Code{pairing.schedule();}
-                    else{confirm_pairing=true;}
+                    else{confirm=Confirmation::Pairing;}
                     break;
                 }
                 11 if page == 6 && pairing.phase == PairPhase::Paired && pairing.web_valid => {
@@ -891,7 +885,7 @@ pub extern "C" fn main() -> i32 {
                             // never starts networking or advances the page.
                             if pairing.phase == PairPhase::Paired {
                                 server.icon_revealed = true;
-                                confirm_month_sync = true;
+                                confirm=Confirmation::MonthSync;
                             }
                             break;
                         }
@@ -910,9 +904,9 @@ pub extern "C" fn main() -> i32 {
                         continue;
                     } else if page==6 {
                         if hit(x,y,ui.sync_button_bounds()){
-                            if paired{confirm_web_login=true;}
+                            if paired{confirm=Confirmation::WebLogin;}
                             else if pairing.phase==PairPhase::Code{pairing.schedule();}
-                            else{confirm_pairing=true;}
+                            else{confirm=Confirmation::Pairing;}
                             break;
                         }
                         continue;

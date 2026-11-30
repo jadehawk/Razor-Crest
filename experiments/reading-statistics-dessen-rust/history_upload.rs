@@ -84,9 +84,6 @@ impl HistoryCursor {
         Some(c)
     }
     fn save(&self) -> bool {
-        let mut path=[0u8;192];
-        let n=StatsSettings::path(&mut path,HISTORY_STATE);
-        if n==0 { return false; }
         let mut b=[0u8;76];
         b[..4].copy_from_slice(b"RHC1");
         b[4..12].copy_from_slice(&self.account.to_le_bytes());
@@ -99,7 +96,7 @@ impl HistoryCursor {
         b[64..68].copy_from_slice(&self.day.to_le_bytes());
         let hash=hist_hash(&b[..68]);
         b[68..].copy_from_slice(&hash.to_le_bytes());
-        dsn_fs_write(&path[..n],&b)==0
+        app_write(HISTORY_STATE,&b)
     }
 }
 

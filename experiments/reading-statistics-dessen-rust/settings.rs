@@ -1,3 +1,17 @@
+// Shared path construction for single app-local file operations.
+#[inline(never)]
+fn app_read(suffix: &[u8], out: &mut [u8]) -> i32 {
+    let mut path = [0u8; 192];
+    let n = StatsSettings::path(&mut path, suffix);
+    if n == 0 { return -1; }
+    dsn_fs_read(&path[..n], out)
+}
+#[inline(never)]
+fn app_write(suffix: &[u8], data: &[u8]) -> bool {
+    let mut path = [0u8; 192];
+    let n = StatsSettings::path(&mut path, suffix);
+    n != 0 && dsn_fs_write(&path[..n], data) == 0
+}
 // App-owned preference; never modifies pairing credentials.
 struct StatsSettings { auto_fetch: bool, sleep_page: u8, save_failed: bool }
 impl StatsSettings {
@@ -11,26 +25,19 @@ impl StatsSettings {
     }
     #[inline(never)]
     fn load() -> Self {
-        let mut path = [0u8; 192];
-        let n = Self::path(&mut path, b"/stats-settings");
         let mut value = [0u8; 1];
-        let auto_fetch = n > 0 && dsn_fs_read(&path[..n], &mut value) == 1 && value[0] == 1;
-        let n = Self::path(&mut path,b"/sleep-page");
-        let sleep_page=if n>0 && dsn_fs_read(&path[..n],&mut value)==1 {value[0].min(6)}else{0};
+        let auto_fetch = app_read(b"/stats-settings", &mut value) == 1 && value[0] == 1;
+        let sleep_page=if app_read(b"/sleep-page",&mut value)==1 {value[0].min(6)}else{0};
         Self {auto_fetch,sleep_page,save_failed:false}
     }
     #[inline(never)]
     fn save_sleep(&mut self,page:u8){
-        let mut path=[0u8;192];
-        let n=Self::path(&mut path,b"/sleep-page");
-        self.save_failed=n==0 || dsn_fs_write(&path[..n],&[page])!=0;
+        self.save_failed=!app_write(b"/sleep-page",&[page]);
         if !self.save_failed{self.sleep_page=page;}
     }
     #[inline(never)]
     fn toggle_flag(&mut self,_sleep:bool) {
-        let mut path=[0u8;192];
-        let n=Self::path(&mut path,b"/stats-settings");
-        self.save_failed=n==0 || dsn_fs_write(&path[..n],&[u8::from(!self.auto_fetch)])!=0;
+        self.save_failed=!app_write(b"/stats-settings",&[u8::from(!self.auto_fetch)]);
         if !self.save_failed{self.auto_fetch=!self.auto_fetch;}    }
 }
 // The same compact row order drives drawing, focus and touch hit testing.
