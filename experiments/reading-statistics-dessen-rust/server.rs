@@ -32,11 +32,13 @@ struct ServerOverall {
     today_seconds: u32,
 }
 impl ServerOverall {
+    #[inline(never)]
     fn new() -> Self {
         Self { calendar_supported: false, standard:false, attempted: false, attempts: 0, available: false, last_synced: 0, icon_revealed: false, total_seconds: 0, month_seconds: 0,
             month_active_days: 0, current_streak: 0, books: 0, sessions: 0,
             page_turns: 0, best_day_seconds: 0, daily_average_seconds: 0, longest_streak:MISSING_STAT, today_seconds:MISSING_STAT }
     }
+    #[inline(never)]
     fn stale(&self, now: u32) -> bool {
         !self.available || (now >= 946_684_800 &&
             (self.last_synced < 946_684_800 || now.saturating_sub(self.last_synced) >= 86_400))
@@ -75,6 +77,7 @@ impl ServerOverall {
         }
     }
 
+    #[inline(never)]
     fn parse_overview(&mut self, payload: &[u8]) {
         if json_string(payload, b"source") != Some(b"server".as_slice()) { return; }
         if let (Some(total_seconds), Some(month_seconds), Some(month_active_days), Some(current_streak),
@@ -162,6 +165,7 @@ impl ServerOverall {
     }
 }
 
+#[inline(never)]
 fn valid_calendar(data:&[u8])->bool {
     data.len()==CALENDAR_BYTES && &data[..4]==b"RCA1" &&
         (10957..=47482).contains(&le32(data,4)) && le32(data,8)<=1

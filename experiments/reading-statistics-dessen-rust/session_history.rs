@@ -159,7 +159,7 @@ fn civil_from_days(day: u32) -> (u32,u32,u32) {
     let m=if mp<10 {mp+3} else {mp-9};
     (y+u32::from(m<=2),m,d)
 }
-fn log_period(local: i64) -> usize {
+fn log_period(local: u32) -> usize {
     match (local%86400)/3600 {6..=11=>0,12..=16=>1,17..=20=>2,_=>3}
 }
  // Count distinct documents in bounded sorted batches. Each pass retains the
@@ -174,7 +174,7 @@ fn log_period(local: i64) -> usize {
          if pos<count && out[pos].id.as_slice()==id {
 
              if let Some(p)=session_num(line,b"to").filter(|v| (0..=10000).contains(v)) {
-                 out[pos].progress=((p+50)/100) as i32;
+                 out[pos].progress=(p as i32+50)/100;
              }
              return;
          }
@@ -186,7 +186,7 @@ fn log_period(local: i64) -> usize {
          book.id.copy_from_slice(id);
 
          if let Some(p)=session_num(line,b"to").filter(|v| (0..=10000).contains(v)) {
-             book.progress=((p+50)/100) as i32;
+             book.progress=(p as i32+50)/100;
          }
          if let Some(title)=session_string(line,b"title") {
              let mut n=title.len().min(80);
@@ -229,7 +229,8 @@ fn load_sessions(st: &mut Stats, path: &[u8], current_id: &[u8;32], chunk: &mut 
         let is_current=path.first()==Some(&b'/') && (id==current_id || session_string(line,b"path")==Some(path));
         if is_current {current.found=true;current.secs=current.secs.saturating_add(tracked);current.sessions=current.sessions.saturating_add(1);}
         if !valid_epoch(start) {return;}
-        let local=start+tz*60;
+        // Validated epoch and timezone guarantee local time fits u32.
+        let local=(start+tz*60) as u32;
         let day=(local/86400) as u32; let period=log_period(local);
         st.hour[period]=st.hour[period].saturating_add(secs);
         if is_current {current.periods[period]=current.periods[period].saturating_add(secs);}
@@ -257,7 +258,7 @@ fn stock_calendar(first:u32,count:u32,days:&mut [u8],scratch:&mut [u8]) {
     session_lines(scratch,&mut |line| {
         let Some((_,seconds,start,tz))=session_meta(line) else{return;};
         if !valid_epoch(start){return;}
-        let date=((start+tz*60)/86400) as u32;
+        let date=(start+tz*60) as u32 / 86400;
         if date>=first && date-first<count {add_day(days,(date-first) as usize,seconds);}
     });
 }

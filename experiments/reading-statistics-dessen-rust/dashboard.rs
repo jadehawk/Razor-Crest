@@ -121,11 +121,11 @@ impl Ui {
             let text_y = mid_y - self.ls / 2;
             text(label_x, text_y, (bar_x - label_x - 6).max(1), self.ls,
                 names[i], SMALL, LEFT, 0);
-            let fill = (values[i] as u64 * bar_w as u64 / max as u64) as i32;
+            let fill = wide_div(values[i] as u64 * bar_w as u64, max as u64) as i32;
             if fill > 0 {
                 dsn_fill(bar_x, mid_y - 3, fill.max(2).min(bar_w), 6, BLACK);
             }
-            let pct = if total > 0 { (values[i] as u64 * 100 + total / 2) / total } else { 0 };
+            let pct = if total > 0 { wide_div(values[i] as u64 * 100 + total / 2, total) } else { 0 };
             let label = label!(n(pct as u32), s(b"%"));
             text(pct_x, text_y, pct_w, self.ls, label.get(), SMALL, RIGHT, 0);
         }
@@ -144,7 +144,7 @@ impl Ui {
         let wd = (st.end + 4) % 7; // Sunday = 0
         for (i, &v) in week.iter().enumerate() {
             let xx = x + 9 + i as i32 * cw;
-            let bar = (v as u64 * chart_h as u64 / max as u64) as i32;
+            let bar = wide_div(v as u64 * chart_h as u64, max as u64) as i32;
             if bar > 0 { dsn_fill(xx + cw / 4, base - bar, (cw / 2).max(2), bar.max(2), BLACK); }
             let day = ((wd as usize + 1 + i) % 7) * 3;
             text(xx, base + 3, cw, self.ls, &b"SunMonTueWedThuFriSat"[day..day + 3], SMALL, CENTER, 0);

@@ -35,9 +35,11 @@ impl StatsSettings {
 }
 // The same compact row order drives drawing, focus and touch hit testing.
 const SETTINGS_ORDER:[u8;7]=[3,2,4,5,0,1,6];
+#[inline(never)]
 fn settings_visible(row:u8,sleep:bool,upload:bool,mode:u8,manage:bool)->bool {
     match row{4=>mode==1||mode==3,1=>sleep,3=>upload&&mode==1,5=>mode==1||mode==2,6=>manage,_=>true}
 }
+#[inline(never)]
 fn settings_step(focus:u8,forward:bool,sleep:bool,upload:bool,mode:u8,manage:bool)->u8{
     let order=SETTINGS_ORDER;
     let mut i=order.iter().position(|&v|v==focus).unwrap_or(0);
@@ -47,6 +49,7 @@ fn settings_step(focus:u8,forward:bool,sleep:bool,upload:bool,mode:u8,manage:boo
         if settings_visible(row,sleep,upload,mode,manage){return row;}
     }
 }
+#[inline(never)]
 fn settings_default(paired:bool,upload:bool)->u8 {
     if !paired{2}else if upload{3}else{0}
 }

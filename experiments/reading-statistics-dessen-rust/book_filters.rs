@@ -3,7 +3,9 @@
 const FILTER_FILE:&[u8]=b"/book-list.bin";
 struct BookFilter {excluded:u32,hidden:bool,ready:bool}
 impl BookFilter {
+    #[inline(never)]
     fn new()->Self{Self{excluded:0,hidden:false,ready:false}}
+    #[inline(never)]
     fn count(&self,total:u32)->u32{if self.hidden{self.excluded}else{total.saturating_sub(self.excluded)}}
     #[inline(never)]
     fn index(&self,mut n:u32,total:u32,bits:&[u8])->u32{
@@ -74,9 +76,11 @@ impl BookFilter {
         true
     }
 }
+#[inline(never)]
 fn book_row_path(r:&[u8])->&[u8]{
     let p=&r[92..268];&p[..p.iter().position(|&v|v==0).unwrap_or(p.len())]
 }
+#[inline(never)]
 fn book_row_progress(r:&[u8])->i32{
     let path=book_row_path(r);
     if path.is_empty(){-1}else{dsn_book_progress(path)}
@@ -88,6 +92,7 @@ fn book_progress_changed(index:u32,previous:i32)->bool{
     let p=book_row_progress(&row);p>=0 && p!=previous
 }
 impl Ui{
+    #[inline(never)]
     fn book_option(&self,i:u8)->(i32,i32,i32,i32){
         let (x,y,w,h)=self.sleep_option(i);
         (x,y+2*self.ls,w,h)

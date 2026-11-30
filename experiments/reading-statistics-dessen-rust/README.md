@@ -1,9 +1,9 @@
-# Reading Statistics 0.1.15
+# Reading Statistics 0.1.17
 
 Full Rust Dessen application: Overall, Device Statistics, Current Book, Your Week,
 Reading Calendar, All Books, Server Sync and Settings.
 
-The application uses an 83 KiB guest allocation (84,992 bytes) with a tested minimum 1 KiB stack margin. The shared shelf and 2,304-byte cover/network workspace reduce memory demand; larger history requests continue in smaller resumable batches. It probes the optional native reading-history API rather than
+The application uses an 88 KiB guest allocation (90,112 bytes) with a tested minimum 1 KiB stack margin. The shared shelf and 2,304-byte cover/network workspace reduce memory demand; larger history requests continue in smaller resumable batches. It probes the optional native reading-history API rather than
 checking firmware identity. Unsupported hosts use the streaming JSONL parser.
 
 Install the `reading-statistics` directory at:
@@ -152,12 +152,12 @@ proxy headers, and HTTP/HTTPS transport. Like existing progress sync, HTTPS
 does not verify the server certificate or hostname; HTTP is unencrypted.
 Use a trusted network and server. Redirects remain disabled for app requests.
 
-The release uses a 90 KiB allocation. To reproduce the
+The test candidate uses an 88 KiB allocation. To reproduce the
 application tests with the isolated SDK and FreeInk checkout, use:
 
-    make APP_MEM=92160 test
+    make APP_MEM=90112 test
 
-The application uses 90 KiB and includes native server identification, refresh
+The application uses 88 KiB and includes native server identification, refresh
 error recovery and physical calendar page-boundary navigation. The candidate must not be published until stack margin, real-device networking,
 suspension/resume and hardware networking are verified. No firmware build was
 performed.

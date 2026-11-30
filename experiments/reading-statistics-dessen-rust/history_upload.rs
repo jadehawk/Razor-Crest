@@ -148,7 +148,7 @@ impl<'a> HistoryJson<'a> {
     fn number(&mut self,mut v:u64) {
         if v>9_007_199_254_740_991 {self.ok=false;return;}
         let mut b=[0u8;20];let mut i=b.len();
-        loop {i-=1;b[i]=b'0'+(v%10) as u8;v/=10;if v==0{break;}}
+        loop {i-=1;let q=wide_div(v,10);b[i]=b'0'+(v-q*10) as u8;v=q;if v==0{break;}}
         self.raw(&b[i..]);
     }
     #[inline(never)]

@@ -32,6 +32,7 @@ macro_rules! label {
 }
 
 include!("build/dessen_compact.rs");
+include!("wide_math.rs");
 include!("dashboard.rs"); // Device Statistics + Current Book.
 include!("preview.rs"); // Local preview of the future server-wide Overall Statistics.
 include!("bookhero.rs"); // Shared Current Book and Continue Reading hero card.
@@ -348,11 +349,11 @@ pub extern "C" fn main() -> i32 {
     if !have_clock && !st.native_stats {
         let now = dsn_time() as i64;
         if valid_epoch(now) {
-            let (y,m,d) = civil_from_days(((now + latest.1*60)/86400) as u32);
+            let (y,m,d) = civil_from_days((now + latest.1*60) as u32 / 86400);
             year=y; c[2]=m as u8; c[3]=d as u8;
             have_clock=true; st.date_current=true;
         } else if valid_epoch(latest.0) {
-            let (y,m,d)=civil_from_days(((latest.0+latest.1*60)/86400) as u32);
+            let (y,m,d)=civil_from_days((latest.0+latest.1*60) as u32 / 86400);
             year=y;
             c[2]=m as u8; c[3]=d as u8; have_clock=true;
         }

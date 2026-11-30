@@ -131,7 +131,7 @@ impl Ui {
             b"Daily Average", BODY, CENTER, BOLD);
         let value_y = insights_y + 10 + self.lb;
         let best_value = if best_day != 0 { dur(best_seconds) } else { label!(s(b"--")) };
-        let avg_value = if active != 0 { dur((total / active as u64).min(u32::MAX as u64) as u32) }
+        let avg_value = if active != 0 { dur(wide_div(total, active as u64).min(u32::MAX as u64) as u32) }
             else { label!(s(b"--")) };
         let best_font = metric_font(best_value.get(), TITLE, BODY, left_w - 8);
         let avg_font = metric_font(avg_value.get(), TITLE, BODY, right_w - 8);
