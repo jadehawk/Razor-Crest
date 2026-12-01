@@ -135,7 +135,7 @@ impl Ui {
 
     #[inline(never)]
     fn overall_preview(&self, carousel: &BookCarousel, rec:&[u8],
-                       server: &ServerOverall, paired: bool, syncing: bool, cover_scratch: &mut [u8; 2304],sync_url:&[u8]) {
+                       server: &ServerOverall, paired: bool, cover_scratch: &mut [u8; 2304],sync_url:&[u8]) {
         dsn_clear();
         self.header(0);
         let source=if server.standard{configured_name(sync_url)}else{b"Techy-Notes Sync"};
@@ -183,8 +183,7 @@ impl Ui {
         let metric = |value: S| {
             if server.available { value } else { label!(s(b"N/A")) }
         };
-        let month = if syncing { label!(s(b"Syncing...")) }
-                    else { metric(dur(server.month_seconds)) };
+        let month = metric(dur(server.month_seconds));
         let big_h = dsn_line_height(LARGE);
         let total = server.total_seconds;
         let all_time = metric(label!(n(total / 3600), s(b"h "), n(total / 60 % 60), s(b"m")));

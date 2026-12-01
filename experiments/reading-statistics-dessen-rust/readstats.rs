@@ -303,6 +303,9 @@ include!("book_filters.rs");
 // dispatching any other UI action.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Confirmation { None, Disconnect, HistoryUpload, Pairing, AutoSync, WebLogin, MonthSync }
+// A confirmed operation runs to completion before another input is handled.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NetworkWork { None, Disconnect, HistoryUpload, Pairing, WebLogin, MonthSync }
 
 #[no_mangle]
 pub extern "C" fn main() -> i32 {
@@ -412,7 +415,6 @@ pub extern "C" fn main() -> i32 {
     let mut settings = StatsSettings::load();
     let native_upload_supported = history_supported();
     let mut confirm = Confirmation::None;
-    let mut uploading_history = false;
     let mut history_message: &[u8] = b"";
     let mut history_refresh = None;
 
@@ -432,13 +434,10 @@ pub extern "C" fn main() -> i32 {
         if !restored{settings.save_failed=true;capture_sleep=false;}
     }
 
-    let mut generating_web_login = false;
-    let mut generating_pairing = false;
     let mut was_paired = pairing.phase == PairPhase::Paired;
-    let mut disconnecting = false;
     let mut standard_requested=false;
-    let mut syncing_month = settings.auto_fetch &&
-        pairing.phase == PairPhase::Paired && server.stale(dsn_time());
+    let mut work = if settings.auto_fetch &&
+        pairing.phase == PairPhase::Paired && server.stale(dsn_time()) {NetworkWork::MonthSync}else{NetworkWork::None};
     let mut show_server_after_refresh = false;
     let mut settings_focus = 0u8;
     let mut previous_page = -1;
@@ -462,7 +461,7 @@ pub extern "C" fn main() -> i32 {
             server = ServerOverall::new();
             // Initial account snapshot is part of successful pairing, independent of Auto Sync.
             show_server_after_refresh = true;
-            syncing_month = true;
+            work=NetworkWork::MonthSync;
         }
         was_paired = paired;
         let first_page = if paired { 0 } else { 1 };
@@ -473,7 +472,7 @@ pub extern "C" fn main() -> i32 {
         }
         if page!=5 {if previous_page==5 && manage_books {carousel.select(carousel.selected,&mut home.rec);carousel_record=true;} book_filter.ready=false;}
         previous_page = page;
-        let capture = !book_error && !book_confirm && confirm == Confirmation::None && capture_sleep && !syncing_month && !uploading_history &&
+        let capture = !book_error && !book_confirm && confirm == Confirmation::None && capture_sleep && work!=NetworkWork::MonthSync && work!=NetworkWork::HistoryUpload &&
             !choose_sleep;
         let restore_page=page;
         let restore_month=calendar_offset;
@@ -493,31 +492,31 @@ pub extern "C" fn main() -> i32 {
             ui.network_dialog(5,b"Open Book?",&home.cover[12..12+n],false,b"Continue");
         } else if choose_sleep {
             ui.sleep_picker(sleep_focus,paired);
-        } else if disconnecting || confirm == Confirmation::Disconnect {
-            ui.sync_unpair_confirmation(disconnecting);
-        } else if uploading_history {
+        } else if work==NetworkWork::Disconnect || confirm == Confirmation::Disconnect {
+            ui.sync_unpair_confirmation(work==NetworkWork::Disconnect);
+        } else if work==NetworkWork::HistoryUpload {
             ui.network_progress(7,true,false);
         } else if confirm == Confirmation::HistoryUpload {
             ui.network_dialog(7,b"Upload this reader's history?",
                 b"Upload only this reader's own history, never copied history. Server statistics will also refresh.",false,b"Continue");
-        } else if confirm == Confirmation::Pairing || generating_pairing {
-            ui.network_dialog(6, if generating_pairing { b"Generating pairing code..." } else { b"Generate a pairing code?" },
-                if generating_pairing { b"Connecting to Wi-Fi. Please wait." } else { b"The reader will connect to Wi-Fi." }, generating_pairing,b"Continue");
+        } else if confirm == Confirmation::Pairing || work==NetworkWork::Pairing {
+            ui.network_dialog(6, if work==NetworkWork::Pairing { b"Generating pairing code..." } else { b"Generate a pairing code?" },
+                if work==NetworkWork::Pairing { b"Connecting to Wi-Fi. Please wait." } else { b"The reader will connect to Wi-Fi." }, work==NetworkWork::Pairing,b"Continue");
         } else if confirm == Confirmation::AutoSync {
             ui.network_dialog(7, b"Enable Auto Sync?", b"The reader will use Wi-Fi when server statistics need updating.", false,b"Continue");
-        } else if confirm == Confirmation::WebLogin || generating_web_login {
-            ui.network_dialog(6, if generating_web_login { b"Generating web login..." } else { b"Generate a web login?" },
-                if generating_web_login { b"Connecting to Wi-Fi. Please wait." } else { b"The reader will connect to Wi-Fi." }, generating_web_login,b"Continue");
+        } else if confirm == Confirmation::WebLogin || work==NetworkWork::WebLogin {
+            ui.network_dialog(6, if work==NetworkWork::WebLogin { b"Generating web login..." } else { b"Generate a web login?" },
+                if work==NetworkWork::WebLogin { b"Connecting to Wi-Fi. Please wait." } else { b"The reader will connect to Wi-Fi." }, work==NetworkWork::WebLogin,b"Continue");
         } else if confirm == Confirmation::MonthSync {
             if standard_requested {ui.configured_confirmation(sync_url);}else if standard {ui.network_dialog(page,b"Refresh server statistics?",sync_url,false,b"Sync now");}else{ui.overall_sync_confirmation();}
-        } else if syncing_month {
+        } else if work==NetworkWork::MonthSync {
             ui.network_progress(page,false,false);
         } else if page == 0 {
             current_cover_loaded = false;
             checkpoint(206);
             if !carousel_record {carousel.select(carousel.selected,&mut home.rec);carousel_record=true;}
             ui.overall_preview(carousel, &home.rec, &server,
-                               pairing.phase == PairPhase::Paired, syncing_month, &mut home.cover,sync_url);
+                               pairing.phase == PairPhase::Paired, &mut home.cover,sync_url);
         } else if page == 7 {
             ui.settings_page(&settings, &server, mode, settings_focus, sleep_capture_supported, upload_supported, history_message, history_refresh,manage_books,sync_url);
         } else if page == 6 {
@@ -598,13 +597,13 @@ pub extern "C" fn main() -> i32 {
             continue;
         }
         checkpoint(207);
-        if !disconnecting && !generating_web_login && !generating_pairing && !syncing_month && !uploading_history {
+        if work == NetworkWork::None {
             ui.draw_footer(if page==5 && book_filter.hidden{8}else{page}, carousel.count, paired, choose_sleep || (book_confirm && book_action!=4),
                            book_error || (book_confirm && book_action==4) || confirm != Confirmation::None);
         }
         dsn_refresh();
-        if uploading_history {
-            uploading_history = false;
+        if work==NetworkWork::HistoryUpload {
+            work=NetworkWork::None;
             current_cover_loaded = false;
             // The cover holds the upload request and then the receipt; the
             // inactive shelf record holds parser scratch. Reload the selected
@@ -623,8 +622,8 @@ pub extern "C" fn main() -> i32 {
             capture_sleep = sleep_capture_supported && (1..=5).contains(&settings.sleep_page);
             continue;
         }
-        if disconnecting {
-            disconnecting = false;
+        if work==NetworkWork::Disconnect {
+            work=NetworkWork::None;
             history_message = b"";
             history_refresh = None;
             if sleep_capture_supported && !sleep_publish(false,0,&mut home.cover){settings.save_failed=true;}
@@ -638,20 +637,20 @@ pub extern "C" fn main() -> i32 {
             if disconnect_failed{history_message=b"Could not disconnect. Retry.";}
             continue;
         }
-        if generating_pairing {
-            generating_pairing = false;
+        if work==NetworkWork::Pairing {
+            work=NetworkWork::None;
             current_cover_loaded=false; pairing.begin(&mut home.cover);
             continue;
         }
-        if generating_web_login {
-            generating_web_login = false;
+        if work==NetworkWork::WebLogin {
+            work=NetworkWork::None;
             current_cover_loaded=false; pairing.request_web_login(&mut home.cover);
             continue;
         }
         // The confirmation is painted first. Only after a second, explicit
         // confirmation do we display Syncing... before the firmware reboot.
-        if syncing_month {
-            syncing_month = false;
+        if work==NetworkWork::MonthSync {
+            work=NetworkWork::None;
             current_cover_loaded=false;
             history_message=b""; history_refresh=None;
             let mut progress=NetworkProgress{ui:&ui,page,upload:false,connected:false};
@@ -755,14 +754,14 @@ pub extern "C" fn main() -> i32 {
                 let decision=ui.modal_decision(e,label,confirm == Confirmation::MonthSync && standard_requested);
                 if decision==0 {continue;}
                 if decision==1 {
-                    if confirm == Confirmation::Disconnect {disconnecting=true;}
-                    else if confirm == Confirmation::HistoryUpload {uploading_history=true;}
-                    else if confirm == Confirmation::Pairing {generating_pairing=true;}
-                    else if confirm == Confirmation::WebLogin {generating_web_login=true;}
-                    else if confirm == Confirmation::MonthSync {show_server_after_refresh=true;syncing_month=true;}
+                    if confirm == Confirmation::Disconnect {work=NetworkWork::Disconnect;}
+                    else if confirm == Confirmation::HistoryUpload {work=NetworkWork::HistoryUpload;}
+                    else if confirm == Confirmation::Pairing {work=NetworkWork::Pairing;}
+                    else if confirm == Confirmation::WebLogin {work=NetworkWork::WebLogin;}
+                    else if confirm == Confirmation::MonthSync {show_server_after_refresh=true;work=NetworkWork::MonthSync;}
                     else {
                         settings.toggle_flag(false);
-                        syncing_month=settings.auto_fetch && paired && server.stale(dsn_time());
+                        work=if settings.auto_fetch && paired && server.stale(dsn_time()){NetworkWork::MonthSync}else{NetworkWork::None};
                     }
                 }
                 confirm=Confirmation::None;
