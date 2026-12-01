@@ -125,9 +125,12 @@ impl Ui {
             if fill > 0 {
                 dsn_fill(bar_x, mid_y - 3, fill.max(2).min(bar_w), 6, BLACK);
             }
-            let pct = if total > 0 { wide_div(values[i] as u64 * 100 + total / 2, total) } else { 0 };
-            let label = label!(n(pct as u32), s(b"%"));
-            text(pct_x, text_y, pct_w, self.ls, label.get(), SMALL, RIGHT, 0);
+            if total>0 {
+                let pct=wide_div(values[i] as u64 * 100 + total / 2,total) as u32;
+                text(pct_x,text_y,pct_w,self.ls,label!(n(pct),s(b"%")).get(),SMALL,RIGHT,0);
+            } else {
+                text(pct_x,text_y,pct_w,self.ls,b"--",SMALL,RIGHT,0);
+            }
         }
     }
 

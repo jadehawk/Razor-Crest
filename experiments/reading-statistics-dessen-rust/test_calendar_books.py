@@ -94,6 +94,29 @@ def main(sdk,app):
         assert "Dungeon Crawler Carl Book 1" in trace and "#1 - Dungeon Crawler Carl" in trace
         assert "Standalone Book" in trace and "Time: 03h 12m" in trace and "Time: 01h 00m" in trace
         assert "37%" in trace and "22%" in trace and "bitmap" in trace
+        # Full-row fill follows physical focus; a missing cached cover gets
+        # the same 24x36 stack-of-books illustration on any firmware.
+        def row_frame(keys, touch=False):
+            return run(str(host),app,root,keys=keys,portrait=True,installed=True,touch=touch).split("refresh")[-2]
+        first=row_frame(b"dddddb")
+        second=row_frame(b"dddddnb")
+        touch=row_frame(b"dddddb",True)
+        def shade(frame):
+            return re.findall(r"^fill 21,(\d+) 438x\d+ c2$",frame,re.M)
+        assert len(shade(first))==len(shade(second))==1 and shade(first)!=shade(second),(first,second)
+        assert not shade(touch),touch
+        assert "src 24x36" in first,first
+        # Historical identities with the same title remain distinct, even
+        # when one path is missing and the saved progress differs.
+        rich=sd/"test-native-rich-books.bin"
+        original=rich.read_bytes()
+        try:
+            rich.write_bytes(record("Same Title","/books/dune.epub","",11520,10000)+
+                             record("Same Title","/books/removed.epub","",3600,6100))
+            duplicate=row_frame(b"dddddb")
+            assert duplicate.count("Same Title")==2 and "61%" in duplicate and "src 24x36" in duplicate,duplicate
+        finally:
+            rich.write_bytes(original)
         for keys,expected,launch in (
             (b"dddddc","Delete from List",False),
             (b"dddddcb","Hide Book",False),

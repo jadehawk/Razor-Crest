@@ -120,7 +120,8 @@ impl Ui {
         for row in SETTINGS_ORDER{
             if !settings_visible(row,sleep,upload,mode,manage){continue;}
             let (x,y,bw,bh)=self.settings_bounds(row,sleep,upload,mode,manage);
-            dsn_stroke(x,y,bw,bh,BLACK,if !self.touch&&focus==row{2}else{1},7,15);
+            if !self.touch&&focus==row{dsn_fill_round(x,y,bw,bh,LIGHT,7,15);}
+            dsn_stroke(x,y,bw,bh,BLACK,1,7,15);
             let caption:&[u8]=match row{
                 0=>b"Auto-fetch server statistics",
                 1=>sleep_setting_label(if settings.sleep_page==1&&!paired{2}else{settings.sleep_page}),

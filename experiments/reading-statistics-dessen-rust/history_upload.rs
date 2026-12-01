@@ -66,6 +66,7 @@ impl HistoryCursor {
     fn new(account: u64, id: [u8;16]) -> Self {
         Self { account,id,completed:0,completed_hash:HASH_INIT,target:0,target_hash:0,scope:0,day:0 }
     }
+    #[inline(never)]
     fn load(account: u64, id: [u8;16]) -> Option<Self> {
         let mut path=[0u8;192];
         let n=StatsSettings::path(&mut path,HISTORY_STATE);
@@ -83,6 +84,7 @@ impl HistoryCursor {
             (c.target==0 && (c.scope!=0 || c.day!=0)) { return None; }
         Some(c)
     }
+    #[inline(never)]
     fn save(&self) -> bool {
         let mut b=[0u8;76];
         b[..4].copy_from_slice(b"RHC1");
@@ -114,6 +116,7 @@ fn history_source() -> HistoryResult<HistorySource> {
     if bytes>u32::MAX as u64 {return Err(-1);}
     Ok(HistorySource{id,bytes,hash:hist_u64(&b,32),owned})
 }
+#[inline(never)]
 fn history_query(prefix: u64, doc: &[u8]) -> HistoryResult<HistorySource> {
     let mut key=[0u8;50];
     let result=if prefix==u64::MAX { dsn_reading_stats_start(doc,0) }

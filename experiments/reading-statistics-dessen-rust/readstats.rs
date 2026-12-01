@@ -59,6 +59,19 @@ const SMALL: i32 = 3; // DSN_FONT_NOTOSANS_12 (labels, captions)
 const BODY: i32 = 3;  // DSN_FONT_NOTOSANS_12 (body text)
 const TITLE: i32 = 4; // DSN_FONT_NOTOSANS_14 (metric values)
 const LARGE: i32 = 6; // DSN_FONT_NOTOSANS_18 (monthly total)
+// Older Dessen hosts clamp unsupported font IDs to Small. Use semantic fonts
+// when the large fixed slot has exactly the same metrics as Small.
+static mut SEMANTIC_FONTS:bool=false;
+#[inline(always)]
+fn app_font(font:i32)->i32 {
+    if unsafe{SEMANTIC_FONTS} && font>=3 {(font-3).min(2)}else{font}
+}
+#[inline(never)]
+fn init_fonts(){
+    let small=dsn_line_height(0);
+    let fixed=dsn_line_height(LARGE);
+    unsafe{SEMANTIC_FONTS=small==fixed;}
+}
 const LEFT: i32 = 0;
 const CENTER: i32 = 1;
 const RIGHT: i32 = 2;
@@ -310,6 +323,7 @@ enum NetworkWork { None, Disconnect, HistoryUpload, Pairing, WebLogin, MonthSync
 #[no_mangle]
 pub extern "C" fn main() -> i32 {
     checkpoint(201);
+    init_fonts();
     let mut st = Stats {
         end: 0,
         day: [0; 31], latest_secs:0, latest_ago:0, streak:0,

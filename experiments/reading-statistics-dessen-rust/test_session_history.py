@@ -33,6 +33,7 @@ def main(host, app):
         assert "Avg. Session" in trace and "Reading Time" in trace and "234" not in trace, "stale native data leaked"
         assert "Today" not in trace and "Yesterday" not in trace
         assert "50m" in trace and "25m" in trace and "18m" in trace, "session aggregates missing"
+        assert "50m  5%" in trace and "10m  5%" in trace and "15m  5%" in trace, "book-level duration missing"
         assert log.read_bytes()==before
         os.environ.pop("DESSEN_TEST_NO_TIME")
         os.environ["DESSEN_TEST_NO_CLOCK"]="1"
@@ -43,7 +44,17 @@ def main(host, app):
         log.write_text(records[3]+"\n")
         trace=run(host,app,root,b"dddb",portrait=True)
         assert "ALL TIME" in trace and "15m" in trace and "No dated reading sessions or device time." in trace
+        assert "0%" not in trace, "undated sessions must not look like measured zero activity"
         os.environ.pop("DESSEN_TEST_NO_TIME")
+        # Missing first title and a nearly complete book must retain the
+        # later title, cumulative reading time and unfinished position.
+        partial=json.loads(records[0])
+        partial.pop("title")
+        later=json.loads(records[1])
+        later["to"]=9999
+        log.write_text(json.dumps(partial)+"\n"+json.dumps(later)+"\n")
+        trace=run(host,app,root,b"ddddb",portrait=True)
+        assert "Dune" in trace and "50m  99%" in trace,trace[-4000:]
         log.write_bytes(before)
         log.rename(base/"sessions.saved")
         trace=run(host,app,root,b"b",portrait=True)

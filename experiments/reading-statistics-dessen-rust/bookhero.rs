@@ -1,5 +1,36 @@
 // Shared Current Book / Continue Reading hero geometry. Neither caller owns
 // its own typography or progress-bar spacing.
+// Shared 24x36 monochrome stack-of-books artwork. Matches the firmware's
+// DessenCoverPlaceholder bitmap; no decoding or extra allocation required.
+const COVER_PLACEHOLDER:[u8;108]=[
+    0xff, 0xff, 0xff, 0x80, 0x00, 0x01, 0x80, 0x00, 0x01,
+    0x80, 0x00, 0x01, 0x80, 0x00, 0x01, 0x80, 0x00, 0x01,
+    0x80, 0x00, 0x01, 0x80, 0x00, 0x01, 0x80, 0x00, 0x01,
+    0x83, 0xff, 0xe1, 0x82, 0x40, 0x21, 0x82, 0x4f, 0xa1,
+    0x82, 0x40, 0x21, 0x83, 0xff, 0xe1, 0x80, 0x00, 0x01,
+    0x9f, 0xff, 0xf1, 0x90, 0x00, 0x91, 0x93, 0xf8, 0x91,
+    0x90, 0x00, 0x91, 0x9f, 0xff, 0xf1, 0x80, 0x00, 0x01,
+    0x87, 0xff, 0xf9, 0x84, 0x80, 0x09, 0x84, 0x9f, 0xc9,
+    0x84, 0x9f, 0x09, 0x84, 0x80, 0x09, 0x87, 0xff, 0xf9,
+    0x80, 0x00, 0x01, 0x80, 0x00, 0x01, 0x80, 0x00, 0x01,
+    0x80, 0x00, 0x01, 0x80, 0x00, 0x01, 0x80, 0x00, 0x01,
+    0x80, 0x00, 0x01, 0x80, 0x00, 0x01, 0xff, 0xff, 0xff,
+];
+#[inline(never)]
+fn draw_book_cover(x:i32,y:i32,w:i32,h:i32,cover:&[u8]){
+    if cover.len()>4 {
+        let bw=u16::from_le_bytes([cover[0],cover[1]]) as i32;
+        let bh=u16::from_le_bytes([cover[2],cover[3]]) as i32;
+        if bw>0 && bh>0 && bw<=w && bh<=h && ((bw+7)/8*bh) as usize<=cover.len()-4{
+            dsn_bitmap(x+(w-bw)/2,y+(h-bh)/2,bw,bh,&cover[4..],bw,bh,1,0,BLACK,0);
+            return;
+        }
+    }
+    let ph=h.min(w*3/2);
+    let pw=ph*2/3;
+    dsn_bitmap(x+(w-pw)/2,y+(h-ph)/2,pw,ph,&COVER_PLACEHOLDER,24,36,1,1,BLACK,0);
+}
+
 impl Ui {
     fn footer_height(&self) -> i32 {
         if self.sleep_render || self.touch || !self.buttons { 0 } else { self.native_hint_height }
@@ -48,23 +79,7 @@ impl Ui {
         let cover_y = y + 10;
         let cover_col = (w / 3).max(45);
         let cover_max_h = (h - 19).max(1);
-        let mut cover_w = 0i32;
-        let mut cover_h = 0i32;
-        if cover.len() > 4 {
-            cover_w = cover[0] as i32 | (cover[1] as i32) << 8;
-            cover_h = cover[2] as i32 | (cover[3] as i32) << 8;
-        }
-        let show_cover = cover_w > 0 && cover_h > 0 &&
-            cover_w <= cover_col - 10 && cover_h <= cover_max_h;
-        if show_cover {
-            dsn_bitmap(cover_x + (cover_col - cover_w) / 2, cover_y,
-                cover_w, cover_h, &cover[4..], cover_w, cover_h, 1, 0, BLACK, 0);
-        } else {
-            let ph = cover_max_h.min((cover_col - 8) * 4 / 3);
-            dsn_stroke(cover_x + 5, cover_y, cover_col - 10, ph, DARK, 1, 0, 0);
-            text(cover_x + 7, cover_y + ph / 2 - self.ls / 2,
-                cover_col - 14, self.ls, b"No cover", SMALL, CENTER, 0);
-        }
+        draw_book_cover(cover_x+5,cover_y,cover_col-10,cover_max_h,cover);
         let tx = cover_x + cover_col + 9;
         let tw = (x + w - 13 - tx).max(1);
         // Anchor progress to the BOTTOM of the hero, not above the metadata.

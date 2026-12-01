@@ -2,8 +2,8 @@
 // binary records are combined with these sessions.
 const SESSION_LOG: &[u8] = b"/.crosspoint/reading_sessions.jsonl";
 #[derive(Clone, Copy)]
-struct LogBook { id: [u8; 32], title: [u8; 80], len: u8, progress: i32 }
-const EMPTY_LOG_BOOK: LogBook = LogBook { id: [0;32], title: [0;80], len: 0, progress: -1 };
+struct LogBook { id: [u8; 32], title: [u8; 80], len: u8, progress: i32, seconds:u32 }
+const EMPTY_LOG_BOOK: LogBook = LogBook { id: [0;32], title: [0;80], len: 0, progress: -1, seconds:0 };
 
 
 // Read complete lines only; skip corrupt, oversized and truncated records.
@@ -168,30 +168,30 @@ fn log_period(local: u32) -> usize {
  fn log_book_batch(after: &[u8;32], out: &mut [LogBook;2], chunk: &mut [u8]) -> usize {
      let mut count=0usize;
      session_lines(chunk, &mut |line| {
-         let Some((id,_,_,_))=session_meta(line) else {return;};
+         let Some((id,secs,_,_))=session_meta(line) else {return;};
          if id <= after.as_slice() {return;}
          let pos=out[..count].iter().position(|b| b.id.as_slice()>=id).unwrap_or(count);
-         if pos<count && out[pos].id.as_slice()==id {
-
-             if let Some(p)=session_num(line,b"to").filter(|v| (0..=10000).contains(v)) {
-                 out[pos].progress=(p as i32+50)/100;
-             }
-             return;
-         }
          if pos>=out.len() {return;}
-         if count<out.len() {count+=1;}
-         for j in (pos+1..count).rev() {out[j]=out[j-1];}
-         let book=&mut out[pos];
-         *book=EMPTY_LOG_BOOK;
-         book.id.copy_from_slice(id);
-
-         if let Some(p)=session_num(line,b"to").filter(|v| (0..=10000).contains(v)) {
-             book.progress=(p as i32+50)/100;
+         if pos==count || out[pos].id.as_slice()!=id {
+             if count<out.len() {count+=1;}
+             if pos==0 && count==2 {out[1]=out[0];}
+             let book=&mut out[pos];
+             book.id.copy_from_slice(id);
+             book.seconds=0;
+             book.progress=-1;
+             book.len=0;
          }
-         if let Some(title)=session_string(line,b"title") {
-             let mut n=title.len().min(80);
-             while n>0 && core::str::from_utf8(&title[..n]).is_err() {n-=1;}
-             book.title[..n].copy_from_slice(&title[..n]); book.len=n as u8;
+         let book=&mut out[pos];
+         book.seconds=book.seconds.saturating_add(secs);
+         if let Some(p)=session_num(line,b"to").filter(|v| (0..=10000).contains(v)) {
+             book.progress=p as i32/100;
+         }
+         if book.len==0 {
+             if let Some(title)=session_string(line,b"title") {
+                 let mut n=title.len().min(80);
+                 while n>0 && core::str::from_utf8(&title[..n]).is_err() {n-=1;}
+                 book.title[..n].copy_from_slice(&title[..n]); book.len=n as u8;
+             }
          }
      });
      count
@@ -205,7 +205,7 @@ fn log_period(local: u32) -> usize {
          if n==0 {return 0;}
          if skipped+n as u32>offset {
              let first=(offset-skipped) as usize;
-             for i in 0..n-first {out[i]=out[first+i];}
+             if first==1 {out[0]=out[1];}
              return n-first;
          }
          after=out[n-1].id;

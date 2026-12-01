@@ -61,6 +61,17 @@ def main(host, app):
         # selects upload. Front Previous/Next traverse displayed rows.
         keys=b"uc"
         try:
+            # The focused settings button is filled, not just outlined.
+            import re
+            def settings_shade(keys,touch=False):
+                # The button text "Upload & refresh" also contains the word
+                # refresh; split only on the VM's standalone frame delimiter.
+                frame=run(host,app,root,net,keys=keys,portrait=True,installed=True,touch=touch).split("\nrefresh\n")[-2]
+                return re.findall(r"^fill 26,(\d+) 428x\d+ c2$",frame,re.M)
+            first=settings_shade(b"ub")
+            second=settings_shade(b"unb")
+            assert len(first)==len(second)==1 and first!=second,(first,second)
+            assert not settings_shade(b"ub",True)
             prompt=run(host,app,root,net,keys=keys,portrait=True,installed=True)
             assert "Upload this reader's history?" in prompt, prompt[-3000:]
             assert not cursor.exists() and "history-request " not in prompt

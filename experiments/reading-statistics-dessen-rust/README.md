@@ -91,7 +91,10 @@ history is merged only when ownership and source identity are compatible.
 Otherwise the label explicitly says server only. Physical front keys navigate
 months, Confirm switches source, and side keys navigate pages. All Books uses
 the detailed native record if supported, with cached covers, saved progress
-and a historical fallback. Old hosts retain the original compact list.
+and a historical fallback. Older hosts use a compact list showing cumulative
+logged reading time and last recorded progress. Missing time-of-day observations
+are displayed as unknown rather than zero. When fixed font slots resolve to the
+same font as Small, the guest uses the host's semantic Small/Body/Title fonts.
 
 The size-optimized RV32IM build has been verified with Rust 1.100.0.
 It uses call relaxation without GP relaxation, machine outlining and omits

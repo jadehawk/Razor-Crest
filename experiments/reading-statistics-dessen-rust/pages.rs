@@ -30,10 +30,11 @@ impl Ui {
     }
 
     #[inline(never)]
-    fn detailed_book_row(&self, x:i32,y:i32,w:i32,h:i32, first:u32, scratch:&mut [u8]) -> i32 {
+    fn detailed_book_row(&self, x:i32,y:i32,w:i32,h:i32, first:u32, scratch:&mut [u8],focused:bool) -> i32 {
         let (r,cover)=scratch.split_at_mut(364);
         let n=dsn_reading_stats_read(9,first,r);
         if n != 364 {return n;}
+        if focused{dsn_fill_round(x+3,y,w-6,h-2,LIGHT,5,15);}
         let title=&r[12..12+(r[10] as usize).min(80)];
         let path=&r[92..268]; let path=&path[..path.iter().position(|&b| b==0).unwrap_or(path.len())];
         let series=&r[268..364]; let series=&series[..series.iter().position(|&b| b==0).unwrap_or(series.len())];
@@ -42,13 +43,8 @@ impl Ui {
         let p=if live>=0 {live} else if old<=10000 {(old+50)/100} else {-1};
         let ch=(h-6).min(144).min(w*3/8); let cw=ch*2/3;
         let bytes=if path.is_empty(){0}else{dsn_book_cover(path,ch,cover)};
-        if bytes>4 && bytes as usize<=cover.len() {
-            let bw=u16::from_le_bytes([cover[0],cover[1]]) as i32;
-            let bh=u16::from_le_bytes([cover[2],cover[3]]) as i32;
-            if bw>0 && bh>0 && bw<=cw && bh<=ch && ((bw+7)/8*bh) as usize <= bytes as usize-4 {
-                dsn_bitmap(x+8+(cw-bw)/2,y+(h-bh)/2,bw,bh,&cover[4..bytes as usize],bw,bh,1,0,BLACK,0);
-            } else {dsn_stroke(x+8,y+(h-ch)/2,cw,ch,DARK,1,0,0);}
-        } else {dsn_stroke(x+8,y+(h-ch)/2,cw,ch,DARK,1,0,0);}
+        let valid=if bytes>0 && bytes as usize<=cover.len(){bytes as usize}else{0};
+        draw_book_cover(x+8,y+(h-ch)/2,cw,ch,&cover[..valid]);
         let tx=x+cw+16; let tw=(w-cw-24).max(1);
         let title=if title.is_empty(){b"Untitled".as_slice()}else{title};
         let tl=if (dsn_measure_text(title,SMALL,BOLD)>>16) as i32>tw{2}else{1};
@@ -71,11 +67,14 @@ impl Ui {
     }
 
     #[inline(never)]
-    fn book_row(&self, x:i32,y:i32,w:i32,h:i32,title:&[u8],progress:i32) {
-        let pw=((dsn_measure_text(b"100%",SMALL,0)>>16) as i32)+10;
-        let p=if (0..=100).contains(&progress) { label!(n(progress as u32), s(b"%")) } else { label!(s(b"--")) };
-        text(x+12,y+2,w-pw-24,self.lb,title,BODY,LEFT,BOLD);
-        text(x+w-pw-12,y+2,pw,self.ls,p.get(),SMALL,RIGHT,0);
+    fn book_row(&self, x:i32,y:i32,w:i32,h:i32,title:&[u8],progress:i32,seconds:u32) {
+        let mut value=dur(seconds);
+        if seconds>0{value.s(b"  ");}else{value.n=0;}
+        if progress>=0 && progress<=100{value.n(progress as u32);value.s(b"%");}
+        else{value.s(b"--");}
+        let pw=((dsn_measure_text(value.get(),SMALL,0)>>16) as i32)+10;
+        text(x+12,y+2,(w-pw-24).max(1),self.lb,title,BODY,LEFT,BOLD);
+        text(x+w-pw-12,y+2,pw,self.ls,value.get(),SMALL,RIGHT,0);
         dsn_line(x+12,y+h-3,x+w-12,y+h-3,1,LIGHT);
     }
     #[inline(never)]
@@ -122,11 +121,9 @@ impl Ui {
                 if st.err != ERR_UNAVAILABLE && self.rich_books && st.native_stats {
                     while shown < capacity && !failed && book_offset+shown<count {
                         let index=filter.index(book_offset+shown,st.book_count,bits);
-                        let n=self.detailed_book_row(x,top+shown as i32*row_h,w,row_h,index,scratch);
+                        let focused=!self.touch && !self.sleep_render && book_offset+shown==selected;
+                        let n=self.detailed_book_row(x,top+shown as i32*row_h,w,row_h,index,scratch,focused);
                         if n<=0 {failed=n<0;break;}
-                        if !self.touch && !self.sleep_render && book_offset+shown==selected{
-                            dsn_stroke(x+3,top+shown as i32*row_h,w-6,row_h-2,BLACK,2,5,15);
-                        }
                         shown+=1;
                     }
                 } else if st.err != ERR_UNAVAILABLE {
@@ -141,8 +138,8 @@ impl Ui {
                     if count==0 {break;}
                     for book in &batch[..count.min((capacity-shown) as usize)] {
                         let yy=top+shown as i32*row_h;
-                        let title=if book.len>0 { &book.title[..book.len as usize] } else { b"Untitled" };
-                        self.book_row(x,yy,w,row_h,title,book.progress);
+                        let title=if book.len>0{&book.title[..book.len as usize]}else{b"Untitled"};
+                        self.book_row(x,yy,w,row_h,title,book.progress,book.seconds);
                         shown+=1;
                     }
 
