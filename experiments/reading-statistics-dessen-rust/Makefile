@@ -2,7 +2,7 @@
 DESSEN := ../../dessen
 RISCV ?= $(HOME)/.platformio/tools/toolchain-riscv32-esp/bin/riscv32-esp-elf-
 # Released guest allocation; keep the 1 KiB minimum tested stack margin.
-APP_MEM ?= 89088
+APP_MEM ?= 88064
 .PHONY: all test
 all: build/app.bin
 build/dessen_compact.rs: compact_sdk.py $(DESSEN)/sdk/dessen.rs

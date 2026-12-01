@@ -161,7 +161,7 @@ struct Stats {
 
 #[inline(never)]
 fn le32(data: &[u8], off: usize) -> u32 {
-    u32::from_le_bytes([data[off], data[off+1], data[off+2], data[off+3]])
+    u32::from_le_bytes(data[off..off+4].try_into().unwrap())
 }
 const DAY_BYTES:usize=DAYS*4;
 impl Stats {

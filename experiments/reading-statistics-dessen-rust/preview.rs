@@ -163,21 +163,13 @@ impl Ui {
             let cy = by + bh / 2;
             // Circular sync arrows, pure line geometry: no font glyph or
             // extra Dessen ABI dependency, clearly visible on grayscale e-ink.
-            for (ax, ay, ex, ey) in [
-                (cx - 8, cy, cx - 6, cy - 6),
-                (cx - 6, cy - 6, cx, cy - 9),
-                (cx, cy - 9, cx + 7, cy - 7),
-                (cx + 7, cy - 7, cx + 9, cy - 3),
-                (cx + 8, cy, cx + 6, cy + 6),
-                (cx + 6, cy + 6, cx, cy + 9),
-                (cx, cy + 9, cx - 7, cy + 7),
-                (cx - 7, cy + 7, cx - 9, cy + 3),
-                (cx + 9, cy - 3, cx + 3, cy - 4),
-                (cx + 9, cy - 3, cx + 11, cy - 9),
-                (cx - 9, cy + 3, cx - 3, cy + 4),
-                (cx - 9, cy + 3, cx - 11, cy + 9),
-            ] {
-                dsn_line(ax, ay, ex, ey, 2, BLACK);
+            static SEGMENTS: [(i8,i8,i8,i8);12] = [
+                (-8,0,-6,-6),(-6,-6,0,-9),(0,-9,7,-7),(7,-7,9,-3),
+                (8,0,6,6),(6,6,0,9),(0,9,-7,7),(-7,7,-9,3),
+                (9,-3,3,-4),(9,-3,11,-9),(-9,3,-3,4),(-9,3,-11,9),
+            ];
+            for &(ax,ay,ex,ey) in &SEGMENTS {
+                dsn_line(cx+ax as i32,cy+ay as i32,cx+ex as i32,cy+ey as i32,2,BLACK);
             }
         }
         let metric = |value: S| {
@@ -196,19 +188,16 @@ impl Ui {
         dsn_line(x + half, y + 6, x + half, y + hero_h * 56 / 100 - 4, 1, DARK);
         let line_y = y + hero_h * 56 / 100;
         dsn_line(x + 8, line_y, x + w - 8, line_y, 1, DARK);
-        let values = [
-            metric(label!(n(server.current_streak))),
-            metric(label!(n(server.month_active_days))),
-            metric(label!(n(server.books))),
-        ];
+        let values = [server.current_streak,server.month_active_days,server.books];
         let labels: [&[u8]; 3] = [b"Day Streak", b"Active Days", if server.standard{b"Finished"}else{b"Books"}];
         for i in 0..3 {
             let cx = x + (w * (2 * i + 1)) / 6;
             if i > 0 { dsn_line(x + w * i / 3, line_y + 5, x + w * i / 3, y + hero_h - 7, 1, DARK); }
             let cw = w / 3 - 6;
-            let font = metric_font(values[i as usize].get(), TITLE, BODY, cw);
+            let value=metric(label!(n(values[i as usize])));
+            let font = metric_font(value.get(), TITLE, BODY, cw);
             text(cx - cw / 2, line_y + 7, cw, dsn_line_height(font),
-                values[i as usize].get(), font, CENTER, BOLD);
+                value.get(), font, CENTER, BOLD);
             text(cx - cw / 2, line_y + 9 + self.lt, cw, self.ls,
                 labels[i as usize], SMALL, CENTER, 0);
         }

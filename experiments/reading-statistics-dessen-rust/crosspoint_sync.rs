@@ -26,6 +26,11 @@ fn configured_server(out:&mut [u8])->usize{
     let n=dsn_net_request(b"GET kosync:server",b"",out);
     if n>0 && n as usize<=out.len(){n as usize}else{0}
 }
+// Both preflight and post-request checks must discard an old account.
+#[inline(never)]
+fn invalidate_standard(server:&mut ServerOverall,pairing:&mut Pairing){
+    if pairing.standard(){*server=ServerOverall::new();pairing.standard_scope=0;pairing.phase=PairPhase::Ready;clear_account_cache();}
+}
 impl ServerOverall{
     #[inline(never)]
     fn parse_standard(&mut self,data:&[u8]){
@@ -56,12 +61,12 @@ impl ServerOverall{
         self.attempts=self.attempts.saturating_add(1);
         let scope=standard_account_scope();
         if scope==0 || (pairing.standard() && pairing.standard_scope!=scope){
-            if pairing.standard(){*self=Self::new();pairing.standard_scope=0;pairing.phase=PairPhase::Ready;clear_account_cache();}
+            invalidate_standard(self,pairing);
             return Err(b"Configured account changed. Reconnect.");
         }
         let result=if !progress.connect(){-2}else{dsn_net_request(STANDARD_HEAD,b"",response)};
         if standard_account_scope()!=scope{
-            if pairing.standard(){*self=Self::new();pairing.standard_scope=0;pairing.phase=PairPhase::Ready;clear_account_cache();}
+            invalidate_standard(self,pairing);
             return Err(b"Configured account changed. Reconnect.");
         }
         if result<0{return Err(b"Network request failed. Retry.");}

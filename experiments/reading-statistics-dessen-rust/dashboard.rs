@@ -228,8 +228,7 @@ impl Ui {
             let line = top + hero * 56 / 100;
             dsn_line(x + 9, line, x + w - 9, line, 1, DARK);
             for i in 1..3 { dsn_line(x + w * i / 3, line + 6, x + w * i / 3, top + hero - 8, 1, DARK); }
-            let streak = st.streak;
-            let vals = [if st.date_current { label!(n(streak)) } else { label!(s(b"--")) }, if clock_ok { label!(n(active)) } else { label!(s(b"--")) }, if st.books_limited { label!(n(st.book_count), s(b"+")) } else { label!(n(st.book_count)) }];
+            let vals = [st.streak, active, st.book_count];
             let labels: [&[u8]; 3] = [b"Day Streak", b"Active Days", b"Books"];
             let bottom_space = (top + hero - 8 - line).max(self.lt + self.ls);
             let values_top = line + ((bottom_space - self.lt - self.ls) / 2).max(4);
@@ -237,7 +236,9 @@ impl Ui {
                 let left = x + w * i / 3;
                 let right = x + w * (i + 1) / 3;
                 let ww = right - left;
-                let v = vals[i as usize].get();
+                let value=if (i==0 && !st.date_current)||(i==1 && !clock_ok){label!(s(b"--"))}
+                    else {label!(n(vals[i as usize]),s(if i==2 && st.books_limited{b"+"}else{b""}))};
+                let v = value.get();
                 let font = metric_font(v, TITLE, BODY, ww - 4);
                 text(left, values_top, ww, dsn_line_height(font), v, font, CENTER, BOLD);
                 text(left, values_top + self.lt, ww, self.ls, labels[i as usize], SMALL, CENTER, 0);
@@ -273,14 +274,20 @@ impl Ui {
             let my = top + hero + gap;
             let mw = (w - gap) / 2;
             let mh = (metrics - gap) / 2;
-            let sessions = if detail.found { label!(n(detail.sessions)) } else { label!(s(b"--")) };
-            let reading = if detail.found { dur(detail.secs) } else { label!(s(b"--")) };
-            let active = if detail.found && st.date_known { label!(n(detail.active)) } else { label!(s(b"--")) };
-            let avg = if detail.found { average_session(detail.secs, detail.sessions) } else { label!(s(b"--")) };
-            self.metric(x, my, mw, mh, b"Sessions", sessions.get(), 0);
-            self.metric(x + mw + gap, my, w - mw - gap, mh, b"Reading Time", reading.get(), 4);
-            self.metric(x, my + mh + gap, mw, mh, b"Active Days", active.get(), 2);
-            self.metric(x + mw + gap, my + mh + gap, w - mw - gap, mh, b"Avg. Session", avg.get(), 3);
+            for i in 0..4 {
+                let known=detail.found && (i!=2 || st.date_known);
+                let value=if !known{label!(s(b"--"))}else{match i{
+                    0=>label!(n(detail.sessions)),
+                    1=>dur(detail.secs),
+                    2=>label!(n(detail.active)),
+                    _=>average_session(detail.secs,detail.sessions),
+                }};
+                const LABELS:[&[u8];4]=[b"Sessions",b"Reading Time",b"Active Days",b"Avg. Session"];
+                const ICONS:[i32;4]=[0,4,2,3];
+                let right=i%2!=0;
+                self.metric(if right{x+mw+gap}else{x},my+(i/2) as i32*(mh+gap),
+                    if right{w-mw-gap}else{mw},mh,LABELS[i],value.get(),ICONS[i]);
+            }
             self.periods(x, my + metrics + gap, w, periods_h, &detail.periods, st.log_source);
         }
         if st.sessions == 0 && page == 0 {

@@ -13,22 +13,24 @@ impl Ui {
     #[inline(never)]
     fn draw_footer(&self, page: i32, books: usize, paired: bool, sync_controls: bool, modal: bool) {
         if self.footer_height() == 0 { return; }
-        let book_controls = page == 0 && books > 1;
-        let can_open = (page == 0 && books > 0) || page == 2 || page == 6;
-        let labels: [&[u8]; 4] = if modal { [b"Cancel", b"Confirm", b"", b""] } else if sync_controls { [b"Cancel", b"Select", b"Up", b"Down"] } else { [
-            if page==6 || page==8{b"Back"}else{b"Exit"}, if page == 7 { b"Select" } else if page == 4 && paired {b"View"} else if matches!(page,5|8) && self.rich_books {b"Select"} else if can_open { b"Open" } else { b"" },
-            if page == 7 || (matches!(page,5|8) && self.rich_books) { b"Up" } else if page == 4 {b"Prev Month"} else if book_controls { b"Prev Book" } else { b"Prev Page" },
-            if page == 7 || (matches!(page,5|8) && self.rich_books) { b"Down" } else if page == 4 {b"Next Month"} else if book_controls { b"Next Book" } else { b"Next Page" },
-        ] };
-        let mut encoded = [0u8; 131];
-        let mut n = 0;
-        for (i, label) in labels.iter().enumerate() {
-            if i != 0 { encoded[n] = b'\n'; n += 1; }
-            let len = label.len().min(32);
-            encoded[n..n + len].copy_from_slice(&label[..len]);
-            n += len;
-        }
-        let _ = dsn_button_hints(&encoded[..n]);
+        // These are fixed ABI strings, not user text. Select the whole
+        // four-line legend directly instead of assembling it on the stack.
+        let encoded: &[u8] = if modal { b"Cancel\nConfirm\n\n" }
+            else if sync_controls { b"Cancel\nSelect\nUp\nDown" }
+            else { match page {
+                0 if books > 1 => b"Exit\nOpen\nPrev Book\nNext Book",
+                0 if books == 1 => b"Exit\nOpen\nPrev Page\nNext Page",
+                2 => b"Exit\nOpen\nPrev Page\nNext Page",
+                4 if paired => b"Exit\nView\nPrev Month\nNext Month",
+                4 => b"Exit\n\nPrev Month\nNext Month",
+                5 if self.rich_books => b"Exit\nSelect\nUp\nDown",
+                6 => b"Back\nOpen\nPrev Page\nNext Page",
+                7 => b"Exit\nSelect\nUp\nDown",
+                8 if self.rich_books => b"Back\nSelect\nUp\nDown",
+                8 => b"Back\n\nPrev Page\nNext Page",
+                _ => b"Exit\n\nPrev Page\nNext Page",
+            }};
+        let _ = dsn_button_hints(encoded);
     }
 
     // Minimum height for two title lines, one author line, two series
