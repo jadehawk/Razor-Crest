@@ -327,6 +327,12 @@ DessenAppActivity::~DessenAppActivity() {
 }
 
 void DessenAppActivity::onExit() {
+  // ActivityManager holds the RenderLock for onExit(), including direct
+  // book/app launches. Do not reacquire it here.
+  if (frameStored) {
+    renderer.discardStoredBwBuffer();
+    frameStored = false;
+  }
   stopNetworkWork();
   if (services) services->cancelReadingStats();
 #ifndef BOARD_HAS_PSRAM
@@ -474,13 +480,6 @@ void DessenAppActivity::startAuthorizedApp() {
 }
 
 void DessenAppActivity::leaveApp() {
-  {
-    RenderLock lock;  // render() also stores/restores this frame
-    if (frameStored) {
-      renderer.discardStoredBwBuffer();  // release the app's last frame before the next screen runs
-      frameStored = false;
-    }
-  }
   if (homeLauncher) {
     activityManager.goHome(HomeMenuItem::NONE, /*cleanInitialRefresh=*/false, /*forceDefaultHome=*/true);
   } else {

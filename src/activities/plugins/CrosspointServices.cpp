@@ -47,7 +47,7 @@
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
 #include "components/UITheme.h"
-#include "components/icons/cover.h"  // CoverIcon, the fallback-cover glyph
+#include "DessenCoverPlaceholder.h"
 #include "network/HttpDownloader.h"
 #include "sync/SyncEngine.h"
 #include "util/BookProgress.h"
@@ -738,9 +738,8 @@ int CrosspointServices::bookProgress(const char* path) {
   return loadBookProgress(path);
 }
 
-// The firmware's fallback cover (drawCoverPlaceholder) as a 1-bit bitmap: a
-// white top band with the book glyph, a black body, and a border. Returned by
-// bookCover() whenever a book has no usable cover, so every book shows one.
+// Lightweight stack-of-books artwork shared with the guest's fallback.
+// Produces a bounded, scaled monochrome bitmap without opening an EPUB.
 static int packPlaceholderCover(uint8_t* out, uint32_t cap, int w, int h) {
   const uint32_t stride = (static_cast<uint32_t>(w) + 7) / 8;
   const uint32_t need = 4 + stride * static_cast<uint32_t>(h);
@@ -751,19 +750,13 @@ static int packPlaceholderCover(uint8_t* out, uint32_t cap, int w, int h) {
   out[3] = static_cast<uint8_t>(h >> 8);
   uint8_t* px = out + 4;
   memset(px, 0, stride * static_cast<uint32_t>(h));
-  auto set = [&](int x, int y) {
-    if (x >= 0 && x < w && y >= 0 && y < h) px[static_cast<uint32_t>(y) * stride + (x >> 3)] |= 0x80 >> (x & 7);
-  };
-  const int top = h / 3;
-  for (int y = top; y < h; ++y)
-    for (int x = 0; x < w; ++x) set(x, y);  // black body (bottom two thirds)
-  for (int x = 0; x < w; ++x) set(x, 0), set(x, h - 1);
-  for (int y = 0; y < h; ++y) set(0, y), set(w - 1, y);  // border
-  if (w >= 36 && top >= 36) {                            // book glyph, centred in the top band
-    const int ix = (w - 32) / 2, iy = (top - 32) / 2;
-    for (int row = 0; row < 32; ++row)
-      for (int col = 0; col < 32; ++col)
-        if (((CoverIcon[row * 4 + (col >> 3)] >> (7 - (col & 7))) & 1) == 0) set(ix + col, iy + row);  // bit0 = ink
+  for (int y = 0; y < h; ++y) {
+    const int sy = y * dessenCover::Height / h;
+    for (int x = 0; x < w; ++x) {
+      const int sx = x * dessenCover::Width / w;
+      if (dessenCover::StackOfBooks[sy * 3 + (sx >> 3)] & (0x80 >> (sx & 7)))
+        px[static_cast<uint32_t>(y) * stride + (x >> 3)] |= 0x80 >> (x & 7);
+    }
   }
   return static_cast<int>(need);
 }
@@ -885,7 +878,7 @@ static int packCachedBookCover(const std::string& thumb, uint32_t height, uint8_
 // {u16 w, u16 h} then the packed MSB-first rows (the dsn_bitmap BW format).
 // Generates and caches the thumbnail on first use (the slow part Ã¢â‚¬” decoding the
 // cover image), so apps request one per redraw. A book with no usable cover
-// gets the firmware's placeholder on PSRAM devices. C3 only reads existing cached thumbnails.
+// gets the same lightweight placeholder on every device. C3 only reads cached thumbnails.
 int CrosspointServices::bookCover(const char* path, uint32_t height, uint8_t* out, uint32_t cap) {
   if (resolve(path, DSN_BOOK_PATH_MAX) || height < 16 || height > 512) return DSN_ERR_INVALID;
   if (!permissions_.allowsBook(path)) return DSN_ERR_UNAVAILABLE;
@@ -895,10 +888,10 @@ int CrosspointServices::bookCover(const char* path, uint32_t height, uint8_t* ou
     const int result = packCachedBookCover(cached, height, out, cap);
     if (result > 0) return result;
   }
-#ifndef BOARD_HAS_PSRAM
-  return DSN_ERR_UNAVAILABLE;
-#else
   const int ph = static_cast<int>(height), pw = ph * 2 / 3;  // placeholder size (book aspect)
+#ifndef BOARD_HAS_PSRAM
+  return packPlaceholderCover(out, cap, pw, ph);
+#else
   if (!FsHelpers::hasReflowableBookExtension(full) || !Storage.exists(full.c_str()))
     return packPlaceholderCover(out, cap, pw, ph);
   Epub epub(full, "/.crosspoint");
