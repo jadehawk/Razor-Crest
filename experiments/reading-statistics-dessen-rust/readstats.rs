@@ -495,9 +495,11 @@ pub extern "C" fn main() -> i32 {
             ui.sleep_picker(sleep_focus,paired);
         } else if disconnecting || confirm == Confirmation::Disconnect {
             ui.sync_unpair_confirmation(disconnecting);
-        } else if confirm == Confirmation::HistoryUpload || uploading_history {
-            ui.network_dialog(7, if uploading_history {b"Uploading reading history..."} else {b"Upload this reader's history?"},
-                if uploading_history {b"Uploading and refreshing server statistics."} else {b"Upload only this reader's own history, never copied history. Server statistics will also refresh."}, uploading_history,b"Continue");
+        } else if uploading_history {
+            ui.network_progress(7,true,false);
+        } else if confirm == Confirmation::HistoryUpload {
+            ui.network_dialog(7,b"Upload this reader's history?",
+                b"Upload only this reader's own history, never copied history. Server statistics will also refresh.",false,b"Continue");
         } else if confirm == Confirmation::Pairing || generating_pairing {
             ui.network_dialog(6, if generating_pairing { b"Generating pairing code..." } else { b"Generate a pairing code?" },
                 if generating_pairing { b"Connecting to Wi-Fi. Please wait." } else { b"The reader will connect to Wi-Fi." }, generating_pairing,b"Continue");
@@ -508,8 +510,8 @@ pub extern "C" fn main() -> i32 {
                 if generating_web_login { b"Connecting to Wi-Fi. Please wait." } else { b"The reader will connect to Wi-Fi." }, generating_web_login,b"Continue");
         } else if confirm == Confirmation::MonthSync {
             if standard_requested {ui.configured_confirmation(sync_url);}else if standard {ui.network_dialog(page,b"Refresh server statistics?",sync_url,false,b"Sync now");}else{ui.overall_sync_confirmation();}
-        } else if syncing_month && page != 0 {
-            ui.network_dialog(page, b"Syncing...", b"Connecting to Wi-Fi. Please wait.", true,b"Continue");
+        } else if syncing_month {
+            ui.network_progress(page,false,false);
         } else if page == 0 {
             current_cover_loaded = false;
             checkpoint(206);
@@ -608,7 +610,8 @@ pub extern "C" fn main() -> i32 {
             // inactive shelf record holds parser scratch. Reload the selected
             // shelf row before drawing or opening a book.
             let selection = carousel.selected;
-            history_message = upload_history(&pairing, &mut server, &mut home.cover, &mut home.rec, &mut history_refresh,&mut st.owner);
+            let mut progress=NetworkProgress{ui:&ui,page:7,upload:true,connected:false};
+            history_message = upload_history(&pairing, &mut server, &mut home.cover, &mut home.rec, &mut history_refresh,&mut st.owner,&mut progress);
             if history_refresh==Some(true) {server.fetch_calendar(&pairing,&mut home.cover);}
             let _ = dsn_reading_stats_read(4,0,&mut []);
             carousel.select(selection,&mut home.rec);
@@ -651,10 +654,11 @@ pub extern "C" fn main() -> i32 {
             syncing_month = false;
             current_cover_loaded=false;
             history_message=b""; history_refresh=None;
+            let mut progress=NetworkProgress{ui:&ui,page,upload:false,connected:false};
             let refreshed = if standard || standard_requested {
                 standard_requested=false;
-                match server.fetch_standard(&mut pairing,&mut home.cover){Ok(())=>{was_paired=true;true},Err(message)=>{history_message=message;false}}
-            }else{server.fetch(&pairing,&mut home.cover)};
+                match server.fetch_standard(&mut pairing,&mut home.cover,&mut progress){Ok(())=>{was_paired=true;true},Err(message)=>{history_message=message;false}}
+            }else{server.fetch(&pairing,&mut home.cover,&mut progress)};
             if refreshed {server.fetch_calendar(&pairing,&mut home.cover);}else if history_message.is_empty(){history_message=b"Server refresh failed. Retry.";}
             // Network handoff discards the host reading-history provider. Rebuild on demand before calendar/books.
             book_filter.ready=false;

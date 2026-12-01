@@ -74,8 +74,8 @@ def main(host, app):
         assert not preference.exists() and cache.read_bytes()==previous
         trace=run(host,app,root,network,keys=b"uccdd",installed=True)
         assert preference.read_bytes()==b"\1"
-        assert trace.index("Enable Auto Sync?") < trace.index("Syncing...")
-        assert "Syncing..." in trace
+        assert trace.index("Enable Auto Sync?") < trace.index("Refreshing server statistics...")
+        assert "Refreshing server statistics..." in trace
         assert json.loads(cache.read_text())["month_seconds"]==7200
         assert json.loads(cache.read_text())["fetched_at"]>=now
         fresh=cache.read_bytes()
@@ -83,17 +83,17 @@ def main(host, app):
         fixture(network,"overview",overview(9999,now))
         enabled=run(host,app,root,network,keys=b"uccdd",installed=True)
         assert preference.read_bytes()==b"\1" and cache.read_bytes()==fresh
-        assert "Enable Auto Sync?" in enabled and "Syncing..." not in enabled
+        assert "Enable Auto Sync?" in enabled and "Refreshing server statistics..." not in enabled
         run(host,app,root,network,keys=b"b",installed=True)
         assert cache.read_bytes()==fresh, "Fresh data should not refresh automatically"
         fixture(network,"overview",overview(9999,now))
         trace=run(host,app,root,network,keys=b"udub",installed=True)
-        assert cache.read_bytes()==fresh and "Syncing..." not in trace
+        assert cache.read_bytes()==fresh and "Refreshing server statistics..." not in trace
         assert trace.count("THIS MONTH")==2, "Back on Server Sync must exit directly"
         cache.write_text(json.dumps(stale))
         previous=cache.read_bytes()
         failed=run(host,app,root,keys=b"b",installed=True)
-        assert failed.count("Syncing...")==1, "Failed refresh must not restart the workflow"
+        assert failed.count("Refreshing server statistics...")==1, "Failed refresh must not restart the workflow"
         assert cache.read_bytes()==previous and token.exists()
         fixture(network,"overview",dict(source="server",total_seconds=0))
         run(host,app,root,network,keys=b"b",installed=True)
@@ -101,13 +101,13 @@ def main(host, app):
         preference.write_bytes(b"\0")
         fixture(network,"overview",overview(10800,now))
         trace=run(host,app,root,network,keys=b"udub",installed=True)
-        assert cache.read_bytes()==previous and "Syncing..." not in trace
+        assert cache.read_bytes()==previous and "Refreshing server statistics..." not in trace
         prompt=run(host,app,root,network,keys=b"unc",installed=True)
         assert "Sync with server?" in prompt and cache.read_bytes()==previous
         run(host,app,root,network,keys=b"uncb",installed=True)
         assert cache.read_bytes()==previous
         confirmed=run(host,app,root,network,keys=b"uncc",installed=True)
-        assert confirmed.index("Sync with server?") < confirmed.index("Syncing...")
+        assert confirmed.index("Sync with server?") < confirmed.index("Refreshing server statistics...")
         assert json.loads(cache.read_text())["month_seconds"]==10800
         prompt=run(host,app,root,network,keys=b"unnc",installed=True)
         assert "Generate a web login?" in prompt

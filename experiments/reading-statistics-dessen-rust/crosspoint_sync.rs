@@ -51,7 +51,7 @@ impl ServerOverall{
     }
 
     #[inline(never)]
-    fn fetch_standard(&mut self,pairing:&mut Pairing,response:&mut [u8])->Result<(),&'static [u8]>{
+    fn fetch_standard(&mut self,pairing:&mut Pairing,response:&mut [u8],progress:&mut NetworkProgress)->Result<(),&'static [u8]>{
         self.attempted=true;
         self.attempts=self.attempts.saturating_add(1);
         let scope=standard_account_scope();
@@ -59,7 +59,7 @@ impl ServerOverall{
             if pairing.standard(){*self=Self::new();pairing.standard_scope=0;pairing.phase=PairPhase::Ready;clear_account_cache();}
             return Err(b"Configured account changed. Reconnect.");
         }
-        let result=if dsn_wifi_connect()<0{-2}else{dsn_net_request(STANDARD_HEAD,b"",response)};
+        let result=if !progress.connect(){-2}else{dsn_net_request(STANDARD_HEAD,b"",response)};
         if standard_account_scope()!=scope{
             if pairing.standard(){*self=Self::new();pairing.standard_scope=0;pairing.phase=PairPhase::Ready;clear_account_cache();}
             return Err(b"Configured account changed. Reconnect.");

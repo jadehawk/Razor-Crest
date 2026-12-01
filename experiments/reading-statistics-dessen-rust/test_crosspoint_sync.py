@@ -74,6 +74,9 @@ def main(host, app):
             assert "Settings" in final and "Use configured sync account?" not in final,final
             accepted=run(host,app,sd,network,keys=b"uncJb",touch=True,portrait=True)
             assert cache.exists() and "configured-sync request verified" in accepted
+            assert accepted.index("Connecting to Wi-Fi...") < accepted.index("Connection established") < accepted.index("configured-sync request verified")
+            assert accepted.count("Connection established")==1
+            assert "Syncing with server." in accepted
             assert "Active Days" in accepted and "Reading Days" not in accepted
             cache.unlink()
         finally:

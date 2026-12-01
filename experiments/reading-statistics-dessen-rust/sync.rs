@@ -88,9 +88,9 @@ impl Pairing {
     fn scope(&self)->u64 {if self.standard(){self.standard_scope}else if self.phase==PairPhase::Paired{hist_hash(&self.access_token)}else{0}}
 
     #[inline(never)]
-    fn send(head: &[u8], body: &[u8], buffer: &mut [u8], _interactive: bool) -> Result<usize, PairPhase> {
+    fn send(head: &[u8], body: &[u8], buffer: &mut [u8], progress: Option<&mut NetworkProgress>) -> Result<usize, PairPhase> {
         // The firmware connects saved networks and releases guest memory as needed.
-        if dsn_wifi_connect() < 0 { return Err(PairPhase::NetworkError); }
+        if !match progress {Some(p)=>p.connect(),None=>dsn_wifi_connect()>=0} { return Err(PairPhase::NetworkError); }
         let n = dsn_net_request(head, body, buffer);
         if n < 0 { return Err(PairPhase::NetworkError); }
         let n = n as usize;
@@ -115,13 +115,13 @@ impl Pairing {
     }
 
     fn post(head: &[u8], body: &[u8], buffer: &mut [u8]) -> Result<usize, PairPhase> {
-        Self::send(head, body, buffer, true)
+        Self::send(head, body, buffer, None)
     }
 
     // The scoped reader token is only sent in a request header to the exact
     // production server. No URL, debug output, UI string or QR contains it.
     #[inline(never)]
-    fn authorized(&self, prefix: &[u8], buffer: &mut [u8], interactive: bool) -> Result<usize, PairPhase> {
+    fn authorized(&self, prefix: &[u8], buffer: &mut [u8], progress: Option<&mut NetworkProgress>) -> Result<usize, PairPhase> {
         if self.standard() || self.phase != PairPhase::Paired || !valid_token(&self.access_token) {
             return Err(PairPhase::ServerError);
         }
@@ -130,7 +130,7 @@ impl Pairing {
         head[..prefix.len()].copy_from_slice(prefix);
         head[prefix.len()..prefix.len() + 72].copy_from_slice(&self.access_token);
         head[prefix.len() + 72] = b'\n';
-        Self::send(&head[..prefix.len() + 73], b"", buffer, interactive)
+        Self::send(&head[..prefix.len() + 73], b"", buffer, progress)
     }
 
     #[inline(never)]
@@ -162,7 +162,7 @@ impl Pairing {
 
     #[inline(never)]
     fn request_web_login(&mut self, response: &mut [u8]) {
-        match self.authorized(LOGIN_HEAD, response, true) {
+        match self.authorized(LOGIN_HEAD, response, None) {
             Ok(n) => {
                 if self.parse_web_login(&response[..n]) {
                     let mut path = [0u8; 192];
@@ -307,7 +307,69 @@ impl Pairing {
     }
 }
 
+// One progress context per user operation, not per HTTP batch.
+struct NetworkProgress<'a> {
+    ui: &'a Ui,
+    page: i32,
+    upload: bool,
+    connected: bool,
+}
+impl NetworkProgress<'_> {
+    #[inline(never)]
+    fn connect(&mut self) -> bool {
+        if dsn_wifi_connect()<0 { return false; }
+        // C3 hosts defer actual Wi-Fi until the network request suspends the
+        // guest. On current supported touch boards the call waits for Wi-Fi.
+        // Non-touch readers keep the initial extended wait message.
+        if self.ui.touch && !self.connected {
+            self.connected=true;
+            self.ui.network_progress(self.page,self.upload,true);
+            dsn_refresh();
+        }
+        true
+    }
+}
 impl Ui {
+    #[inline(never)]
+    fn network_progress(&self,page:i32,upload:bool,connected:bool) {
+        dsn_clear();
+        self.header(page);
+        let top=13+self.ls+self.lt;
+        let w=self.w-2*G;
+        let h=self.content_bottom()-top-13;
+        self.panel(G,top,w,h);
+        // Size the icon and text from the drawable space, even in landscape.
+        let icon=(h-2*self.lt-self.lb-3*self.ls-30).clamp(16,60);
+        let block=2*self.lt+icon+self.lb+3*self.ls+24;
+        let y=top+((h-block)/2).max(4);
+        dsn_text_box(G+8,y,w-16,2*self.lt,
+            if upload{b"Uploading reading history..."}else{b"Refreshing server statistics..."},TITLE,CENTER,2,BOLD);
+        let cx=self.w/2;
+        let cy=y+2*self.lt+8+icon/2;
+        let r=icon/2;
+        if connected {
+            dsn_stroke(cx-r,cy-r,icon,icon,BLACK,3,r,15);
+            dsn_line(cx-r/2,cy,cx-r/8,cy+r/3,4,BLACK);
+            dsn_line(cx-r/8,cy+r/3,cx+r/2,cy-r/3,4,BLACK);
+        }else{
+            // Three segmented Wi-Fi arcs, drawn without image assets/buffers.
+            for i in 1..=3 {
+                let q=r*i/3;
+                dsn_line(cx-q,cy+r/2-q/2,cx-q/2,cy+r/2-q,3,BLACK);
+                dsn_line(cx-q/2,cy+r/2-q,cx+q/2,cy+r/2-q,3,BLACK);
+                dsn_line(cx+q/2,cy+r/2-q,cx+q,cy+r/2-q/2,3,BLACK);
+            }
+            dsn_fill_round(cx-3,cy+r/2,6,6,BLACK,3,15);
+        }
+        let status=if connected{b"Connection established".as_slice()}else{b"Connecting to Wi-Fi..."};
+        let sy=cy+r+8;
+        text(G+8,sy,w-16,self.lb,status,BODY,CENTER,BOLD);
+        let message: &[u8]=if connected{b"Syncing with server. Please wait. This may take a few minutes.".as_slice()}
+            else if self.touch{b"Please wait."}
+            else{b"Please wait. This may take a few minutes."};
+        dsn_text_box(G+8,sy+self.lb+8,w-16,(top+h-sy-self.lb-12).max(0).min(3*self.ls),
+            message,SMALL,CENTER,3,0);
+    }
     // Keep rendering and hit testing in agreement on both Picco and X3 layouts.
     fn sync_button_bounds(&self) -> (i32, i32, i32, i32) {
         let width = (self.w - 2 * G - 48).min(280).max(120);

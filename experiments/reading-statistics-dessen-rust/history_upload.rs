@@ -217,13 +217,13 @@ fn history_ack(payload:&[u8], id:&[u8], work:&[u8], target:u64)->bool {
     row.first()==Some(&b']')
 }
 #[inline(never)]
-fn history_put(pairing:&Pairing, buffer:&mut [u8], used:usize,head:&mut [u8])->HistoryResult<usize>{
+fn history_put(pairing:&Pairing, buffer:&mut [u8], used:usize,head:&mut [u8],progress:&mut NetworkProgress)->HistoryResult<usize>{
     let n=HISTORY_PUT.len();
     head[..n].copy_from_slice(HISTORY_PUT);
     head[n..n+72].copy_from_slice(&pairing.access_token);
     head[n+72]=b'\n';
     if used>buffer.len() || buffer.len()<4{return Err(-1);}
-    if dsn_wifi_connect()<0{return Err(-7);}
+    if !progress.connect(){return Err(-7);}
     // Current history-identity-capable host stages the full request before
     // publishing the response, including when it detaches the guest for a
     // network reboot. Use one mutable slice, not aliased Rust references.
@@ -300,15 +300,15 @@ fn history_build_item(c:&mut HistoryCursor,doc:&[u8],offset:u32,
 }
 
 #[inline(never)]
-fn history_refresh_only(pairing:&Pairing,server:&mut ServerOverall,body:&mut [u8],refreshed:&mut Option<bool>)->&'static [u8]{
+fn history_refresh_only(pairing:&Pairing,server:&mut ServerOverall,body:&mut [u8],refreshed:&mut Option<bool>,progress:&mut NetworkProgress)->&'static [u8]{
     let _=dsn_reading_stats_read(4,0,&mut []);
-    *refreshed=Some(server.fetch(pairing,body));
+    *refreshed=Some(server.fetch(pairing,body,progress));
     HISTORY_ALREADY_UPLOADED
 }
 
 #[inline(never)]
 fn upload_history(pairing:&Pairing,server:&mut ServerOverall,body:&mut [u8],scratch:&mut [u8],
-                  refreshed:&mut Option<bool>,owner:&mut [u8;16])->&'static [u8] {
+                  refreshed:&mut Option<bool>,owner:&mut [u8;16],progress:&mut NetworkProgress)->&'static [u8] {
     *refreshed=None;
     if !history_supported() || pairing.phase!=PairPhase::Paired || scratch.len()<793{return HISTORY_ERROR;}
     // Token rotation starts a safe cumulative replay. The server derives the
@@ -316,14 +316,14 @@ fn upload_history(pairing:&Pairing,server:&mut ServerOverall,body:&mut [u8],scra
     let account=hist_hash(&pairing.access_token);
         let mut source=match history_query(u64::MAX,b""){
         Ok(s)=>s,Err(1)=>{
-            return history_refresh_only(pairing,server,body,refreshed);
+            return history_refresh_only(pairing,server,body,refreshed,progress);
         },Err(e)=>return history_native_error(e)
     };
     if !source.owned {
         let summary=&mut scratch[..192];
         if dsn_reading_stats_read(1,0,summary)!=192 || le32(summary,4)!=0 || hist_u64(summary,40)!=0{return HISTORY_INVALID;}
         if hist_u64(summary,56)==0 && hist_u64(summary,48)==0 {
-            return history_refresh_only(pairing,server,body,refreshed);
+            return history_refresh_only(pairing,server,body,refreshed,progress);
         }
         let rc=dsn_reading_stats_read(7,1,&mut []);
         if rc!=0{return history_native_error(rc);}
@@ -337,7 +337,7 @@ fn upload_history(pairing:&Pairing,server:&mut ServerOverall,body:&mut [u8],scra
         if cursor.completed!=0 {
             if cursor.completed==source.bytes {
                 if cursor.completed_hash!=source.hash{return HISTORY_INVALID;}
-                return history_refresh_only(pairing,server,body,refreshed);
+                return history_refresh_only(pairing,server,body,refreshed,progress);
             }
             let old=match history_query(cursor.completed,b""){Ok(s)=>s,Err(e)=>return history_native_error(e)};
             if !old.owned || old.id!=source.id || old.hash!=cursor.completed_hash || old.bytes!=cursor.completed{return HISTORY_INVALID;}
@@ -401,7 +401,7 @@ fn upload_history(pairing:&Pairing,server:&mut ServerOverall,body:&mut [u8],scra
         if sent!=0 {
             body[used..used+2].copy_from_slice(b"]}");
             let _=dsn_reading_stats_read(4,0,&mut []);
-            let size=match history_put(pairing,body,used+2,scratch){Ok(n)=>n,Err(e)=>return history_native_error(e)};
+            let size=match history_put(pairing,body,used+2,scratch,progress){Ok(n)=>n,Err(e)=>return history_native_error(e)};
             if !history_ack(&body[..size],&id,&work[..sent*40],cursor.target){return HISTORY_ERROR;}
             if !candidate.save(){return HISTORY_ERROR;}
             cursor=candidate;
@@ -413,7 +413,7 @@ fn upload_history(pairing:&Pairing,server:&mut ServerOverall,body:&mut [u8],scra
             if !cursor.save(){return HISTORY_ERROR;}
             if refreshed.is_none(){
                 let _=dsn_reading_stats_read(4,0,&mut []);
-                *refreshed=Some(server.fetch(pairing,body));
+                *refreshed=Some(server.fetch(pairing,body,progress));
             }
             return HISTORY_OK;
         }

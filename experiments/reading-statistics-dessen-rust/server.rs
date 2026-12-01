@@ -144,7 +144,7 @@ impl ServerOverall {
     #[inline(never)]
     fn fetch_calendar(&self, pairing:&Pairing, scratch:&mut [u8]) {
         if pairing.standard() || !self.calendar_supported {return;}
-        if pairing.authorized(CALENDAR_HEAD,scratch,false)!=Ok(CALENDAR_BYTES) ||
+        if pairing.authorized(CALENDAR_HEAD,scratch,None)!=Ok(CALENDAR_BYTES) ||
             !valid_calendar(&scratch[..CALENDAR_BYTES]) {return;}
         scratch[CALENDAR_BYTES..CALENDAR_BYTES+8].copy_from_slice(&hist_hash(&pairing.access_token).to_le_bytes());
         let hash=hist_hash(&scratch[..CALENDAR_BYTES+8]);
@@ -152,11 +152,11 @@ impl ServerOverall {
         let _=app_write(CALENDAR_CACHE_FILE,&scratch[..CALENDAR_BYTES+16]);
     }
     #[inline(never)]
-    fn fetch(&mut self, pairing: &Pairing, response: &mut [u8]) -> bool {
+    fn fetch(&mut self, pairing: &Pairing, response: &mut [u8], progress:&mut NetworkProgress) -> bool {
         self.attempted = true;
         self.attempts = self.attempts.saturating_add(1);
         if pairing.phase != PairPhase::Paired { return false; }
-        if let Ok(n) = pairing.authorized(OVERVIEW_HEAD, response, false) {
+        if let Ok(n) = pairing.authorized(OVERVIEW_HEAD, response, Some(progress)) {
             let ok=self.accept_overview(response,n);
             // Calendar is refreshed once by the caller.
             return ok;

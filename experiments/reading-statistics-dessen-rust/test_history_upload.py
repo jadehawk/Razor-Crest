@@ -93,6 +93,12 @@ def main(host, app):
             assert not cursor.exists() and cache.read_bytes()==before
             ack(0,[None,DOC],target+1)
             trace=run(host,app,root,net,keys=keys+b"cb",portrait=True,installed=True)
+            assert "Connecting to Wi-Fi..." in trace and "This may take a few minutes." in trace
+            assert "Connection established" not in trace
+            touch_trace=run(host,app,root,net,keys=keys+b"cb",touch=True,portrait=True,installed=True)
+            assert touch_trace.index("Connecting to Wi-Fi...") < touch_trace.index("Connection established") < touch_trace.index("history-request ")
+            assert touch_trace.count("Connection established")==1
+            assert "Syncing with server." in touch_trace and "This may take a few minutes." in touch_trace
             rows=[json.loads(l[16:]) for l in trace.splitlines() if l.startswith("history-request ")]
             assert len(rows)==1 and len(rows[0]["items"])==2 and rows[0]["items"][0]["seconds"]==150,trace[-3000:]
             assert rows[0]["v"]==2 and "device_id" not in rows[0]
@@ -133,6 +139,12 @@ def main(host, app):
             fixture(net,"overview",overview(18000,1795700400))
             only=run(host,app,root,net,keys=b"unccb",portrait=True,installed=True)
             assert "history-request " not in only and cursor.read_bytes()==saved_cursor
+            assert "Refreshing server statistics..." in only and "Connecting to Wi-Fi..." in only
+            assert "This may take a few minutes." in only and "Connection established" not in only
+            touch_only=run(host,app,root,net,keys=b"unccb",touch=True,portrait=True,installed=True)
+            assert touch_only.index("Connecting to Wi-Fi...") < touch_only.index("Connection established")
+            assert touch_only.count("Connection established")==1 and "Syncing with server." in touch_only
+            assert "history-request " not in touch_only and cursor.read_bytes()==saved_cursor
             assert "Server Statistics" in only.split("\nrefresh\n")[-2], only[-1800:]
             assert json.loads(cache.read_text())["total_seconds"]==18000
             assert (sd/"reading_sessions.jsonl").read_bytes()==log

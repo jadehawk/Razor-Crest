@@ -79,7 +79,7 @@ def main(host, app):
         assert "Generating pairing code..." not in cancelled and not target.exists()
         trace = run(host, app, sd, network)
         assert trace.index("Generate a pairing code?") < trace.index("Generating pairing code...")
-        assert "Syncing..." in trace
+        assert "Refreshing server statistics..." in trace
         assert json.loads((sd / "app" / "server-overview.json").read_text())["month_seconds"] == 7200
         assert target.exists(), ("Completed pairing did not persist shared credential", trace[-3500:])
         assert json.loads(target.read_text())["token"] == TOKEN, "Saved token mismatch"
