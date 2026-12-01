@@ -12,6 +12,7 @@ class MappedInputManager;
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace freeink {
 namespace content {
@@ -168,12 +169,21 @@ class CrosspointServices : public dessen::Services {
   uint8_t* priv_ = nullptr;  // keygen private buffer
   uint32_t privCap_ = 0;
   uint32_t bits_ = 0;
+  enum class WifiPhase : uint8_t { Idle, Connecting, Scanning };
+  WifiPhase wifiPhase_ = WifiPhase::Idle;
   unsigned long wifiStart_ = 0;
+  unsigned long wifiOverallStart_ = 0;
+  bool wifiScanned_ = false;
+  bool wifiAutoReconnect_ = true;
+  std::string wifiAttempted_;
+  std::vector<std::string> wifiCandidates_;
+  int startSavedWifi();
+  int pollSavedWifi();
+  bool beginSavedWifi(const std::string& ssid);
+  void finishSavedWifi(bool connected);
 #ifndef BOARD_HAS_PSRAM
   bool networkDetached_ = false;
   bool radioOwned_ = false;
-  bool reconnecting_ = false;
-  bool startSuspendedWifi();
   void completeSuspendedNetwork();
   uint32_t outOffset_ = 0;
   std::unique_ptr<uint8_t[]> detachedBody_, detachedResponse_;

@@ -1227,9 +1227,139 @@ void CrosspointServices::cleanupDownload() {
 }
 
 void CrosspointServices::failNetwork() {
+  finishSavedWifi(false);
   result_ = DSN_ERR_IO;
   done_ = true;
   cleanupDownload();
+}
+
+// One nonblocking connection state machine for both resident and suspended guests.
+namespace {
+constexpr unsigned long SAVED_WIFI_ATTEMPT_MS = 7000;
+constexpr unsigned long SAVED_WIFI_SCAN_MS = 8000;
+constexpr unsigned long SAVED_WIFI_TOTAL_MS = 35000;
+}  // namespace
+
+bool CrosspointServices::beginSavedWifi(const std::string& ssid) {
+  const auto cred = WIFI_STORE.findCredential(ssid);
+  if (!cred) return false;
+  // Abort any existing station attempt before setting new configuration.
+  // On a clean boot there is no initialized station to disconnect.
+  if (WiFi.getMode() & WIFI_MODE_STA) {
+    WiFi.disconnect(true, true);
+    delay(100);
+  }
+  if (!WiFi.mode(WIFI_STA)) return false;
+  WiFi.setAutoReconnect(false);
+  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
+  LOG_INF("DSN", "Wi-Fi attempting saved network");
+  WiFi.begin(cred->ssid.c_str(), cred->password.c_str());
+  wifiStart_ = millis();
+  wifiPhase_ = WifiPhase::Connecting;
+  return true;
+}
+
+int CrosspointServices::startSavedWifi() {
+  if (WiFi.status() == WL_CONNECTED) return 0;
+  WIFI_STORE.loadFromFile();
+  if (!WIFI_STORE.getCredentialCount()) return DSN_ERR_UNAVAILABLE;
+  auto last = WIFI_STORE.getLastConnectedSsid();
+  if (last.empty() || !WIFI_STORE.hasSavedCredential(last)) {
+    const auto first = WIFI_STORE.getSsidAt(0);
+    if (!first) return DSN_ERR_UNAVAILABLE;
+    last = *first;
+  }
+  WiFi.persistent(false);
+  wifiAutoReconnect_ = WiFi.getAutoReconnect();
+  WiFi.setAutoReconnect(false);
+  wifiOverallStart_ = millis();
+  wifiScanned_ = false;
+  wifiAttempted_ = last;
+  wifiPhase_ = WifiPhase::Connecting;
+  LOG_INF("DSN", "Wi-Fi start: free=%u max_block=%u", static_cast<unsigned>(ESP.getFreeHeap()),
+          static_cast<unsigned>(ESP.getMaxAllocHeap()));
+  if (beginSavedWifi(last)) return dessen::kPending;
+  finishSavedWifi(false);
+  return DSN_ERR_IO;
+}
+
+void CrosspointServices::finishSavedWifi(bool connected) {
+  if (wifiPhase_ == WifiPhase::Idle) return;
+  if (wifiPhase_ == WifiPhase::Scanning) {
+    esp_wifi_scan_stop();
+    WiFi.scanDelete();
+  }
+  if (connected) {
+    const std::string ssid = WiFi.SSID().c_str();
+    if (!ssid.empty() && WIFI_STORE.hasSavedCredential(ssid) && ssid != WIFI_STORE.getLastConnectedSsid()) {
+      WIFI_STORE.setLastConnectedSsid(ssid);
+    }
+    LOG_INF("DSN", "Wi-Fi connected to saved network");
+  } else {
+    if (WiFi.getMode() & WIFI_MODE_STA) WiFi.disconnect();
+    WiFi.mode(WIFI_OFF);
+    LOG_ERR("DSN", "Wi-Fi saved networks exhausted or cancelled");
+  }
+  WiFi.setAutoReconnect(wifiAutoReconnect_);
+  wifiPhase_ = WifiPhase::Idle;
+  std::string().swap(wifiAttempted_);
+  std::vector<std::string>().swap(wifiCandidates_);
+}
+
+int CrosspointServices::pollSavedWifi() {
+  if (WiFi.status() == WL_CONNECTED) {
+    finishSavedWifi(true);
+    return 0;
+  }
+  if (millis() - wifiOverallStart_ >= SAVED_WIFI_TOTAL_MS) {
+    finishSavedWifi(false);
+    return DSN_ERR_IO;
+  }
+  if (wifiPhase_ == WifiPhase::Connecting) {
+    const auto status = WiFi.status();
+    if (status != WL_NO_SSID_AVAIL && status != WL_CONNECT_FAILED && millis() - wifiStart_ < SAVED_WIFI_ATTEMPT_MS)
+      return dessen::kPending;
+    WiFi.disconnect();
+    if (!wifiScanned_) {
+      wifiScanned_ = true;
+      wifiPhase_ = WifiPhase::Scanning;
+      delay(100);
+      WiFi.scanDelete();
+      wifiStart_ = millis();
+      LOG_INF("DSN", "Wi-Fi preferred network failed; scanning saved alternatives");
+      WiFi.scanNetworks(true);
+      return dessen::kPending;
+    }
+  } else if (wifiPhase_ == WifiPhase::Scanning) {
+    const auto count = WiFi.scanComplete();
+    if (count == WIFI_SCAN_RUNNING && millis() - wifiStart_ < SAVED_WIFI_SCAN_MS) return dessen::kPending;
+    // Rank only saved SSIDs, at most the credential-store limit (eight).
+    std::vector<std::pair<int32_t, std::string>> ranked;
+    for (int i = 0; i < count; ++i) {
+      const std::string ssid = WiFi.SSID(i).c_str();
+      if (ssid.empty() || ssid == wifiAttempted_ || !WIFI_STORE.hasSavedCredential(ssid)) continue;
+      const int32_t rssi = WiFi.RSSI(i);
+      const auto it = std::find_if(ranked.begin(), ranked.end(), [&](const auto& item) { return item.second == ssid; });
+      if (it == ranked.end())
+        ranked.emplace_back(rssi, ssid);
+      else
+        it->first = std::max(it->first, rssi);
+    }
+    esp_wifi_scan_stop();
+    WiFi.scanDelete();
+    wifiPhase_ = WifiPhase::Connecting;
+    std::sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (auto& item : ranked) wifiCandidates_.push_back(std::move(item.second));
+    LOG_INF("DSN", "Wi-Fi visible saved alternatives: %u", static_cast<unsigned>(wifiCandidates_.size()));
+  }
+  while (!wifiCandidates_.empty()) {
+    auto ssid = std::move(wifiCandidates_.front());
+    wifiCandidates_.erase(wifiCandidates_.begin());
+    if (beginSavedWifi(ssid)) return dessen::kPending;
+  }
+  finishSavedWifi(false);
+  return DSN_ERR_IO;
 }
 
 #ifndef BOARD_HAS_PSRAM
@@ -1326,42 +1456,15 @@ bool CrosspointServices::importNetworkRequest(const uint8_t* data, uint32_t size
   return true;
 }
 
-bool CrosspointServices::startSuspendedWifi() {
-  WIFI_STORE.loadFromFile();
-  const auto last = WIFI_STORE.getLastConnectedSsid();
-  auto cred = last.empty() ? std::nullopt : WIFI_STORE.findCredential(last);
-  if (!cred) cred = WIFI_STORE.getCredentialAt(0);
-  if (!cred) {
-    result_ = DSN_ERR_UNAVAILABLE;
-    return false;
-  }
-  WiFi.persistent(false);
-  radioOwned_ = true;
-  LOG_INF("DSN", "Suspended Wi-Fi start: free=%u max_block=%u", static_cast<unsigned>(ESP.getFreeHeap()),
-          static_cast<unsigned>(ESP.getMaxAllocHeap()));
-  wifiStart_ = millis();
-  LOG_INF("DSN", "Suspended Wi-Fi: entering station mode");
-  if (!WiFi.mode(WIFI_STA)) {
-    LOG_ERR("DSN", "Suspended Wi-Fi: station mode failed");
-    result_ = DSN_ERR_IO;
-    return false;
-  }
-  LOG_INF("DSN", "Suspended Wi-Fi: station mode ready; beginning connection");
-  const auto status = WiFi.begin(cred->ssid.c_str(), cred->password.c_str());
-  LOG_INF("DSN", "Suspended Wi-Fi: begin returned %d", static_cast<int>(status));
-  reconnecting_ = true;
-  return true;
-}
-
 void CrosspointServices::releaseNetworkRadio() {
+  finishSavedWifi(false);
   if (!radioOwned_) return;
-  WiFi.disconnect();
+  if (WiFi.getMode() & WIFI_MODE_STA) WiFi.disconnect();
   if (!WiFi.mode(WIFI_OFF)) {
     LOG_ERR("DSN", "Wi-Fi shutdown failed");
     return;
   }
   radioOwned_ = false;
-  reconnecting_ = false;
   LOG_INF("DSN", "Wi-Fi released: free=%u max_block=%u", static_cast<unsigned>(ESP.getFreeHeap()),
           static_cast<unsigned>(ESP.getMaxAllocHeap()));
   // Give idle/event tasks a bounded opportunity to finish deferred cleanup.
@@ -1374,7 +1477,6 @@ void CrosspointServices::releaseNetworkRadio() {
 }
 
 void CrosspointServices::completeSuspendedNetwork() {
-  reconnecting_ = false;
   detachedBody_.reset();
   body_ = nullptr;
   out_ = nullptr;
@@ -1382,10 +1484,7 @@ void CrosspointServices::completeSuspendedNetwork() {
   done_ = true;
 }
 
-void CrosspointServices::cancelSuspendedNetwork() {
-  reconnecting_ = false;
-  releaseNetworkRadio();
-}
+void CrosspointServices::cancelSuspendedNetwork() { releaseNetworkRadio(); }
 #endif
 
 int CrosspointServices::poll() {
@@ -1411,21 +1510,22 @@ bool CrosspointServices::serviceAsyncWork() {
   // The guest has already released RAM. Reconnect only for an explicitly
   // authorized logical Wi-Fi session; preserve offline behavior otherwise.
   if (networkDetached_ && (pending_ == Op::WifiStart || pending_ == Op::Net || pending_ == Op::Fetch)) {
-    if (WiFi.status() != WL_CONNECTED) {
-      if (!reconnecting_) {
-        if (startSuspendedWifi()) return false;
+    if (wifiPhase_ != WifiPhase::Idle || WiFi.status() != WL_CONNECTED) {
+      if (wifiPhase_ == WifiPhase::Idle) {
+        radioOwned_ = true;
+        result_ = startSavedWifi();
+      } else {
+        result_ = pollSavedWifi();
+      }
+      if (result_ == dessen::kPending) return false;
+      if (result_ < 0) {
+        cleanupDownload();
         completeSuspendedNetwork();
         return true;
       }
-      if (millis() - wifiStart_ <= 10000) return false;
-      LOG_ERR("DSN", "Suspended Wi-Fi: connection timeout, status=%d", static_cast<int>(WiFi.status()));
-      result_ = DSN_ERR_IO;
-      completeSuspendedNetwork();
-      return true;
     }
     LOG_INF("DSN", "Suspended Wi-Fi connected: free=%u max_block=%u", static_cast<unsigned>(ESP.getFreeHeap()),
             static_cast<unsigned>(ESP.getMaxAllocHeap()));
-    reconnecting_ = false;
     if (pending_ == Op::WifiStart) {
       result_ = 0;
       completeSuspendedNetwork();
@@ -1619,40 +1719,16 @@ bool CrosspointServices::serviceAsyncWork() {
       result_ = static_cast<int>(pair.spki.size()) << 16 | static_cast<int>(pair.pkcs8.size());
       break;
     }
-    case Op::WifiStart: {
-      if (WiFi.status() == WL_CONNECTED) {
-        result_ = 0;
-        break;
-      }
-      // The launcher can be the first Wi-Fi user after boot.
-      WIFI_STORE.loadFromFile();
-      const auto last = WIFI_STORE.getLastConnectedSsid();
-      auto cred = last.empty() ? std::nullopt : WIFI_STORE.findCredential(last);
-      if (!cred) cred = WIFI_STORE.getCredentialAt(0);
-      if (!cred) {
-        result_ = DSN_ERR_UNAVAILABLE;
-        break;
-      }
-      WiFi.persistent(false);
-      LOG_INF("DSN", "Wi-Fi start: free=%u max_block=%u", static_cast<unsigned>(ESP.getFreeHeap()),
-              static_cast<unsigned>(ESP.getMaxAllocHeap()));
-      if (!WiFi.mode(WIFI_STA)) {
-        result_ = DSN_ERR_IO;
-        break;
-      }
-      WiFi.begin(cred->ssid.c_str(), cred->password.c_str());
-      wifiStart_ = millis();
-      pending_ = Op::WifiConnecting;
-      return false;
-    }
-    case Op::WifiConnecting:
-      if (WiFi.status() == WL_CONNECTED) {
-        result_ = 0;
-      } else if (millis() - wifiStart_ > 20000) {
-        result_ = DSN_ERR_IO;
-      } else {
+    case Op::WifiStart:
+      result_ = startSavedWifi();
+      if (result_ == dessen::kPending) {
+        pending_ = Op::WifiConnecting;
         return false;
       }
+      break;
+    case Op::WifiConnecting:
+      result_ = pollSavedWifi();
+      if (result_ == dessen::kPending) return false;
       break;
     case Op::None:
     case Op::TextInput:
