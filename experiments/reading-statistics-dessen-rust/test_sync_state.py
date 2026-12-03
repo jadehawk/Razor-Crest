@@ -98,6 +98,23 @@ def main(host, app):
         fixture(network,"overview",dict(source="server",total_seconds=0))
         run(host,app,root,network,keys=b"b",installed=True)
         assert cache.read_bytes()==previous, "Malformed success must not overwrite valid cache"
+        checkpoint=directory/"history-upload-v1"
+        checkpoint.write_bytes(b"keep checkpoint")
+        for status in (403,500,401):
+            fixture(network,"overview",{},status=status)
+            rejected=run(host,app,root,network,keys=b"",installed=True,portrait=True)
+            if status==401:
+                assert "Re-pairing Required" in rejected and "Re-pair Reader" in rejected
+                assert not token.exists() and not cache.exists()
+                assert "Re-pairing Required" in run(host,app,root,network,keys=b"",installed=True,portrait=True)
+                token.write_text(json.dumps(dict(token=TOKEN)))
+                (directory/"reader-repair").write_bytes(b"0")
+                cache.write_bytes(previous)
+            else:
+                assert token.exists() and cache.read_bytes()==previous
+            assert checkpoint.read_bytes()==b"keep checkpoint"
+        (network/"sync.techy-notes.com/api/device/overview.status").unlink()
+        checkpoint.unlink()
         preference.write_bytes(b"\0")
         fixture(network,"overview",overview(10800,now))
         trace=run(host,app,root,network,keys=b"udub",installed=True)
@@ -119,7 +136,32 @@ def main(host, app):
         offline=run(host,app,root,keys=b"unnc",installed=True)
         assert PAIR_CODE in offline, "Web PIN must survive application restart"
         assert TOKEN not in offline and json.loads(token.read_text())["token"]==TOKEN
-    print("Generic refresh, failure cleanup, account cache and Web PIN persistence: PASS")
+        # The legacy single-request path must handle 401 as well as a batch.
+        checkpoint.write_bytes(b"keep checkpoint")
+        fixture(network,"overview",{},status=401)
+        os.environ["DESSEN_TEST_NO_BATCH"]="1"
+        try:
+            failed=run(host,app,root,network,keys=b"uncc",installed=True)
+            assert "Re-pairing Required" in failed and not token.exists()
+            assert not (directory/"web-login.json").exists()
+            assert checkpoint.read_bytes()==b"keep checkpoint"
+        finally:
+            os.environ.pop("DESSEN_TEST_NO_BATCH",None)
+        (network/"sync.techy-notes.com/api/device/overview.status").unlink()
+        fixture(network,"overview",overview(10800,now))
+        from test_sync import CODE
+        fixture(network,"code",dict(device_code=CODE,user_code=PAIR_CODE))
+        fixture(network,"token",dict(access_token=TOKEN))
+        repaired=run(host,app,root,network,keys=b"cccbb",installed=True,portrait=True)
+        assert token.exists() and "Approve code in the web portal" in repaired,repaired[-3500:]
+        assert (directory/"reader-repair").read_bytes()==b"0"
+        assert "Re-pairing Required" not in run(host,app,root,network,keys=b"",installed=True)
+        assert checkpoint.read_bytes()==b"keep checkpoint"
+        fixture(network,"login-code",{},status=401)
+        failed=run(host,app,root,network,keys=b"unncc",installed=True)
+        assert "Re-pairing Required" in failed and not token.exists()
+        assert checkpoint.read_bytes()==b"keep checkpoint"
+    print("Generic refresh, failure cleanup, account cache, Web PIN and re-pair recovery: PASS")
 
 if __name__=="__main__":
     main(*sys.argv[1:3])

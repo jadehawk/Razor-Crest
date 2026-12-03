@@ -441,7 +441,7 @@ pub extern "C" fn main() -> i32 {
     pairing.load_web_login(&mut home.cover);
     let mut server = ServerOverall::new();
     if pairing.phase == PairPhase::Paired { server.load_cached(&pairing,&mut home.cover); }
-    let mut page = if pairing.message==MOVED_READER {6}else if pairing.phase == PairPhase::Paired { 0 } else { 1 };
+    let mut page = if pairing.needs_repair() {6}else if pairing.phase == PairPhase::Paired { 0 } else { 1 };
     let mut settings = StatsSettings::load();
     let native_upload_supported = history_supported();
     let mut confirm = Confirmation::None;
@@ -463,7 +463,7 @@ pub extern "C" fn main() -> i32 {
         // Root wallpaper has no app-aware firmware routing. Reconcile on launch
         // before using a potentially stale account snapshot.
         let restored=sleep_publish(false,0,&mut home.cover);
-        if !pairing.standard(){server=ServerOverall::new();pairing.web_valid=false;if pairing.message==MOVED_READER{clear_account_cache_preserving_history();}else{clear_account_cache();}}
+        if !pairing.standard(){server=ServerOverall::new();pairing.web_valid=false;if pairing.needs_repair(){clear_account_cache_preserving_history();}else{clear_account_cache();}}
         if !restored{settings.save_failed=true;capture_sleep=false;}
     }
 
@@ -484,6 +484,13 @@ pub extern "C" fn main() -> i32 {
     let mut calendar_all = true;
     let mut calendar_offset = 0u32; // months before the current month
     loop {
+        if pairing.recover_rejected(){
+            server=ServerOverall::new();
+            page=6;confirm=Confirmation::None;work=NetworkWork::None;
+            show_server_after_refresh=false;history_refresh=None;history_message=b"";
+            if sleep_capture_supported && !sleep_publish(false,0,&mut home.cover){settings.save_failed=true;}
+            capture_sleep=false;
+        }
         let paired = pairing.phase == PairPhase::Paired;
         let standard=pairing.standard();
         let mode=if standard{2}else if paired{1}else if native_scope!=0{3}else{0};

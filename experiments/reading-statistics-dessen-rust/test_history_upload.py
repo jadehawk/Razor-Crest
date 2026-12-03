@@ -323,14 +323,21 @@ def main(host, app):
                     assert "history-request " not in bad and cursor.read_bytes()==saved_cursor
                 finally:
                     os.environ.pop(name,None)
+            token_file=sd/"reading-statistics-token.json"
+            original_token=token_file.read_bytes()
             os.environ["DESSEN_TEST_HISTORY_HTTP_STATUS"]="401"
             try:
                 revoked=run(host,app,root,net,keys=keys+b"cb",portrait=True,installed=True)
-                assert "Pairing revoked or expired" in revoked,revoked[-2500:]
+                assert "Re-pairing Required" in revoked and "Re-pair Reader" in revoked,revoked[-2500:]
+                assert not token_file.exists()
+                assert (sd/"reading_sessions.jsonl").read_bytes()==log
+                assert "Re-pairing Required" in run(host,app,root,net,keys=b"",portrait=True,installed=True)
                 assert struct.unpack_from("<Q",cursor.read_bytes(),28)[0]==old_target
                 assert struct.unpack_from("<I",cursor.read_bytes(),60)[0]==0
             finally:
                 os.environ.pop("DESSEN_TEST_HISTORY_HTTP_STATUS",None)
+                token_file.write_bytes(original_token)
+                (cursor.parent/"reader-repair").write_bytes(b"0")
             appended=run(host,app,root,net,keys=keys+b"cb",portrait=True,installed=True)
             assert appended.count("network-batch begin")==1 and appended.count("calendar-request")==1
             assert appended.index("network-batch end") < appended.index("calendar-request"),appended[-4000:]

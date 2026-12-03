@@ -3,6 +3,7 @@
 const TOKEN_PATH: &[u8] = b"/.crosspoint/reading-statistics-token.json";
 const MOVED_READER: &[u8]=b"Different Reader Detected";
 const REPAIR_FILE:&[u8]=b"/reader-repair";
+const REPAIR_REQUIRED:&[u8]=b"Re-pairing Required";
 #[inline(never)]
 fn pairing_device_id(out:&mut [u8;65])->bool {
     dsn_device_id(out)==64 && out[..64].iter().all(|c|c.is_ascii_hexdigit())
@@ -44,7 +45,7 @@ fn valid_user_code(t: &[u8]) -> bool {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum PairPhase { Ready, Code, Paired, Expired, NetworkError, ServerError }
+enum PairPhase { Ready, Code, Paired, Expired, NetworkError, ServerError, Rejected }
 
 #[inline(never)]
 fn move_response(buffer:&mut [u8],offset:usize,n:usize){
@@ -62,19 +63,24 @@ struct Pairing {
     started: u32,
     message: &'static [u8],
     pending: bool,
+    rejected: core::cell::Cell<bool>,
 }
 impl Pairing {
     fn empty() -> Self {
         Self {
             phase: PairPhase::Ready, standard_scope:0, secret: [0; 64], code: [0; 9],
             access_token: [0; 72], web_code: [0; 9], web_expires: 0, web_valid: false,
-            started: 0, message: b"Generate a pairing code to begin", pending: false,
+            started: 0, message: b"Generate a pairing code to begin", pending: false, rejected:core::cell::Cell::new(false),
         }
     }
     #[inline(never)]
     fn new(native_scope:u64) -> Self {
         let mut result = Self::empty();
         let mut file = [0u8; 192];
+        if app_read(REPAIR_FILE,&mut file[..1])==1 && file[0]==b'2'{
+            result.message=REPAIR_REQUIRED;
+            return result;
+        }
         let n = dsn_fs_read(TOKEN_PATH, &mut file);
         if n > 0 && (n as usize) <= file.len() {
             let raw = &file[..n as usize];
@@ -122,6 +128,21 @@ impl Pairing {
         result
     }
 
+    fn needs_repair(&self)->bool {self.message==MOVED_READER || self.message==REPAIR_REQUIRED}
+    #[inline(never)]
+    fn reject_status(&self,status:u16){
+        if status==401 && !self.standard(){self.rejected.set(true);}
+    }
+    #[inline(never)]
+    fn recover_rejected(&mut self)->bool{
+        if !self.rejected.get(){return false;}
+        let _=app_write(REPAIR_FILE,b"2");
+        let _=dsn_fs_delete(TOKEN_PATH);
+        clear_account_cache_preserving_history();
+        *self=Self::empty();
+        self.message=REPAIR_REQUIRED;
+        true
+    }
     fn standard(&self)->bool {self.standard_scope!=0}
     fn scope(&self)->u64 {if self.standard(){self.standard_scope}else if self.phase==PairPhase::Paired{hist_hash(&self.access_token)}else{0}}
 
@@ -142,6 +163,7 @@ impl Pairing {
         let status = u16::from_be_bytes([buffer[0], buffer[1]]);
         let header_len = u16::from_be_bytes([buffer[2], buffer[3]]) as usize;
         if 4 + header_len + n > buffer.len() { return Err(PairPhase::ServerError); }
+        if status == 401 {return Err(PairPhase::Rejected);}
         if status != 200 {
             let payload = &buffer[4 + header_len..4 + header_len + n];
             if status == 400 && payload.windows(b"authorization_pending".len())
@@ -174,7 +196,9 @@ impl Pairing {
         head[..prefix.len()].copy_from_slice(prefix);
         head[prefix.len()..prefix.len() + 72].copy_from_slice(&self.access_token);
         head[prefix.len() + 72] = b'\n';
-        Self::send(&head[..prefix.len() + 73], b"", buffer, progress)
+        let result=Self::send(&head[..prefix.len() + 73], b"", buffer, progress);
+        if result==Err(PairPhase::Rejected){self.reject_status(401);}
+        result
     }
 
     #[inline(never)]
@@ -571,14 +595,15 @@ impl Ui {
         let y = 13 + self.ls + self.lt;
         let h = (self.content_bottom() - y - 13).max(1);
         self.panel(x, y, w, h);
-        if pairing.message==MOVED_READER {
+        if pairing.needs_repair() {
             let tx=x+12;let tw=w-24;
-            text(tx,y+12,tw,self.lt,MOVED_READER,TITLE,CENTER,BOLD);
-            dsn_text_box(tx,y+self.lt+24,tw,4*self.ls,b"This SD card was used in another reader. Pair with your existing account to continue syncing.",SMALL,CENTER,4,0);
-            dsn_text_box(tx,y+self.lt+28+4*self.ls,tw,2*self.ls,b"Your reading history is preserved.",SMALL,CENTER,2,BOLD);
+            let moved=pairing.message==MOVED_READER;
+            dsn_text_box(tx,y+12,tw,2*self.lt,pairing.message,TITLE,CENTER,2,BOLD);
+            dsn_text_box(tx,y+2*self.lt+16,tw,3*self.ls,if moved{b"This SD card was used in another reader. Pair with your existing account."}else{b"Your server pairing is no longer valid. Pair again to continue syncing."},SMALL,CENTER,3,0);
+            dsn_text_box(tx,y+2*self.lt+20+3*self.ls,tw,2*self.ls,b"Your reading history is preserved.",SMALL,CENTER,2,BOLD);
             let (bx,by,bw,bh)=self.sync_button_bounds();
             if self.touch{dsn_stroke(bx,by,bw,bh,BLACK,2,7,15);}
-            text(bx+4,by+(bh-self.lb)/2,bw-8,self.lb,b"Pair This Reader",BODY,CENTER,BOLD);
+            text(bx+4,by+(bh-self.lb)/2,bw-8,self.lb,if moved{b"Pair This Reader"}else{b"Re-pair Reader"},BODY,CENTER,BOLD);
             return;
         }
         if pairing.phase == PairPhase::Paired {

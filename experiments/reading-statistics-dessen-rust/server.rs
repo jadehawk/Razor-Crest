@@ -228,6 +228,7 @@ impl ServerOverall {
         let cap=scratch.len();
         let used=calendar_batch(pairing,OVERVIEW_HEAD,0,0,HOME_REC_BYTES-8,scratch,cap);
         let Some((first,second))=batch_pair(scratch,used) else{return false;};
+        pairing.reject_status(first.status);pairing.reject_status(second.status);
         if first.status!=200 || first.code<0 || first.code as usize>HOME_REC_BYTES{return false;}
         let calendar_ok=calendar_record_ok(second,scratch);
         scratch.copy_within(first.start..first.end,0);

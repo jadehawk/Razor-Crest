@@ -259,6 +259,7 @@ fn history_put(pairing:&Pairing, buffer:&mut [u8], used:usize,head:&mut [u8],pro
     let status=u16::from_be_bytes([buffer[0],buffer[1]]) as i32;
     let headers=u16::from_be_bytes([buffer[2],buffer[3]]) as usize;
     if size>buffer.len()-4 || headers>buffer.len()-4-size{return Err(-1);}
+    pairing.reject_status(status as u16);
     if status!=200{return Err(history_http_error(status,&buffer[4+headers..4+headers+size]));}
     move_response(buffer,4+headers,size);
     Ok(size)
@@ -339,6 +340,7 @@ fn history_put_batch(pairing:&Pairing,home:&mut Home,body_len:usize,
     let cap=RECEIPT_SPACE+8+CALENDAR_RESPONSE_CAP;
     let used=calendar_batch(pairing,HISTORY_PUT,RECEIPT_SPACE,body_len,HOME_COVER_BYTES,scratch,cap);
     let Some((first,second))=batch_pair(scratch,used) else{return Err(-7);};
+    pairing.reject_status(first.status);pairing.reject_status(second.status);
     if first.code<0{return Err(-7);}
     if first.status!=200{return Err(history_http_error(first.status as i32,&scratch[first.start..first.end]));}
     let calendar_ok=calendar_record_ok(second,scratch);
