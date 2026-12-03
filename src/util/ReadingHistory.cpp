@@ -66,6 +66,7 @@ Status Query::begin(std::string_view document, uint32_t anchorDay, bool details)
   result = {};
   lineOffset = 0;
   baselineOpen = baselineGlobal = false;
+  importSource = 0;
   baselineRemaining = 0;
   baselineHash = 2166136261u;
   week = {};
@@ -88,6 +89,7 @@ Status Query::begin(std::string_view document, uint32_t anchorDay, bool details)
   filter["turns"] = true;
   filter["device"] = true;
   filter["history_id"] = true;
+  filter["from"] = true;
   if (!line || filter.overflowed()) {
     LOG_ERR("RHIST", "Cannot allocate %u-byte line or JSON filter", static_cast<unsigned>(MAX_LINE + 1));
     stop(Status::NoMemory);
@@ -196,12 +198,15 @@ void Query::processBaseline() {
     return;
   }
   const std::string_view kind = parsed["type"] | "";
-  if (kind == "rc-baseline-begin") {
+  const bool importing = kind.starts_with("rc-import-");
+  if (kind == "rc-baseline-begin" || kind == "rc-import-begin") {
     const auto count = parsed["records"];
     // At most 2048 source books, each with 366 day records, a total,
     // plus the global and seven weekly rows. Never accept a second cutover.
-    if (baselineOpen || result.baselineApplied || !count.is<uint32_t>() || !count.as<uint32_t>() ||
-        count.as<uint32_t>() > 800000) {
+    const auto source = parsed["source"];
+    if (baselineOpen || result.importedSource || result.baselineApplied || !count.is<uint32_t>() ||
+        !count.as<uint32_t>() || count.as<uint32_t>() > 800000 ||
+        (importing && (!source.is<uint8_t>() || source.as<uint8_t>() < 1 || source.as<uint8_t>() > 2))) {
       invalid();
       return;
     }
@@ -209,6 +214,11 @@ void Query::processBaseline() {
     baselineGlobal = false;
     baselineRemaining = count.as<uint32_t>();
     baselineHash = 2166136261u;
+    importSource = importing ? source.as<uint8_t>() : 0;
+    if (importing) {
+      baselineHash = (baselineHash ^ importSource) * 16777619u;
+      return; // Additive history must never reset existing statistics.
+    }
     // The legacy snapshots are absolute local totals as of this boundary,
     // NOT a delta. Keep original JSONL bytes for upstream upload, but replace
     // their local aggregate contribution rather than counting them twice.
@@ -230,18 +240,20 @@ void Query::processBaseline() {
     for (auto& block : bookSeconds) block.reset();
     return;
   }
-  if (!baselineOpen) {
+  if (!baselineOpen || importing != (importSource != 0)) {
     invalid();
     return;
   }
-  if (kind == "rc-baseline-end") {
+  if (kind == "rc-baseline-end" || kind == "rc-import-end") {
     if (baselineRemaining || !baselineGlobal || !parsed["hash"].is<uint32_t>() ||
         parsed["hash"].as<uint32_t>() != baselineHash) {
       invalid();
       return;
     }
     baselineOpen = false;
-    result.baselineApplied = true;
+    if (importing) result.importedSource = importSource;
+    else result.baselineApplied = true;
+    importSource = 0;
     return;
   }
   if (!baselineRemaining) {
@@ -277,7 +289,7 @@ void Query::processBaseline() {
     }
     return true;
   };
-  if (kind == "rc-baseline-total") {
+  if (kind == "rc-baseline-total" || kind == "rc-import-total") {
     uint32_t day;
     Totals total;
     if ((!baselineGlobal && !global) || (baselineGlobal && global) || !parsed["seconds"].is<uint64_t>() ||
@@ -294,17 +306,43 @@ void Query::processBaseline() {
     result.latestDay = std::max(result.latestDay, day);
     if (global) {
       baselineGlobal = true;
-      result.overall = total;
-    } else {
-      // Migration emits one total per distinct document. Reject duplicates
-      // that would otherwise silently replace the selected book totals.
-      for (size_t i = 0; i < result.books; ++i) {
-        if (entryAt(i).id == id) {
+      if (importing) {
+        if (total.seconds > UINT64_MAX - result.overall.seconds ||
+            total.sessions > UINT64_MAX - result.overall.sessions || total.turns > UINT64_MAX - result.overall.turns) {
           invalid();
           return;
         }
+        result.overall.seconds += total.seconds;
+        result.overall.sessions += total.sessions;
+        result.overall.turns += total.turns;
+        for (unsigned i = 0; i < 4; ++i) result.overall.periods[i] += total.periods[i];
+        result.overall.turnsComplete = result.overall.turnsComplete && importSource == 1;
+      } else result.overall = total;
+    } else {
+      // Migration emits one total per distinct document. Reject duplicates
+      // that would otherwise silently replace the selected book totals.
+      if (!importing) {
+        for (size_t i = 0; i < result.books; ++i) {
+          if (entryAt(i).id == id) {
+            invalid();
+            return;
+          }
+        }
       }
-      if (isBook) result.book = total;
+      if (isBook) {
+        if (importing) {
+          if (total.seconds > UINT64_MAX - result.book.seconds ||
+              total.sessions > UINT64_MAX - result.book.sessions || total.turns > UINT64_MAX - result.book.turns) {
+            invalid();
+            return;
+          }
+          result.book.seconds += total.seconds;
+          result.book.sessions += total.sessions;
+          result.book.turns += total.turns;
+          for (unsigned i = 0; i < 4; ++i) result.book.periods[i] += total.periods[i];
+          result.book.turnsComplete = result.book.turnsComplete && importSource == 1;
+        } else result.book = total;
+      }
       countBook(id, total.seconds);
     }
     return;
@@ -320,13 +358,14 @@ void Query::processBaseline() {
   }
   // Keep raw dates within the ring. The final anchor is determined after
   // the entire checkpoint, not from the order of book rows.
-  if (kind == "rc-baseline-day") {
+  if (kind == "rc-baseline-day" || kind == "rc-import-day") {
     if (!parsed["seconds"].is<uint32_t>()) {
       invalid();
       return;
     }
     if (!global && !isBook) return;
     const auto seconds = parsed["seconds"].as<uint32_t>();
+    if (importing && global && seconds) result.latestDay = std::max(day, result.latestDay);
     const auto anchor = result.anchorDay ? result.anchorDay : std::max(day, result.latestDay);
     if (!inWindow(day, anchor)) return;
     auto* slot = writableDaySlot(day % HISTORY_DAYS);
@@ -336,7 +375,9 @@ void Query::processBaseline() {
       if (d.date > day) return;
       d = {0, 0, day};
     }
-    (global ? d.seconds : d.bookSeconds) = seconds;
+    auto& value = global ? d.seconds : d.bookSeconds;
+    if (importing) value += seconds;
+    else value = seconds;
   } else if (kind == "rc-baseline-week") {
     uint64_t values[4]{};
     if (!periods(values)) {
@@ -376,7 +417,7 @@ void Query::processLine() {
   }
   const auto type = parsed["type"];
   const std::string_view kind = type.is<const char*>() ? type.as<const char*>() : "";
-  if (kind.starts_with("rc-baseline-")) {
+  if (kind.starts_with("rc-baseline-") || kind.starts_with("rc-import-")) {
     processBaseline();
     return;
   }
@@ -385,6 +426,23 @@ void Query::processLine() {
     return;
   }
   const bool owned = result.sourceId != DocumentId{};
+  if (kind == "rc-history-transfer") {
+    const auto from=parsed["from"].as<JsonString>();
+    const auto to=parsed["device"].as<JsonString>();
+    const auto id=parsed["history_id"].as<JsonString>();
+    DocumentId value{};
+    if (!owned || result.sourceConflict || parsed["v"]!=1 || from.isNull() || from.size()!=12 ||
+        memcmp(from.c_str(),result.sourceMac.data(),12) || to.isNull() || to.size()!=12 ||
+        !memcmp(from.c_str(),to.c_str(),12) ||
+        std::string_view(to.c_str(),12).find_first_not_of("0123456789abcdef")!=std::string_view::npos ||
+        std::string_view(to.c_str(),12)=="000000000000" || id.isNull() ||
+        !decodeDocumentId({id.c_str(),id.size()},value) || value!=result.sourceId) {
+      result.sourceConflict=true;
+    } else {
+      memcpy(result.sourceMac.data(),to.c_str(),12);
+    }
+    return;
+  }
   if (kind == "rc-history-owner" || type.isNull() || kind == "session") {
     const auto mac = parsed["device"].as<JsonString>();
     if (!mac.isNull() && mac.size() == 12 &&

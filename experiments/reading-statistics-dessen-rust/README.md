@@ -3,7 +3,7 @@
 Full Rust Dessen application: Overall, Device Statistics, Current Book, Your Week,
 Reading Calendar, All Books, Server Sync and Settings.
 
-The application uses an 86 KiB guest allocation (88,064 bytes) with a tested minimum 1 KiB stack margin. The shared shelf and 2,304-byte cover/network workspace reduce memory demand; larger history requests continue in smaller resumable batches. It probes the optional native reading-history API rather than
+The experimental batch-networking candidate uses a 98 KiB guest allocation (100,352 bytes) with a tested minimum 1 KiB stack margin; the released 86 KiB allocation does not pass the expanded code's stack guard. The shared shelf and 2,304-byte cover/network workspace reduce memory demand; larger history requests continue in smaller resumable batches. It probes the optional native reading-history API rather than
 checking firmware identity. Unsupported hosts use the streaming JSONL parser.
 
 Install the `reading-statistics` directory at:
@@ -26,7 +26,7 @@ reading-statistics records and session history, library metadata/covers/progress
 the shared session-sync token and the exact HTTPS origin. A one-use continuation
 retains these scopes across networking reboots only if the manifest digest matches.
 
-After successful pairing or a completed history upload and overview refresh, the app opens Server Statistics. Failed or incomplete operations retain their origin page. The Rust application owns device-code pairing, Web PIN requests and persistence,
+After pairing, when supported local history exists, the app asks whether to upload it or refresh only. A server request for a separate lifetime requires explicit confirmation that it is non-overlapping; retries retain the same history identity and checkpoint. Successful refreshes open Server Statistics. Failed uploads display their status in Settings. The Rust application owns device-code pairing, Web PIN requests and persistence,
 server-overview validation and caching, manual refresh confirmation, optional
 daily refresh and disconnect confirmation. When the optional native source API
 is available and the reader is paired, Settings offers Upload & refresh as
@@ -155,12 +155,14 @@ proxy headers, and HTTP/HTTPS transport. Like existing progress sync, HTTPS
 does not verify the server certificate or hostname; HTTP is unencrypted.
 Use a trusted network and server. Redirects remain disabled for app requests.
 
-The test candidate uses an 86 KiB allocation. To reproduce the
-application tests with the isolated SDK and FreeInk checkout, use:
+The r15 test candidate uses 98 KiB; low-memory hardware still requires validation. To reproduce the application tests:
 
-    make APP_MEM=88064 test
+    make APP_MEM=91136 test
 
-The application uses 86 KiB and includes native server identification, refresh
-error recovery and physical calendar page-boundary navigation. The candidate must not be published until stack margin, real-device networking,
-suspension/resume and hardware networking are verified. No firmware build was
+Overview/calendar reads and final upload/calendar requests can share a network
+handoff. Large receipts retain the original response capacity and fall back to
+an individual calendar read when necessary. Earlier upload chunks still require
+validated acknowledgments. Older hosts retain the single-request path.
+The candidate must not be published until X3/X4 guest allocation, TLS heap,
+suspension/resume and real-device networking are verified. No firmware build was
 performed.

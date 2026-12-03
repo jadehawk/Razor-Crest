@@ -7,10 +7,11 @@
 
 #include <cstring>
 #include <string>
+#include <string_view>
 
 namespace readingstats::legacy {
 namespace {
-constexpr char kCrossInk[] = "/.crosspoint/global_stats.bin";
+constexpr char kCrossInkPrefix[] = "global_stats_crossink-";
 constexpr char kVCodex[] = "/.crosspoint/reading_stats.json";
 constexpr uint32_t kMaxBooks = 2048;
 constexpr size_t kMaxSourceBytes = 4 * 1024 * 1024;
@@ -313,18 +314,65 @@ Preview inspectVCodex() {
 
 Preview inspectCrossInk() {
   Preview preview;
-  preview.present = Storage.exists(kCrossInk);
+  auto dir = Storage.open("/.crosspoint");
+  if (!dir || !dir.isDirectory()) return preview;
+  // Only accept one local family. Never combine snapshots copied from other readers.
+  for (auto file = dir.openNextFile(); file; file = dir.openNextFile()) {
+    char name[96]{};
+    if (!file.getName(name, sizeof(name))) return preview;
+    if (file.isDirectory()) continue;
+    const std::string_view n(name);
+    if (!n.starts_with(kCrossInkPrefix)) continue;
+    const auto tail = n.substr(sizeof(kCrossInkPrefix) - 1);
+    if (tail.size() < 12 || (tail.substr(12) != ".bin" && tail.substr(12) != ".bin.bak")) continue;
+    if (tail.substr(0, 12).find_first_not_of("0123456789abcdef") != std::string_view::npos) continue;
+    const std::string origin = "crossink-" + std::string(tail.substr(0, 12));
+    preview.present = true;
+    if (!preview.crossInkOrigin.empty() && preview.crossInkOrigin != origin) return preview;
+    preview.crossInkOrigin = origin;
+  }
+  dir.close();
   if (!preview.present) return preview;
-  HalFile file;
-  if (!Storage.openFileForRead("RST", kCrossInk, file)) return preview;
-  uint8_t bytes[159] = {};
-  const size_t size = file.fileSize();
-  const int count = size <= sizeof(bytes) ? file.read(bytes, size) : -1;
-  file.close();
-  preview.supported = count == static_cast<int>(size) && crossInkGlobal(bytes, size, preview.totals);
+  const auto path = "/.crosspoint/global_stats_" + preview.crossInkOrigin + ".bin";
+  preview.supported = readCrossInkSlots(path, true, preview.totals, preview.periods);
   return preview;
 }
 }  // namespace
+
+bool readCrossInkSlots(const std::string& path, bool global, Counters& totals, uint32_t* periods) {
+  if (Storage.exists((path + ".recovery").c_str())) return false;
+  bool valid = false;
+  uint32_t seq = 0;
+  const size_t payload = global ? 175 : 91;
+  for (const char* suffix : {"", ".bak"}) {
+    const auto candidate = path + suffix;
+    if (!Storage.exists(candidate.c_str())) continue;
+    HalFile file;
+    uint8_t bytes[183]{};
+    if (!Storage.openFileForRead("RST", candidate, file) || file.isDirectory()) return false;
+    const auto size = file.fileSize64();
+    // Unknown newer formats are not a reason to use a stale backup.
+    if (size > payload + 8) return false;
+    if (size != payload + 8) continue;
+    if (file.read(bytes, size) != static_cast<int>(size) || !file.close()) return false;
+    if (bytes[0] > (global ? 4 : 7)) return false;
+    Counters value;
+    if (!(global ? crossInkGlobal(bytes, size, value) : crossInkBook(bytes, size, value))) continue;
+    const auto next = le32(bytes + payload);
+    if (valid && !newerSequence(next, seq)) continue;
+    uint64_t sum = 0;
+    for (unsigned i = 0; i < 4; ++i) {
+      const uint32_t seconds = le32(bytes + (global ? 17 : 25) + 4 * i);
+      sum += seconds;
+      if (periods) periods[i] = seconds;
+    }
+    if (sum > value.totalSeconds) return false;
+    valid = true;
+    seq = next;
+    totals = value;
+  }
+  return valid;
+}
 
 bool scanVCodexBooks(BookVisitor visitor, void* user, uint32_t& seen) {
   seen = 0;

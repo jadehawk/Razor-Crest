@@ -9,6 +9,7 @@ import argparse
 import json
 import struct
 import zipfile
+import zlib
 from pathlib import Path
 
 
@@ -58,11 +59,16 @@ def seed_epub(root: Path, name: str):
         )
 
 
+def crossink_slot(contents: bytes, sequence: int = 1) -> bytes:
+    data = bytes(contents) + struct.pack("<I", sequence)
+    return data + struct.pack("<I", zlib.crc32(data))
+
+
 def crossink_book(seconds: int, turns: int) -> bytes:
-    contents = bytearray(73)
-    contents[0] = 5
+    contents = bytearray(91)
+    contents[0] = 7
     struct.pack_into("<HII", contents, 1, 2, seconds, turns)
-    return bytes(contents)
+    return crossink_slot(contents)
 
 
 def native_snapshot(seconds: int, sessions: int, turns: int, day: int, sequence: int) -> bytes:
@@ -98,12 +104,13 @@ def generate(output: Path):
             seed_epub(root, name)
 
     crossink = output / "crossink_sd"
-    global_bytes = bytearray(159)
-    global_bytes[0] = 3
+    origin = "crossink-a0a1a2a3a4a5"
+    global_bytes = bytearray(175)
+    global_bytes[0] = 4
     struct.pack_into("<IIII", global_bytes, 1, 4, 3661, 30, 0)
-    write(crossink / ".crosspoint/global_stats.bin", global_bytes)
+    write(crossink / f".crosspoint/global_stats_{origin}.bin", crossink_slot(global_bytes))
     for path, seconds, turns in zip(paths, (3600, 61), (29, 1)):
-        cache = f".crosspoint/epub_{fnv64(path)}/stats_v5.bin"
+        cache = f".crosspoint/epub_{fnv64(path)}/stats_v7_{origin}.bin"
         write(crossink / cache, crossink_book(seconds, turns))
     write(
         crossink / ".crosspoint/recent.json",

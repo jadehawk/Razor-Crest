@@ -10,4 +10,7 @@ bool migrateLegacy(ResolveDocument resolve, bool (*recoverLegacy)() = nullptr, v
 // False while publication is interrupted: callers must not append to the old log.
 bool migrationPending();
 bool migrationReady();
+// Publish a fully validated append-only import candidate. The original log
+// survives an interrupted rename and is recovered before readers start.
+bool publishImportCandidate(const char* candidate);
 }  // namespace readingHistory

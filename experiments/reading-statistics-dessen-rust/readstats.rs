@@ -83,13 +83,27 @@ const DAYS: usize = 53 * 7; // retained day history
 const G: i32 = 18; // safe-area side gutter for narrow displays
 
 // The book to continue: the first row of the recents shelf.
+#[repr(C)]
 struct Home {
     rec: [u8; 1100],        // "path\ttitle\tauthor\t..." (DSN_SHELF_RECORD_MAX)
+    cover: [u8; 2304],      // {u16 w, u16 h} + 1-bit rows, from dsn_book_cover
     f: [(usize, usize); 5], // path, title, author, progress, optional series
     percent: i32,           // 0..=100, or -1 if unknown
-    cover: [u8; 2304],      // {u16 w, u16 h} + 1-bit rows, from dsn_book_cover
     cover_n: usize,
     shelf_index: u32,
+}
+
+// The two existing byte arrays are adjacent (repr(C), alignment 1).
+// Reuse them for networking rather than adding guest memory. The exclusive
+// borrow covers both arrays; their shelf/cover contents must be reloaded.
+const HOME_REC_BYTES: usize = 1100;
+const HOME_COVER_BYTES: usize = 2304;
+const _: () = assert!(core::mem::offset_of!(Home, cover) == HOME_REC_BYTES);
+impl Home {
+    fn network_scratch(&mut self) -> &mut [u8] {
+        unsafe { core::slice::from_raw_parts_mut(self as *mut Home as *mut u8,
+            HOME_REC_BYTES + HOME_COVER_BYTES) }
+    }
 }
 
 #[inline(never)]
@@ -287,7 +301,7 @@ impl Ui {
             5=>{
                 let x=((e>>8)&0xfff) as i32;
                 let y=((e>>20)&0xfff) as i32;
-                let (yes,no,by,yw,nw,bh)=if configured{self.configured_sync_buttons()}else{self.overall_sync_confirmation_buttons(label)};
+                let (yes,no,by,yw,nw,bh)=if configured{self.configured_sync_buttons()}else if label==b"Add History" || label==b"Transfer"{self.new_history_buttons(label)}else{self.overall_sync_confirmation_buttons(label)};
                 if hit(x,y,(yes,by,yw,bh)){1}
                 else if hit(x,y,(no,by,nw,bh)){2}
                 else{0}
@@ -306,6 +320,7 @@ struct Ui {
     buttons: bool,
     native_hint_height: i32,
     rich_books: bool,
+    import_available: bool,
     sleep_render: bool,
 }
 
@@ -402,6 +417,7 @@ pub extern "C" fn main() -> i32 {
         buttons,
         native_hint_height: (u16::from_le_bytes([device[22], device[23]]) as i32).min((scr & 0xffff) as i32),
         rich_books: dsn_reading_stats_read(9, 0, &mut []) == 1,
+        import_available: dsn_reading_stats_read(10, 0, &mut []) == 1,
         sleep_render:false,
     };
     // The cover buffer is shared by the two mutually exclusive hero pages.
@@ -425,12 +441,15 @@ pub extern "C" fn main() -> i32 {
     pairing.load_web_login(&mut home.cover);
     let mut server = ServerOverall::new();
     if pairing.phase == PairPhase::Paired { server.load_cached(&pairing,&mut home.cover); }
-    let mut page = if pairing.phase == PairPhase::Paired { 0 } else { 1 };
+    let mut page = if pairing.message==MOVED_READER {6}else if pairing.phase == PairPhase::Paired { 0 } else { 1 };
     let mut settings = StatsSettings::load();
     let native_upload_supported = history_supported();
     let mut confirm = Confirmation::None;
     let mut history_message: &[u8] = b"";
     let mut history_refresh = None;
+    let mut approved_kind=0u8;
+    let mut history_prompt=0u8; // 0 ordinary, 1 just paired, 2 new lifetime
+    let mut history_preview=[0u32;2];
 
     let sleep_capture_supported = dsn_screenshot(&[]) == 1;
     let mut choose_sleep=false;
@@ -444,7 +463,7 @@ pub extern "C" fn main() -> i32 {
         // Root wallpaper has no app-aware firmware routing. Reconcile on launch
         // before using a potentially stale account snapshot.
         let restored=sleep_publish(false,0,&mut home.cover);
-        if !pairing.standard(){server=ServerOverall::new();pairing.web_valid=false;clear_account_cache();}
+        if !pairing.standard(){server=ServerOverall::new();pairing.web_valid=false;if pairing.message==MOVED_READER{clear_account_cache_preserving_history();}else{clear_account_cache();}}
         if !restored{settings.save_failed=true;capture_sleep=false;}
     }
 
@@ -470,12 +489,15 @@ pub extern "C" fn main() -> i32 {
         let mode=if standard{2}else if paired{1}else if native_scope!=0{3}else{0};
         let upload_supported=native_upload_supported && !standard;
         let server_calendar=paired && !standard;
-        if !settings_visible(settings_focus,sleep_capture_supported,upload_supported,mode,manage_books){settings_focus=settings_default(paired,upload_supported);}
+        if !settings_visible(settings_focus,sleep_capture_supported,upload_supported,mode,manage_books,ui.import_available){settings_focus=settings_default(paired,upload_supported);}
         if paired && !was_paired {
             server = ServerOverall::new();
             // Initial account snapshot is part of successful pairing, independent of Auto Sync.
             show_server_after_refresh = true;
-            work=NetworkWork::MonthSync;
+            if upload_supported && (st.total>0 || st.sessions>0) {
+                work=NetworkWork::None;
+                history_prompt=1;confirm=Confirmation::HistoryUpload;
+            }else{work=NetworkWork::MonthSync;}
         }
         was_paired = paired;
         let first_page = if paired { 0 } else { 1 };
@@ -511,8 +533,7 @@ pub extern "C" fn main() -> i32 {
         } else if work==NetworkWork::HistoryUpload {
             ui.network_progress(7,true,false);
         } else if confirm == Confirmation::HistoryUpload {
-            ui.network_dialog(7,b"Upload this reader's history?",
-                b"Upload only this reader's own history, never copied history. Server statistics will also refresh.",false,b"Continue");
+            ui.history_confirmation(history_prompt,&history_preview);
         } else if confirm == Confirmation::Pairing || work==NetworkWork::Pairing {
             ui.network_dialog(6, if work==NetworkWork::Pairing { b"Generating pairing code..." } else { b"Generate a pairing code?" },
                 if work==NetworkWork::Pairing { b"Connecting to Wi-Fi. Please wait." } else { b"The reader will connect to Wi-Fi." }, work==NetworkWork::Pairing,b"Continue");
@@ -624,11 +645,20 @@ pub extern "C" fn main() -> i32 {
             // shelf row before drawing or opening a book.
             let selection = carousel.selected;
             let mut progress=NetworkProgress{ui:&ui,page:7,upload:true,connected:false};
-            history_message = upload_history(&pairing, &mut server, &mut home.cover, &mut home.rec, &mut history_refresh,&mut st.owner,&mut progress);
-            if history_refresh==Some(true) {server.fetch_calendar(&pairing,&mut home.cover);}
+            let mut calendar_attempted=false;
+            history_message = upload_history(&pairing, &mut server, home, &mut history_refresh,&mut calendar_attempted,&mut st.owner,core::mem::replace(&mut approved_kind,0),&mut history_preview,&mut progress);
+            if history_message==HISTORY_NEW_LIFETIME || history_message==HISTORY_TRANSFER{
+                page=7;history_prompt=if history_message==HISTORY_TRANSFER{3}else{2};confirm=Confirmation::HistoryUpload;
+            }else if history_message!=HISTORY_OK && history_message!=HISTORY_ALREADY_UPLOADED{
+                page=7;
+            }
+            if history_refresh.is_none() && (history_message==HISTORY_OK || history_message==HISTORY_ALREADY_UPLOADED){
+                history_refresh=Some(server.fetch_combined(&pairing,home,&mut progress));
+            }else if history_refresh==Some(true) && !calendar_attempted{server.fetch_calendar(&pairing,&mut home.cover);}
             let _ = dsn_reading_stats_read(4,0,&mut []);
             carousel.select(selection,&mut home.rec);
             carousel_record=true;
+            show_server_after_refresh=false;
             if history_refresh == Some(true) &&
                 (history_message == HISTORY_OK || history_message == HISTORY_ALREADY_UPLOADED) {
                 page = 0;
@@ -671,8 +701,11 @@ pub extern "C" fn main() -> i32 {
             let refreshed = if standard || standard_requested {
                 standard_requested=false;
                 match server.fetch_standard(&mut pairing,&mut home.cover,&mut progress){Ok(())=>{was_paired=true;true},Err(message)=>{history_message=message;false}}
-            }else{server.fetch(&pairing,&mut home.cover,&mut progress)};
-            if refreshed {server.fetch_calendar(&pairing,&mut home.cover);}else if history_message.is_empty(){history_message=b"Server refresh failed. Retry.";}
+            }else{server.fetch_combined(&pairing,home,&mut progress)};
+            carousel.select(carousel.selected,&mut home.rec);
+            carousel_record=true;
+            if !refreshed && history_message.is_empty(){history_message=b"Server refresh failed. Retry.";}
+            if refreshed && !pairing.standard(){let _=save_reader_token(&pairing.access_token);}
             // Network handoff discards the host reading-history provider. Rebuild on demand before calendar/books.
             book_filter.ready=false;
             if show_server_after_refresh {
@@ -763,13 +796,16 @@ pub extern "C" fn main() -> i32 {
                 continue;
             }
             if confirm != Confirmation::None {
-                let label=if confirm == Confirmation::Disconnect {b"Disconnect".as_slice()}
-                    else if confirm == Confirmation::MonthSync {b"Sync now"}else{b"Continue"};
+                let label:&[u8]=if confirm == Confirmation::Disconnect {b"Disconnect".as_slice()}
+                    else if confirm == Confirmation::MonthSync {b"Sync now"}
+                    else if confirm==Confirmation::HistoryUpload && history_prompt==2 {b"Add History"}
+                    else if confirm==Confirmation::HistoryUpload && history_prompt==3 {b"Transfer"}
+                    else{b"Continue"};
                 let decision=ui.modal_decision(e,label,confirm == Confirmation::MonthSync && standard_requested);
                 if decision==0 {continue;}
                 if decision==1 {
                     if confirm == Confirmation::Disconnect {work=NetworkWork::Disconnect;}
-                    else if confirm == Confirmation::HistoryUpload {work=NetworkWork::HistoryUpload;}
+                    else if confirm == Confirmation::HistoryUpload {approved_kind=if history_prompt>=2{history_prompt}else{0};work=NetworkWork::HistoryUpload;}
                     else if confirm == Confirmation::Pairing {work=NetworkWork::Pairing;}
                     else if confirm == Confirmation::WebLogin {work=NetworkWork::WebLogin;}
                     else if confirm == Confirmation::MonthSync {show_server_after_refresh=true;work=NetworkWork::MonthSync;}
@@ -777,6 +813,11 @@ pub extern "C" fn main() -> i32 {
                         settings.toggle_flag(false);
                         work=if settings.auto_fetch && paired && server.stale(dsn_time()){NetworkWork::MonthSync}else{NetworkWork::None};
                     }
+                }
+                if confirm==Confirmation::HistoryUpload{
+                    if decision!=1 && history_prompt==1 {work=NetworkWork::MonthSync;}
+                    if decision!=1 && history_prompt>=2 {history_message=b"Upload cancelled. Server data retained.";}
+                    history_prompt=0;
                 }
                 confirm=Confirmation::None;
                 if decision!=1 {standard_requested=false;}
@@ -789,7 +830,7 @@ pub extern "C" fn main() -> i32 {
                     if x<G+55 && y<13+ui.ls+ui.lt{return 0;}
                     row=255;
                     for r in SETTINGS_ORDER{
-                        if settings_visible(r,sleep_capture_supported,upload_supported,mode,manage_books)&&
+                        if settings_visible(r,sleep_capture_supported,upload_supported,mode,manage_books,ui.import_available)&&
                             hit(x,y,ui.settings_bounds(r,sleep_capture_supported,upload_supported,mode,manage_books)){
                             row=r;break;
                         }
@@ -804,6 +845,7 @@ pub extern "C" fn main() -> i32 {
                     4=>if paired && !standard{page=6;if !pairing.web_login_available(){confirm=Confirmation::WebLogin;}}else if mode==3{standard_requested=true;confirm=Confirmation::MonthSync;},
                     5=>confirm=Confirmation::Disconnect,
                     6=>{page=5;book_filter.hidden=true;book_filter.ready=false;book_offset=0;book_selected=0;},
+                    7=>{return 73;}, // Native import UI releases guest memory before confirmation.
                     _=>{}
                 }
                 break;
@@ -861,7 +903,7 @@ pub extern "C" fn main() -> i32 {
                     let forward = matches!(kind,4|7|9);
                     let front = matches!(kind,3|4) && e & SIDE_KEY == 0;
                     if front && page == 7 {
-                        settings_focus = settings_step(settings_focus,forward,sleep_capture_supported,upload_supported,mode,manage_books);
+                        settings_focus = settings_step(settings_focus,forward,sleep_capture_supported,upload_supported,mode,manage_books,ui.import_available);
                     } else if page == 4 && (have_clock || (server_calendar && calendar_all)) &&
                         (front || (matches!(kind,9|10) && hit(((e>>8)&0xfff) as i32,((e>>20)&0xfff) as i32,ui.calendar_bounds()))) {
                         let newer=forward; // Left swipe and physical Next advance toward the current month.

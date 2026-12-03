@@ -51,6 +51,7 @@ class DessenAppActivity final : public Activity {
   static void runNetworkWork(void* context);
   void leaveApp();
   void openKeyboard();       // service asked for text input
+  void openWifiPicker();
   bool storeOverlayFrame();  // best effort, under RenderLock
 
   std::string appPath;

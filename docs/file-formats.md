@@ -905,18 +905,18 @@ of these sidecars but preserves the independent `My Clippings.txt` export.
 
 ## `/.crosspoint/reading_sessions-history.cache`
 
-Disposable native reading-history checkpoint, format `RHISTC07`. All integers are
+Disposable native reading-history checkpoint, format `RHISTC09`. All integers are
 explicit little-endian; no compiler-dependent structures are serialized.
 
 | Offset | Size | Field |
 | ---: | ---: | --- |
-| 0 | 8 | ASCII magic/version RHISTC07 |
+| 0 | 8 | ASCII magic/version RHISTC09 |
 | 8 | 4 | Requested local Unix day anchor (0 = inferred) |
 | 12 | 4 | Flags: selected document bit 0, detailed book totals bit 1 |
 | 16 | 16 | Binary selected document ID (zero if absent) |
 | 32 | 8 | FNV-1a 64-bit checksum of source prefix |
 | 40 | 192 | Version 1 Dessen reading-history summary, including source byte length and book count; internal reserved u32 at summary offset 28 indicates a verified historical baseline |
-| 232 | 24 | Overall and selected turns (u64 each), u32 completeness flags, u32 reserved |
+| 232 | 24 | Overall and selected turns (u64 each), u32 completeness flags, u32 imported source (0=none, 1=CrossInk, 2=vCodex) |
 | 256 | 32 | Source ID (16 bytes), tagged reader MAC (13 bytes, NUL terminated), conflict flag (1 byte), reserved (2 bytes) |
 | 288 | 7,420 | 371 ring records: u64 overall seconds, u64 selected-book seconds, u32 date |
 | 7,708 | 476 | Seven weekly ring records: four u64 overall periods, four u64 selected-book periods, u32 date |

@@ -124,7 +124,7 @@ completed at 160 MHz with zero rejected records. Ten books: 60,883 ms, free
 errors (5,334–7,738 B requested). The retained index and calendar compete with
 rendering memory. The derived checkpoint now separates those lifetimes.
 
-## Derived checkpoint (RHISTC07)
+## Derived checkpoint (RHISTC09)
 
 `/.crosspoint/reading_sessions-history.cache` is disposable; no statistics are lost
 if it is removed. The only authoritative source remains reading_sessions.jsonl.
@@ -282,3 +282,32 @@ still require hardware testing, including the 1,000-book stress case.
 Real-device paired upload, power-loss tests, and upstream separation of the
 Razor-Crest migration extension. The 1024 distinct-book display limit remains
 accepted; larger histories still contribute to local lifetime totals.
+
+## Confirmed CrossInk / vCodex imports
+
+The optional `history_import` permission enables read kind 10 (first=0,
+empty buffer) whenever the native import UI is supported. The UI itself
+reports whether source files exist and are valid. An authorized app
+exiting with code 73 launches the native confirmation screen after releasing
+guest memory. Import does not grant the app direct history write access.
+
+An import appends a separate `rc-import-begin`, `rc-import-total`,
+`rc-import-day`, `rc-import-end` transaction. The begin row identifies the
+source and count. The end checksum is FNV-1a seeded with the source byte then
+updated with each complete body row including LF. Unlike rc-baseline, the
+import adds to existing totals. Original JSONL bytes, owner and sync cursor
+remain intact. The committed block is the permanent one-source receipt.
+A legacy baseline with unknown import provenance blocks a new import rather
+than risking double counting. Source files are not modified. CrossInk 2.0 only: global v4 and book v7 device-qualified CRC-protected slots
+are selected by newest valid sequence. Multiple device families are refused
+rather than combined. Global monthly daily-reading slots and recorded
+time-of-day buckets are imported; book records without a resolvable EPUB
+path and individual dated book sessions cannot be reconstructed reliably.
+vCodex dated totals are preserved within the supported history window,
+with no invented hourly buckets or page turns.
+The firmware verifies the complete replacement before publication and rolls
+back an interrupted rename before readers or upload services start. Imported
+cumulative totals use the existing reader-history upload protocol.
+
+### Reader replacement
+Source mode 3 probes a hardware mismatch without exposing the ID. Mode 4 returns the source descriptor with foreign flag (bit 1); mode 5 returns the prior physical reader ID for a consented transfer under the history_identity grant. Mode 6 appends an rc-history-transfer record after a matching server acknowledgment, retaining the original history ID and bytes. Mode 7 binds a previously unowned foreign source to its original reader. Transfer before recording sessions on the replacement: mixed-source logs without a transfer boundary remain protected from upload. The v3 transfer protocol requires the updated server. Older firmware does not understand transfer records.

@@ -130,19 +130,39 @@ struct FakeHalStorage {
   bool rename(const char* oldPath, const char* newPath) {
     if (failRenameTo == newPath) return false;
     auto item = files.find(oldPath);
-    if (item == files.end()) return false;
-    files[newPath] = item->second;
-    files.erase(item);
+    if (item != files.end()) {
+      files[newPath] = item->second;
+      files.erase(item);
+      return true;
+    }
+    if (!directories.count(oldPath) || exists(newPath)) return false;
+    const std::string prefix = std::string(oldPath) + "/";
+    std::map<std::string, std::string> movedFiles;
+    std::set<std::string> movedDirs;
+    for (auto it = files.begin(); it != files.end();) {
+      if (it->first.starts_with(prefix)) {
+        movedFiles.emplace(std::string(newPath) + it->first.substr(prefix.size() - 1), it->second);
+        it = files.erase(it);
+      } else ++it;
+    }
+    for (auto it = directories.begin(); it != directories.end();) {
+      if (*it == oldPath || it->starts_with(prefix)) {
+        movedDirs.emplace(std::string(newPath) + it->substr(std::strlen(oldPath)));
+        it = directories.erase(it);
+      } else ++it;
+    }
+    files.insert(movedFiles.begin(), movedFiles.end());
+    directories.insert(movedDirs.begin(), movedDirs.end());
     return true;
   }
 };
 
 inline HalFile HalFile::openNextFile() {
   if (!directory || !opened) return {};
-  const std::string prefix = path + "/";
+  const std::string prefix = path == "/" ? "/" : path + "/";
   std::string next;
   auto consider = [&](const std::string& name) {
-    if (!name.starts_with(prefix)) return;
+    if (name == path || !name.starts_with(prefix)) return;
     const auto child = name.substr(0, name.find('/', prefix.size()));
     if (child > lastChild && (next.empty() || child < next)) next = child;
   };

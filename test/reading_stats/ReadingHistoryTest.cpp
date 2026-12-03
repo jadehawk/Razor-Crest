@@ -579,6 +579,7 @@ void sourceProvenance() {
   assert(owned.starts_with(initial) && owned.find("rc-history-owner") != std::string::npos);
   load();
   assert(readSourceIdentity(p, 0, identity, sizeof(identity)) == 40 && identity[4] == 1);
+  assert(readSourceIdentity(p, 3, nullptr, 0) == 0);
   assert(p.summary()->overall.sessions == 1);
   const auto hash = p.verifiedSourceHash();
   const auto id = p.summary()->sourceId;
@@ -606,7 +607,23 @@ void sourceProvenance() {
   Storage.files[LOG].replace(macAt, 12, "b0b1b2b3b4b5");
   load();
   assert(readSourceIdentity(p, 0, identity, sizeof(identity)) == DSN_ERR_DENIED);
+  assert(readSourceIdentity(p, 3, nullptr, 0) == 1);
   assert(readSourceIdentity(p, 1, nullptr, 0) < 0);
+  const auto foreignHistory=Storage.files[LOG];
+  assert(readSourceIdentity(p,4,identity,sizeof(identity))==40 && identity[4]==3);
+  uint8_t previous[23]{};
+  assert(readSourceIdentity(p,5,previous,sizeof(previous))==23);
+  assert(!memcmp(previous,"crosspoint-b0b1b2b3b4b5",23));
+  assert(readSourceIdentity(p,6,nullptr,0)==0);
+  assert(Storage.files[LOG].starts_with(foreignHistory));
+  load();
+  assert(!p.summary()->sourceConflict && p.summary()->sourceId==id && p.summary()->overall.sessions==1);
+  assert(readSourceIdentity(p,0,identity,sizeof(identity))==40 && identity[4]==1);
+  Storage.files[LOG]+=tagged;
+  load();
+  assert(!p.summary()->sourceConflict && p.summary()->sourceId==id && p.summary()->overall.sessions==2);
+  load(foreignHistory.size());
+  assert(readSourceIdentity(p,4,identity,sizeof(identity))==40 && identity[4]==3);
   p.cancel();
   Storage.files.clear();
   // Migrated duration may be valid even when legacy session counts are zero.

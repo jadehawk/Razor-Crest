@@ -93,6 +93,16 @@ int main(int argc, char** argv) {
       localHistory.parse(R"({"permissions":{},"optional_permissions":{"history_identity":false}})", "/plugins/reader"));
   localHistory.authorize();
   assert(!localHistory.allowsHistoryIdentity());
+  DessenPermissions importer;
+  assert(importer.parse(R"({"permissions":{},"optional_permissions":{"history_import":true}})", "/plugins/reader"));
+  assert(!importer.allowsHistoryImport());
+  importer.authorize();
+  assert(importer.allowsHistoryImport());
+  assert(!importer.allows("/.crosspoint/reading_sessions.jsonl", Access::Write));
+  assert(importer.parse(R"({"permissions":{}})", "/plugins/reader"));
+  importer.authorize();
+  assert(!importer.allowsHistoryImport());
+  assert(!importer.parse(R"({"permissions":{},"optional_permissions":{"history_import":"true"}})", "/plugins/reader"));
   DessenPermissions sync;
   assert(sync.parse(R"({"permissions":{"network":{"origins":[],"handoff":true}},"optional_permissions":{"kosync_read":true}})", "/plugins/reader"));
   assert(!sync.allowsKosyncRead());

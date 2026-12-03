@@ -17,15 +17,23 @@ static uint64_t hashPath(const std::string& text) {
   return hash;
 }
 
+static constexpr char GLOBAL[] = "/.crosspoint/global_stats_crossink-a0a1a2a3a4a5.bin";
+static void sealSlot(std::string& bytes) {
+  const auto crc = readingstats::legacy::crossInkCrc(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()-4);
+  for (unsigned i=0;i<4;++i) bytes[bytes.size()-4+i] = char(crc >> (8*i));
+}
 static void addCrossInkBook(const std::string& path, uint32_t seconds, uint32_t turns) {
-  const auto cache = "/.crosspoint/epub_" + std::to_string(hashPath(path)) + "/stats_v5.bin";
-  std::string bytes(73, '\0');
-  bytes[0] = 5;
+  const auto dir = "/.crosspoint/epub_" + std::to_string(hashPath(path));
+  Storage.mkdir(dir.c_str());
+  const auto cache = dir + "/stats_v7_crossink-a0a1a2a3a4a5.bin";
+  std::string bytes(99, '\0');
+  bytes[0] = 7;
   bytes[1] = 2;
   for (int i = 0; i < 4; ++i) {
     bytes[3 + i] = static_cast<char>((seconds >> (i * 8)) & 0xff);
     bytes[7 + i] = static_cast<char>((turns >> (i * 8)) & 0xff);
   }
+  sealSlot(bytes);
   Storage.files[cache] = bytes;
   Storage.files[path] = "fake epub content";
 }
@@ -77,10 +85,12 @@ int main() {
 
   // Both legacy firmwares can carry overlapping history. Refuse importing
   // a second source into this native database without a reconciliation tool.
-  std::string otherGlobal(159, '\0');
-  otherGlobal[0] = 3;
+  Storage.mkdir("/.crosspoint");
+  std::string otherGlobal(183, '\0');
+  otherGlobal[0] = 4;
   otherGlobal[1] = 1;
-  Storage.files["/.crosspoint/global_stats.bin"] = otherGlobal;
+  sealSlot(otherGlobal);
+  Storage.files[GLOBAL] = otherGlobal;
   auto conflict = importSource(Source::CrossInk);
   assert(!conflict.success && conflict.otherSourceAlreadyImported);
   assert(loadGlobal(global) && global.totalSeconds() == 3661);
@@ -111,13 +121,15 @@ int main() {
   // against cached original paths without adding those totals globally again.
   Storage.files.clear();
   RECENT_BOOKS.entries.clear();
-  std::string cross(159, '\0');
-  cross[0] = 3;
+  Storage.mkdir("/.crosspoint");
+  std::string cross(183, '\0');
+  cross[0] = 4;
   cross[1] = 4;
   cross[5] = char(0x10);
   cross[6] = char(0x0e);
   cross[9] = 30;
-  Storage.files["/.crosspoint/global_stats.bin"] = cross;
+  sealSlot(cross);
+  Storage.files[GLOBAL] = cross;
   addCrossInkBook("/Books/a.epub", 1200, 11);
   addCrossInkBook("/Books/b.epub", 2400, 19);
   RECENT_BOOKS.entries.push_back({"/Books/a.epub", "Book A", "Author A"});

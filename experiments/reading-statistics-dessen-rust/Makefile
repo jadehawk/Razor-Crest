@@ -1,8 +1,8 @@
 # Standalone Rust Dessen application (never compiles firmware).
 DESSEN := ../../dessen
 RISCV ?= $(HOME)/.platformio/tools/toolchain-riscv32-esp/bin/riscv32-esp-elf-
-# Released guest allocation; keep the 1 KiB minimum tested stack margin.
-APP_MEM ?= 88064
+# Experimental batch-networking guest: smallest whole-KiB allocation passing the fixture stack guard.
+APP_MEM ?= 100352
 .PHONY: all test
 all: build/app.bin
 build/dessen_compact.rs: compact_sdk.py $(DESSEN)/sdk/dessen.rs

@@ -15,6 +15,7 @@ HEADER = SOURCE.with_suffix(".h")
 
 FAKES = r'''
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cstdint>
 #include <optional>
@@ -142,7 +143,34 @@ int main(){
   reset();
   { CrosspointServices s; WIFI_STORE.saved.clear();
     assert(s.startSavedWifi()==DSN_ERR_UNAVAILABLE && WiFi.attempts.empty()); }
-  std::cout<<"9 saved Wi-Fi regression scenarios passed\n";
+  reset();
+  { CrosspointServices s;
+    assert(!s.requestWifiPicker());
+    s.interactiveWifi_=true;
+    assert(s.requestWifiPicker() && s.takeWifiPickerRequest());
+    assert(!s.requestWifiPicker() && !s.takeWifiPickerRequest());
+    WiFi.state=WL_CONNECTED;
+    assert(!s.wifiPickerFinished(true) && s.done_ && s.result_==0); }
+  reset();
+  { CrosspointServices s; s.interactiveWifi_=true;
+    s.networkCancelled_=true;
+    assert(!s.requestWifiPicker() && !s.takeWifiPickerRequest()); }
+  reset();
+  { CrosspointServices s; s.interactiveWifi_=true;
+    assert(s.requestWifiPicker() && s.takeWifiPickerRequest());
+    assert(!s.wifiPickerFinished(false) && s.done_ && s.result_==DSN_ERR_IO); }
+#ifndef BOARD_HAS_PSRAM
+  reset();
+  { CrosspointServices s; s.interactiveWifi_=true; s.networkDetached_=true;
+    assert(s.requestWifiPicker() && s.takeWifiPickerRequest());
+    WiFi.state=WL_CONNECTED;
+    assert(s.wifiPickerFinished(true) && !s.done_ && s.radioOwned_ && !s.interactiveWifi_); }
+  reset();
+  { CrosspointServices s; s.interactiveWifi_=true; s.networkDetached_=true;
+    assert(s.requestWifiPicker() && s.takeWifiPickerRequest());
+    assert(!s.wifiPickerFinished(false) && s.done_ && !s.radioOwned_ && s.result_==DSN_ERR_IO); }
+#endif
+  std::cout<<"Saved Wi-Fi and interactive picker regression scenarios passed\n";
 }
 '''
 
@@ -152,12 +180,26 @@ def main():
     methods = src.split("// One nonblocking connection state machine", 1)[1]
     methods = "namespace {" + methods.split("namespace {", 1)[1].split("#ifndef BOARD_HAS_PSRAM", 1)[0]
     fields = hdr.split("  enum class WifiPhase", 1)[1].split("#ifndef BOARD_HAS_PSRAM", 1)[0]
-    declaration = "struct CrosspointServices {\n  enum class WifiPhase" + fields + "\n};\n"
+    declaration = "struct CrosspointServices {\n  enum class WifiPhase" + fields + r"""
+    std::atomic<bool> networkCancelled_{false};
+    bool done_=false,networkDetached_=false,radioOwned_=false;
+    int result_=0;
+    bool takeWifiPickerRequest();
+    bool wifiPickerFinished(bool connected);
+    void releaseNetworkRadio(){radioOwned_=false;}
+    void completeSuspendedNetwork(){releaseNetworkRadio();done_=true;}
+    void failNetwork(){result_=DSN_ERR_IO;done_=true;}
+    };
+    """
+    picker=src.split("bool CrosspointServices::requestWifiPicker()",1)[1].split("int CrosspointServices::kosyncAccount",1)[0]
+    methods += "bool CrosspointServices::requestWifiPicker()" + picker
     with tempfile.TemporaryDirectory() as tmp:
         cpp = Path(tmp) / "saved_wifi.cpp"
         exe = Path(tmp) / ("saved_wifi.exe" if os.name == "nt" else "saved_wifi")
         cpp.write_text(FAKES + declaration + methods + TESTS, encoding="utf-8")
         subprocess.run([os.environ.get("CXX", "g++"), "-std=c++17", "-O0", str(cpp), "-o", str(exe)], check=True)
+        subprocess.run([str(exe)], check=True)
+        subprocess.run([os.environ.get("CXX", "g++"), "-std=c++17", "-O0", "-DBOARD_HAS_PSRAM", str(cpp), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
 
 if __name__ == "__main__":

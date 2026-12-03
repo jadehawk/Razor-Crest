@@ -91,7 +91,8 @@ impl Ui {
         for i in 0..6u8{
             if i==1 && !paired{continue;}
             let (x,y,w,h)=self.sleep_option(i);
-            dsn_stroke(x,y,w,h,BLACK,if selected==i{2}else{1},7,15);
+            if !self.touch&&selected==i{dsn_fill_round(x,y,w,h,LIGHT,7,15);}
+            dsn_stroke(x,y,w,h,BLACK,if self.touch&&selected==i{2}else{1},7,15);
             text(x+4,y+(h-self.ls)/2,w-8,self.ls,sleep_label(i),SMALL,CENTER,BOLD);
         }
     }

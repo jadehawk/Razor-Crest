@@ -23,6 +23,9 @@
 
 #include "MappedInputManager.h"
 #include "activities/util/KeyboardEntryActivity.h"
+#include "activities/network/WifiSelectionActivity.h"
+#include "StatsImportActivity.h"
+#include "util/ReadingHistoryMigration.h"
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
 
@@ -531,6 +534,33 @@ void DessenAppActivity::openKeyboard() {
   });
 }
 
+void DessenAppActivity::openWifiPicker() {
+  // The worker is finished and has not transmitted the request. On C3
+  // the encrypted guest continuation is already on SD, with RAM released.
+  auto complete = [this](bool connected) {
+    RenderLock lock;
+    if (services->wifiPickerFinished(connected)) {
+      if (startNetworkWork()) return;
+    }
+#ifndef BOARD_HAS_PSRAM
+    if (suspended && !resumeNetwork()) {
+      lock.unlock();
+      leaveApp();
+      return;
+    }
+#endif
+    requestUpdate();
+  };
+  auto picker = makeUniqueNoThrow<WifiSelectionActivity>(renderer, mappedInput, false);
+  if (!picker) {
+    complete(false);
+    return;
+  }
+  startActivityForResult(std::move(picker), [complete](const ActivityResult& result) {
+    complete(!result.isCancelled && std::holds_alternative<WifiResult>(result.data));
+  });
+}
+
 void DessenAppActivity::loop() {
   if (!services || !services->permissions().ready()) return;
   if (mappedInput.wasLongPressed(MappedInputManager::Button::Back, FORCE_QUIT_HOLD_MS)) {
@@ -550,6 +580,10 @@ void DessenAppActivity::loop() {
     networkTask = nullptr;
     if (leaveAfterNetwork) {
       leaveApp();
+      return;
+    }
+    if (services->takeWifiPickerRequest()) {
+      openWifiPicker();
       return;
     }
     RenderLock lock;
@@ -736,6 +770,15 @@ void DessenAppActivity::loop() {
   }
 
   if (state == dessen::State::Exited || state == dessen::State::Faulted) {
+    if (state == dessen::State::Exited && host.exitCode() == DSN_STATS_IMPORT_EXIT && services &&
+        services->permissions().allowsHistoryImport()) {
+      auto importer = makeUniqueNoThrow<StatsImportActivity>(renderer, mappedInput, appPath);
+      if (importer) {
+        // Replacing the activity releases guest memory before native import.
+        activityManager.replaceActivity(std::move(importer));
+        return;
+      }
+    }
     if (state == dessen::State::Faulted) {
       LOG_ERR("DSN", "App fault at 0x%08x (pc 0x%08x): %s", static_cast<unsigned>(host.vm().fault_addr),
               static_cast<unsigned>(host.vm().pc), appPath.c_str());

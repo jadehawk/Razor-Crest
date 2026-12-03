@@ -6,7 +6,9 @@ const HISTORY_STATE: &[u8] = b"/history-upload-v1";
 const HISTORY_OK: &[u8] = b"Reading history uploaded";
 const HISTORY_ALREADY_UPLOADED: &[u8] = b"No new reading history to upload";
 const HISTORY_ERROR: &[u8] = b"History upload failed. Retry safely.";
+const HISTORY_NEW_LIFETIME: &[u8] = b"New history needs confirmation.";
 const HISTORY_FOREIGN: &[u8] = b"History belongs to another reader.";
+const HISTORY_TRANSFER: &[u8] = b"Transfer reading history?";
 const HISTORY_INVALID: &[u8] = b"Invalid or changed reading history.";
 const HISTORY_MEMORY: &[u8] = b"Not enough memory to prepare history. Retry.";
 const HISTORY_IO: &[u8] = b"Cannot read or save history. Check SD card.";
@@ -17,16 +19,30 @@ fn history_native_error(code:i32)->&'static [u8] {
         -6 => HISTORY_MEMORY,
         -5 => HISTORY_FOREIGN,
         -2 => HISTORY_IO,
+        -8 => b"History migration needs recovery. Data retained.",
         -4 => b"History service unavailable.",
         1 => b"No reading history.",
         -7 => b"History network failed. Retry.",
         401 => b"Pairing revoked or expired. Pair again.",
         403 => b"Server denied reader history access.",
         400 => b"Server rejected history payload.",
-        409 => b"Server history checkpoint conflict.",
+        409 => b"History conflict. Existing server data retained.",
+        1409 => HISTORY_NEW_LIFETIME,
+        1410 => b"History belongs to another reader.",
+        1411 => b"Legacy server stats need reconciliation.",
         429 => b"Server busy. Retry history upload.",
         500..=599 => HISTORY_ERROR,
         _ => HISTORY_INVALID,
+    }
+}
+#[inline(never)]
+fn history_http_error(status:i32,body:&[u8])->i32 {
+    if status!=409{return status;}
+    match json_string(body,b"code"){
+        Some(b"new_history_confirmation_required")=>1409,
+        Some(b"foreign_history")=>1410,
+        Some(b"legacy_history")=>1411,
+        _=>409
     }
 }
 const HASH_INIT: u64 = 14695981039346656037;
@@ -103,18 +119,20 @@ impl HistoryCursor {
 }
 
 #[derive(Clone, Copy)]
-struct HistorySource { id:[u8;16], bytes:u64, hash:u64, owned:bool }
+struct HistorySource { id:[u8;16], bytes:u64, hash:u64, owned:bool, foreign:bool }
 fn history_source() -> HistoryResult<HistorySource> {
     let mut b=[0u8;40];
-    let result=dsn_reading_stats_read(7,0,&mut b);
+    let rc=dsn_reading_stats_read(7,4,&mut b);
+    let result=if rc==-1 || rc==-4{dsn_reading_stats_read(7,0,&mut b)}else{rc};
     if result!=40 {return Err(result);}
-    if le32(&b,0)!=1 || le32(&b,4)>1 {return Err(-1);}
+    if le32(&b,0)!=1 || le32(&b,4)>3 {return Err(-1);}
     let id=b[8..24].try_into().map_err(|_|-1)?;
-    let owned=le32(&b,4)==1;
+    let owned=le32(&b,4)&1!=0;
+    let foreign=le32(&b,4)&2!=0;
     if owned==(id==[0;16]) {return Err(-1);}
     let bytes=hist_u64(&b,24);
     if bytes>u32::MAX as u64 {return Err(-1);}
-    Ok(HistorySource{id,bytes,hash:hist_u64(&b,32),owned})
+    Ok(HistorySource{id,bytes,hash:hist_u64(&b,32),owned,foreign})
 }
 #[inline(never)]
 fn history_query(prefix: u64, doc: &[u8]) -> HistoryResult<HistorySource> {
@@ -195,8 +213,11 @@ fn history_metadata(w:&mut HistoryJson, record:&[u8], doc:&[u8]) {
         if key==b"series" {have_series=true;}
     }
 }
-fn history_ack(payload:&[u8], id:&[u8], work:&[u8], target:u64)->bool {
-    if session_num(payload,b"v")!=Some(2) || session_string(payload,b"history_id")!=Some(id){return false;}
+fn history_ack(payload:&[u8], id:&[u8], work:&[u8], target:u64,origin:&[u8],final_request:bool)->bool {
+    let transfer=!origin.is_empty();
+    if session_num(payload,b"v")!=Some(if transfer{3}else{2}) || session_string(payload,b"history_id")!=Some(id){return false;}
+    if transfer && (session_string(payload,b"transfer_from")!=Some(origin) ||
+        !session_field(payload,b"transfer_complete").map_or(false,|v|v.starts_with(if final_request{b"true"}else{b"false"}))){return false;}
     let Some(device)=session_string(payload,b"device_id") else{return false;};
     if device.len()!=23 || !device.starts_with(b"crosspoint-") ||
         !device[11..].iter().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return false;}
@@ -237,8 +258,8 @@ fn history_put(pairing:&Pairing, buffer:&mut [u8], used:usize,head:&mut [u8],pro
     let size=received as usize;
     let status=u16::from_be_bytes([buffer[0],buffer[1]]) as i32;
     let headers=u16::from_be_bytes([buffer[2],buffer[3]]) as usize;
-    if status!=200{return Err(status);}
     if size>buffer.len()-4 || headers>buffer.len()-4-size{return Err(-1);}
+    if status!=200{return Err(history_http_error(status,&buffer[4+headers..4+headers+size]));}
     move_response(buffer,4+headers,size);
     Ok(size)
 }
@@ -303,44 +324,95 @@ fn history_build_item(c:&mut HistoryCursor,doc:&[u8],offset:u32,
 }
 
 #[inline(never)]
-fn history_refresh_only(pairing:&Pairing,server:&mut ServerOverall,body:&mut [u8],refreshed:&mut Option<bool>,progress:&mut NetworkProgress)->&'static [u8]{
+fn history_refresh_only()->&'static [u8]{
     let _=dsn_reading_stats_read(4,0,&mut []);
-    *refreshed=Some(server.fetch(pairing,body,progress));
     HISTORY_ALREADY_UPLOADED
 }
 
 #[inline(never)]
-fn upload_history(pairing:&Pairing,server:&mut ServerOverall,body:&mut [u8],scratch:&mut [u8],
-                  refreshed:&mut Option<bool>,owner:&mut [u8;16],progress:&mut NetworkProgress)->&'static [u8] {
+fn history_put_batch(pairing:&Pairing,home:&mut Home,body_len:usize,
+                     progress:&mut NetworkProgress)->HistoryResult<(usize,bool,bool)>{
+    if !progress.connect(){return Err(-7);}
+    // Preserve the first 280 shelf bytes containing the upload work list.
+    const RECEIPT_SPACE:usize=HOME_REC_BYTES-280;
+    let scratch=&mut home.network_scratch()[280..];
+    let cap=RECEIPT_SPACE+8+CALENDAR_RESPONSE_CAP;
+    let used=calendar_batch(pairing,HISTORY_PUT,RECEIPT_SPACE,body_len,HOME_COVER_BYTES,scratch,cap);
+    let Some((first,second))=batch_pair(scratch,used) else{return Err(-7);};
+    if first.code<0{return Err(-7);}
+    if first.status!=200{return Err(history_http_error(first.status as i32,&scratch[first.start..first.end]));}
+    let calendar_ok=calendar_record_ok(second,scratch);
+    if calendar_ok{
+        if first.code as usize>RECEIPT_SPACE{return Err(-1);}
+        scratch.copy_within(first.start..first.end,0);
+        scratch.copy_within(second.start..second.end,RECEIPT_SPACE);
+    }else{
+        scratch.copy_within(first.start..first.end,RECEIPT_SPACE);
+    }
+    Ok((first.code as usize,calendar_ok,second.code!=BATCH_NO_SPACE))
+}
+
+#[inline(never)]
+fn commit_history_transfer(cursor:&HistoryCursor)->bool{
+    match history_query(u64::MAX,b""){
+        Ok(s) if s.foreign && history_matches(s,cursor)=>dsn_reading_stats_read(7,6,&mut [])==0,
+        _=>false
+    }
+}
+#[inline(never)]
+fn upload_history(pairing:&Pairing,server:&mut ServerOverall,home:&mut Home,
+                  refreshed:&mut Option<bool>,calendar_attempted:&mut bool,owner:&mut [u8;16],approved_kind:u8,preview:&mut [u32;2],progress:&mut NetworkProgress)->&'static [u8] {
     *refreshed=None;
-    if !history_supported() || pairing.phase!=PairPhase::Paired || scratch.len()<793{return HISTORY_ERROR;}
+    *calendar_attempted=false;
+    if !history_supported() || pairing.phase!=PairPhase::Paired{return HISTORY_ERROR;}
     // Token rotation starts a safe cumulative replay. The server derives the
     // physical ID from the authenticated hardware header, without a probe.
     let account=hist_hash(&pairing.access_token);
         let mut source=match history_query(u64::MAX,b""){
         Ok(s)=>s,Err(1)=>{
-            return history_refresh_only(pairing,server,body,refreshed,progress);
+            return history_refresh_only();
         },Err(e)=>return history_native_error(e)
     };
+    let transfer=source.foreign;
+    if approved_kind!=0 && *owner!=source.id{return HISTORY_INVALID;}
+    if transfer && approved_kind!=3 {
+        let summary=&mut home.rec[..192];
+        if dsn_reading_stats_read(1,0,summary)!=192{return HISTORY_INVALID;}
+        preview[0]=hist_u64(summary,48).min(u32::MAX as u64) as u32;
+        preview[1]=hist_u64(summary,56).min(u32::MAX as u64) as u32;
+        *owner=source.id;
+        return HISTORY_TRANSFER;
+    }
+    if approved_kind==3 && !transfer{return HISTORY_INVALID;}
     if !source.owned {
-        let summary=&mut scratch[..192];
+        let summary=&mut home.rec[..192];
         if dsn_reading_stats_read(1,0,summary)!=192 || le32(summary,4)!=0 || hist_u64(summary,40)!=0{return HISTORY_INVALID;}
         if hist_u64(summary,56)==0 && hist_u64(summary,48)==0 {
-            return history_refresh_only(pairing,server,body,refreshed,progress);
+            return history_refresh_only();
         }
-        let rc=dsn_reading_stats_read(7,1,&mut []);
+        let rc=dsn_reading_stats_read(7,if transfer{7}else{1},&mut []);
         if rc!=0{return history_native_error(rc);}
         source=match history_query(u64::MAX,b""){Ok(s)=>s,Err(e)=>return history_native_error(e)};
     }
     if !source.owned{return HISTORY_INVALID;}
+    let mut previous_reader=[0u8;23];
+    let origin=if transfer {
+        if !source.foreign || dsn_reading_stats_read(7,5,&mut previous_reader)!=23{return HISTORY_INVALID;}
+        previous_reader.as_slice()
+    }else{b"".as_slice()};
     *owner=source.id;
     let Some(mut cursor)=HistoryCursor::load(account,source.id) else{return b"Invalid history upload cursor";};
+    // Replay the whole old history once. The server acknowledges the same ID
+    // without duplication, then commits the physical ownership change.
+    if transfer && (cursor.completed!=0 || cursor.target!=source.bytes) {
+        cursor=HistoryCursor::new(account,source.id);
+    }
     if cursor.target==0 {
         if cursor.completed>source.bytes{return HISTORY_INVALID;}
         if cursor.completed!=0 {
             if cursor.completed==source.bytes {
                 if cursor.completed_hash!=source.hash{return HISTORY_INVALID;}
-                return history_refresh_only(pairing,server,body,refreshed,progress);
+                return history_refresh_only();
             }
             let old=match history_query(cursor.completed,b""){Ok(s)=>s,Err(e)=>return history_native_error(e)};
             if !old.owned || old.id!=source.id || old.hash!=cursor.completed_hash || old.bytes!=cursor.completed{return HISTORY_INVALID;}
@@ -348,15 +420,18 @@ fn upload_history(pairing:&Pairing,server:&mut ServerOverall,body:&mut [u8],scra
         cursor.target=source.bytes;cursor.target_hash=source.hash;cursor.scope=0;cursor.day=0;
         if !cursor.save(){return HISTORY_ERROR;}
     }
-    let (work,scratch)=scratch.split_at_mut(280);
     let mut id=[0u8;32];hist_hex(&cursor.id,&mut id);
     // Preparation and receipt parsing never overlap in time.
     // Share the same bounded buffer for both.
     loop {
+        let body=&mut home.cover[..];
+        let (work,scratch)=home.rec.split_at_mut(280);
         let pinned=match history_query(cursor.target,b""){Ok(s)=>s,Err(e)=>return history_native_error(e)};
         if !history_matches(pinned,&cursor){return HISTORY_INVALID;}
         let summary=&mut scratch[..192];
         if dsn_reading_stats_read(1,0,summary)!=192 || le32(&summary,4)!=0 || hist_u64(&summary,40)!=0{return HISTORY_INVALID;}
+        preview[0]=hist_u64(summary,48).min(u32::MAX as u64) as u32;
+        preview[1]=hist_u64(summary,56).min(u32::MAX as u64) as u32;
         let books=le32(&summary,24);
         if books>1024 || cursor.scope>books+1{return HISTORY_INVALID;}
         // A small work list bounds stack usage; more scopes continue automatically.
@@ -379,7 +454,10 @@ fn upload_history(pairing:&Pairing,server:&mut ServerOverall,body:&mut [u8],scra
         }
         let mut candidate=cursor;
         let mut w=HistoryJson::new(body);
-        w.raw(b"{\"v\":2");w.quoted(b"history_id",&id);w.raw(b",\"items\":[");
+        w.raw(if transfer{b"{\"v\":3"}else{b"{\"v\":2"});w.quoted(b"history_id",&id);
+        if transfer{w.quoted(b"transfer_from",origin);}
+        if approved_kind==2{w.raw(b",\"new_lifetime\":true");}
+        w.raw(b",\"items\":[");
         let Some(mut used)=w.finish() else{return HISTORY_ERROR;};
         let mut sent=0;
         for entry in work[..count*40].chunks_exact(40){
@@ -390,8 +468,8 @@ fn upload_history(pairing:&Pairing,server:&mut ServerOverall,body:&mut [u8],scra
             }
             let mut item_cursor=candidate;
             let comma=usize::from(sent!=0);
-            if used+comma+2>=body.len(){break;}
-            let limit=body.len()-2;
+            let limit=body.len()-if transfer{32}else{2};
+            if used+comma>=limit{break;}
             let key=if scope==0{b"".as_slice()}else{&doc[..]};
             let n=match history_build_item(&mut item_cursor,key,offset,&mut body[used+comma..limit],scratch){
                 Ok(n)=>n,Err(e)=>return history_native_error(e)
@@ -401,23 +479,38 @@ fn upload_history(pairing:&Pairing,server:&mut ServerOverall,body:&mut [u8],scra
             used+=comma+n;sent+=1;candidate=item_cursor;
             if candidate.day!=0{break;}
         }
+        let final_request=next>books && sent==count && (count==0 || candidate.scope>le32(work,(count-1)*40));
         if sent!=0 {
-            body[used..used+2].copy_from_slice(b"]}");
+            let suffix:&[u8]=if transfer && final_request{b"],\"transfer_complete\":true}"}else{b"]}"};
+            body[used..used+suffix.len()].copy_from_slice(suffix);used+=suffix.len();
             let _=dsn_reading_stats_read(4,0,&mut []);
-            let size=match history_put(pairing,body,used+2,scratch,progress){Ok(n)=>n,Err(e)=>return history_native_error(e)};
-            if !history_ack(&body[..size],&id,&work[..sent*40],cursor.target){return HISTORY_ERROR;}
-            if !candidate.save(){return HISTORY_ERROR;}
-            cursor=candidate;
-            *refreshed=Some(server.accept_overview(body,size));
+            if final_request && batch_supported(){
+                let (size,calendar_ok,attempted)=match history_put_batch(pairing,home,used,progress){Ok(v)=>v,Err(e)=>return history_native_error(e)};
+                let (work,receipt)=home.rec.split_at_mut(280);
+                let receipt=if calendar_ok{receipt}else{&mut home.cover[..]};
+                if !history_ack(&receipt[..size],&id,&work[..sent*40],cursor.target,origin,final_request){return HISTORY_ERROR;}
+                if transfer && final_request {
+                    if !commit_history_transfer(&cursor){return HISTORY_IO;}
+                }else if !candidate.save(){return HISTORY_ERROR;}
+                cursor=candidate;
+                *refreshed=Some(server.accept_overview(receipt,size));
+                if *refreshed==Some(true) && calendar_ok{server.store_calendar(pairing,&mut home.cover);}
+                *calendar_attempted=attempted;
+            }else{
+                let size=match history_put(pairing,body,used,scratch,progress){Ok(n)=>n,Err(e)=>return history_native_error(e)};
+                if !history_ack(&body[..size],&id,&work[..sent*40],cursor.target,origin,final_request){return HISTORY_ERROR;}
+                if transfer && final_request {
+                    if !commit_history_transfer(&cursor){return HISTORY_IO;}
+                }else if !candidate.save(){return HISTORY_ERROR;}
+                cursor=candidate;
+                *refreshed=Some(server.accept_overview(body,size));
+            }
         } else if count!=0 {return HISTORY_ERROR;}
-        if next>books && sent==count && (count==0 || cursor.scope>le32(work,(count-1)*40)){
+        if final_request{
             cursor.completed=cursor.target;cursor.completed_hash=cursor.target_hash;
             cursor.target=0;cursor.target_hash=0;cursor.scope=0;cursor.day=0;
             if !cursor.save(){return HISTORY_ERROR;}
-            if refreshed.is_none(){
-                let _=dsn_reading_stats_read(4,0,&mut []);
-                *refreshed=Some(server.fetch(pairing,body,progress));
-            }
+            if refreshed.is_none(){let _=dsn_reading_stats_read(4,0,&mut []);}
             return HISTORY_OK;
         }
     }

@@ -7,11 +7,26 @@
 #include <cstdio>
 
 #include "components/UITheme.h"
+#include "util/ReadingHistoryImport.h"
+#include "sync/SyncEngine.h"
+#if CROSSPOINT_DESSEN_APPS
+#include "DessenAppActivity.h"
+#endif
 
 namespace fui = freeink::ui;
 
-StatsImportActivity::StatsImportActivity(GfxRenderer& renderer, MappedInputManager& input)
-    : UiListActivity("StatsImport", renderer, input) {}
+StatsImportActivity::StatsImportActivity(GfxRenderer& renderer, MappedInputManager& input, std::string returnApp)
+    : UiListActivity("StatsImport", renderer, input), returnApp_(std::move(returnApp)) {}
+
+void StatsImportActivity::onBackButton() {
+#if CROSSPOINT_DESSEN_APPS
+  if (!returnApp_.empty()) {
+    activityManager.replaceActivity(std::make_unique<DessenAppActivity>(renderer, mappedInput, std::move(returnApp_)));
+    return;
+  }
+#endif
+  finish();
+}
 
 void StatsImportActivity::onEnter() {
   UiListActivity::onEnter();
@@ -25,7 +40,7 @@ void StatsImportActivity::onEnter() {
 }
 
 void StatsImportActivity::refreshRows() {
-  labels_[0] = armed_ == 0 ? "Confirm CrossInk import?" : "CrossInk reading history";
+  labels_[0] = armed_ == 0 ? "Confirm CrossInk import?" : "CrossInk 2.0 reading history";
   labels_[1] = armed_ == 1 ? "Confirm vCodex import?" : "vCodex reading history";
   for (int i = 0; i < 2; ++i) {
     const auto& preview = previews_[i];
@@ -64,14 +79,17 @@ void StatsImportActivity::activateIndex(const int index) {
   } else if (armed_ != index) {
     armed_ = index;
     status_ =
-        "Import will add historical reading statistics to the native BIN database. Select the same source again to "
-        "confirm, or press Back to cancel.";
+        "Only import history not already included in your statistics. This adds historical totals to the native "
+        "reading history. Select the same source again to confirm, or press Back to cancel.";
   } else {
     // Never import automatically on page entry. The second action is a
     // deliberate confirmation for a potentially long SD-card migration.
     armed_ = -1;
     HalPowerManager::Lock keepDeviceAwake;
-    const auto result = readingstats::legacy::importSource(source);
+    status_ = "Validating and importing reading history. Please wait.";
+    refreshRows();
+    requestUpdateAndWait();
+    const auto result = readingHistory::importLegacyHistory(source, syncEngine::documentId);
     char message[224];
     if (result.success)
       snprintf(message, sizeof(message),
@@ -79,7 +97,7 @@ void StatsImportActivity::activateIndex(const int index) {
                static_cast<unsigned long>(result.imported), static_cast<unsigned long>(result.alreadyImported));
     else if (result.otherSourceAlreadyImported)
       snprintf(message, sizeof(message),
-               "Another legacy source was already imported. This source was blocked to prevent possible "
+               "History may already include a legacy import. Import blocked to prevent "
                "double-counting of reading history.");
     else
       snprintf(message, sizeof(message),

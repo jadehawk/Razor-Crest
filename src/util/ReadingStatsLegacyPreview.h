@@ -16,7 +16,11 @@ struct Preview {
   bool truncated = false;
   uint32_t books = 0;
   Counters totals{};
+  std::string crossInkOrigin; // one unambiguous local device family
+  uint32_t periods[4]{};
 };
+// Read only the newest valid CrossInk 2.0 slot; never mutate either slot.
+bool readCrossInkSlots(const std::string& path, bool global, Counters& totals, uint32_t* periods = nullptr);
 
 // Bounded, read-only discovery. Never modifies legacy or native statistics.
 // vCodex is streamed a book at a time rather than deserializing all books

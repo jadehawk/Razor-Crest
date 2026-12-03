@@ -1,6 +1,8 @@
 #if CROSSPOINT_DESSEN_APPS
 #include "CrosspointServices.h"
 
+#include <freeink/DessenNetBatch.h>
+
 #include <Bitmap.h>
 #include <BookKey.h>
 #include <Crypto.h>  // freeink::content::Crypto, RsaKeyPairDer
@@ -289,7 +291,7 @@ bool CrosspointServices::randomBytes(uint8_t* out, uint32_t n) {
   return true;
 }
 
-// Per-app device id = hex(sha256(deviceSecret || appName)) Ã¢â‚¬” matches the web
+// Per-app device id = hex(sha256(deviceSecret || appName)) ÃƒÂ¢Ã¢â€šÂ¬â€ matches the web
 // status route, and is unlinkable across apps.
 int CrosspointServices::deviceId(char* out, uint32_t cap) {
   uint8_t secret[32];
@@ -565,9 +567,9 @@ int CrosspointServices::recentShelf(uint32_t first, uint32_t count, char* out, u
 }
 
 int CrosspointServices::readingStatsStart(const uint8_t* book, uint32_t length, uint32_t anchorDay) {
-  if (!readingHistory::migrationReady()) return DSN_ERR_IO;
   if (!permissions_.allows("/.crosspoint/reading_sessions.jsonl", DessenPermissions::Access::Read))
     return DSN_ERR_DENIED;
+  if (!readingHistory::migrationReady()) return DSN_STATS_MIGRATION_REQUIRED;
   if (pending_ != Op::None || length > DSN_BOOK_PATH_MAX || (length && (!book || memchr(book, 0, length))) ||
       anchorDay > 47482)  // last supported local day, including UTC offset
     return DSN_ERR_INVALID;
@@ -707,6 +709,12 @@ int CrosspointServices::readingStatsRead(uint32_t kind, uint32_t first, uint8_t*
   if (!permissions_.allows("/.crosspoint/reading_sessions.jsonl", DessenPermissions::Access::Read))
     return DSN_ERR_DENIED;
   if (kind == DSN_STATS_CAPABILITY) return first ? DSN_ERR_INVALID : DSN_STATS_VERSION;
+  if (kind == DSN_STATS_IMPORT_UI) {
+    if (!permissions_.allowsHistoryImport()) return DSN_ERR_DENIED;
+    if (first || cap) return DSN_ERR_INVALID;
+    // Native UI capability; the import screen reports source presence.
+    return 1;
+  }
   if (kind == 9 && first == 0 && cap == 0) return 1;
   if (kind == DSN_STATS_RELEASE) {
     if (first || pending_ != Op::None) return DSN_ERR_INVALID;
@@ -718,7 +726,7 @@ int CrosspointServices::readingStatsRead(uint32_t kind, uint32_t first, uint8_t*
   if (kind == 7) {
     if (!permissions_.allowsHistoryIdentity() || pending_ != Op::None) return DSN_ERR_DENIED;
     const int result = readingHistory::readSourceIdentity(readingStats_->provider, first, out, cap);
-    if (first == 1 && result == 0) readingStats_.reset();
+    if ((first == 1 || first == 6 || first == 7) && result == 0) readingStats_.reset();
     return result;
   }
   if (kind == 9) return dessenReadingStats::readDetailedBook(readingStats_->provider, first, out, cap);
@@ -876,7 +884,7 @@ static int packCachedBookCover(const std::string& thumb, uint32_t height, uint8_
 
 // A book's cover as a dithered 1-bit bitmap scaled to `height`: writes
 // {u16 w, u16 h} then the packed MSB-first rows (the dsn_bitmap BW format).
-// Generates and caches the thumbnail on first use (the slow part Ã¢â‚¬” decoding the
+// Generates and caches the thumbnail on first use (the slow part ÃƒÂ¢Ã¢â€šÂ¬â€ decoding the
 // cover image), so apps request one per redraw. A book with no usable cover
 // gets the same lightweight placeholder on every device. C3 only reads cached thumbnails.
 int CrosspointServices::bookCover(const char* path, uint32_t height, uint8_t* out, uint32_t cap) {
@@ -1004,7 +1012,7 @@ int CrosspointServices::rsaDecrypt(int flags, const uint8_t* priv, uint32_t pn, 
 int CrosspointServices::rsaSign(int algo, const uint8_t* priv, uint32_t pn, const uint8_t* digest, uint32_t dn,
                                 uint8_t* out, uint32_t cap) {
   // The firmware primitive signs a 20-byte (SHA-1) digest, PKCS#1 v1.5, no
-  // DigestInfo, into a 128-byte (1024-bit) signature Ã¢â‚¬” exactly the one case the
+  // DigestInfo, into a 128-byte (1024-bit) signature ÃƒÂ¢Ã¢â€šÂ¬â€ exactly the one case the
   // first consumer needs. Other hash/DigestInfo combinations are not provided.
   if ((algo & 0x7f) != DSN_HASH_SHA1 || !(algo & DSN_SIGN_NODIGESTINFO)) return DSN_ERR_INVALID;
   if (dn != 20 || cap < 128) return DSN_ERR_TOO_BIG;
@@ -1044,7 +1052,7 @@ int CrosspointServices::battery() {
   // Second byte: power state, from the same external-power signal the status bar
   // uses (board-aware: USB-detect pin, charger IC, or charging state). Some
   // boards read "not connected" at charge termination, so a full battery there
-  // reports BATTERY Ã¢â‚¬” matching the status bar, which drops its bolt the same way.
+  // reports BATTERY ÃƒÂ¢Ã¢â€šÂ¬â€ matching the status bar, which drops its bolt the same way.
   uint8_t state;
   if (!gpio.isUsbConnected())
     state = DSN_PWR_BATTERY;
@@ -1108,6 +1116,7 @@ int CrosspointServices::qrBitmap(const char* link, uint32_t length, uint8_t* out
 
 // ---- async: queue on the render task, execute on the loop task ----
 int CrosspointServices::wifiConnectStart() {
+  interactiveWifi_ = false;
   if (!permissions_.allowsNetwork()) return DSN_ERR_UNAVAILABLE;
   readingStats_.reset();
 #ifndef BOARD_HAS_PSRAM
@@ -1119,6 +1128,46 @@ int CrosspointServices::wifiConnectStart() {
   pending_ = Op::WifiStart;
   done_ = false;
   return dessen::kPending;
+}
+
+int CrosspointServices::wifiConnectInteractiveStart() {
+  const int rc = wifiConnectStart();
+  interactiveWifi_ = rc >= 0 || rc == dessen::kPending;
+  return rc;
+}
+
+bool CrosspointServices::requestWifiPicker() {
+  if (!interactiveWifi_ || networkCancelled_.load(std::memory_order_relaxed)) return false;
+  interactiveWifi_ = false;  // One picker per foreground operation, never a loop.
+  wifiPickerRequested_ = true;
+  finishSavedWifi(false);
+#ifndef BOARD_HAS_PSRAM
+  releaseNetworkRadio();
+#endif
+  LOG_INF("DSN", "Opening native Wi-Fi selection");
+  return true;
+}
+
+bool CrosspointServices::takeWifiPickerRequest() {
+  const bool requested = wifiPickerRequested_;
+  wifiPickerRequested_ = false;
+  return requested;
+}
+
+bool CrosspointServices::wifiPickerFinished(bool connected) {
+  connected = connected && WiFi.status() == WL_CONNECTED;
+#ifndef BOARD_HAS_PSRAM
+  if (networkDetached_) {
+    radioOwned_ = true;
+    if (connected) return true;  // HTTP has not started; continue original request.
+    failNetwork();
+    completeSuspendedNetwork();
+    return false;
+  }
+#endif
+  result_ = connected ? 0 : DSN_ERR_IO;
+  done_ = true;
+  return false;
 }
 
 int CrosspointServices::kosyncAccount(uint8_t* out, uint32_t cap) {
@@ -1170,6 +1219,31 @@ int CrosspointServices::netStart(const char* head, const uint8_t* body, uint32_t
   bodySize_ = bn;
   out_ = resp;
   outCap_ = cap;
+  return dessen::kPending;
+}
+
+int CrosspointServices::netBatchStart(const uint8_t* plan, uint32_t planLen, const uint8_t* body,
+                                      uint32_t bodyLen, uint8_t* responses, uint32_t responseCap) {
+  if (!permissions_.allowsNetwork()) return DSN_ERR_DENIED;
+  // Empty buffers probe support without starting Wi-Fi or performing I/O.
+  if (!planLen && !bodyLen && !responseCap) return 1;
+  dessen::netbatch::Plan batch;
+  if (!batch.parse(plan, planLen, bodyLen, responseCap) || (bodyLen && !body)) return DSN_ERR_INVALID;
+  // Validate every request before scheduling any network side effect.
+  for (uint32_t i = 0; i < batch.count; ++i) {
+    const auto& entry = batch.entries[i];
+    const int valid = executeNet(entry.head, nullptr, entry.bodySize, nullptr, entry.responseCap, false, true);
+    if (valid < 0) return valid;
+  }
+  readingStats_.reset();
+  networkCancelled_.store(false, std::memory_order_relaxed);
+  pending_ = Op::NetBatch;
+  done_ = false;
+  head_.assign(reinterpret_cast<const char*>(plan), planLen);
+  body_ = body;
+  bodySize_ = bodyLen;
+  out_ = responses;
+  outCap_ = batch.responseCap;
   return dessen::kPending;
 }
 
@@ -1263,7 +1337,10 @@ bool CrosspointServices::beginSavedWifi(const std::string& ssid) {
 int CrosspointServices::startSavedWifi() {
   if (WiFi.status() == WL_CONNECTED) return 0;
   WIFI_STORE.loadFromFile();
-  if (!WIFI_STORE.getCredentialCount()) return DSN_ERR_UNAVAILABLE;
+  if (!WIFI_STORE.getCredentialCount()) {
+    LOG_INF("DSN", "No saved Wi-Fi networks");
+    return DSN_ERR_UNAVAILABLE;
+  }
   auto last = WIFI_STORE.getLastConnectedSsid();
   if (last.empty() || !WIFI_STORE.hasSavedCredential(last)) {
     const auto first = WIFI_STORE.getSsidAt(0);
@@ -1365,7 +1442,7 @@ int CrosspointServices::pollSavedWifi() {
 #ifndef BOARD_HAS_PSRAM
 bool CrosspointServices::detachNetworkBuffers(const uint8_t* base, uint32_t size) {
   if (!permissions_.allowsHandoff() || !needsNetworkHeap() || networkDetached_ || !base) return false;
-  if (pending_ == Op::Net) {
+  if (pending_ == Op::Net || pending_ == Op::NetBatch) {
     // All guest ranges were validated by the dispatch. Check again before rebasing.
     auto valid = [base, size](const uint8_t* ptr, uint32_t len) {
       const uintptr_t start = reinterpret_cast<uintptr_t>(base);
@@ -1388,7 +1465,7 @@ bool CrosspointServices::detachNetworkBuffers(const uint8_t* base, uint32_t size
 
 void CrosspointServices::restoreNetworkBuffers(uint8_t* base) {
   if (!networkDetached_) return;
-  if (pending_ == Op::Net) {
+  if (pending_ == Op::Net || pending_ == Op::NetBatch) {
     out_ = base + outOffset_;
     if (detachedResponseSize_) memcpy(out_, detachedResponse_.get(), detachedResponseSize_);
     body_ = nullptr;
@@ -1402,13 +1479,15 @@ void CrosspointServices::restoreNetworkBuffers(uint8_t* base) {
 // Pointer-free, bounded request record. It is encrypted by the activity before storage.
 bool CrosspointServices::exportNetworkRequest(std::unique_ptr<uint8_t[]>& data, uint32_t& size) const {
   if (!networkDetached_ || !permissions_.allowsHandoff()) return false;
-  const bool net = pending_ == Op::Net;
+  const bool batch = pending_ == Op::NetBatch;
+  const bool net = pending_ == Op::Net || batch;
   if (!net && pending_ != Op::Fetch) return false;
   const auto& first = net ? head_ : url_;
-  const bool configuredSync = net && std::string_view(first).starts_with(dessenKosync::PREFIX);
+  const bool configuredSync = !batch && net && std::string_view(first).starts_with(dessenKosync::PREFIX);
   const uint32_t a = first.size(), b = configuredSync ? sizeof(kosyncScope_) : net ? bodySize_ : dest_.size();
   if (!a || a > 1024 || b > (net ? 8192u : 255u)) return false;
-  const uint32_t fields[] = {configuredSync ? 3u : net ? 1u : 2u, a, b, net ? outOffset_ : 0u, net ? outCap_ : 0u};
+  const uint32_t fields[] = {(batch ? 4u : configuredSync ? 3u : net ? 1u : 2u) | (interactiveWifi_ ? 0x100u : 0u), a, b,
+                             net ? outOffset_ : 0u, net ? outCap_ : 0u};
   size = sizeof(fields) + a + b;
   data = makeUniqueNoThrow<uint8_t[]>(size);
   if (!data) return false;
@@ -1422,15 +1501,23 @@ bool CrosspointServices::importNetworkRequest(const uint8_t* data, uint32_t size
   uint32_t fields[5];
   if (!data || size < sizeof(fields) || size > MAX_NETWORK_REQUEST || !permissions_.allowsHandoff()) return false;
   memcpy(fields, data, sizeof(fields));
-  const uint32_t kind = fields[0], a = fields[1], b = fields[2], offset = fields[3], cap = fields[4];
-  if ((kind != 1 && kind != 2 && kind != 3) || !a || a > 1024 || b > (kind == 1 ? 8192u : 255u) || size != sizeof(fields) + a + b ||
-      memchr(data + sizeof(fields), 0, a))
+  const uint32_t kind = fields[0] & ~0x100u, a = fields[1], b = fields[2], offset = fields[3], cap = fields[4];
+  if (kind < 1 || kind > 4 || !a || a > 1024 || b > ((kind == 1 || kind == 4) ? 8192u : 255u) ||
+      size != sizeof(fields) + a + b || (kind != 4 && memchr(data + sizeof(fields), 0, a)))
     return false;
   const std::string first(reinterpret_cast<const char*>(data + sizeof(fields)), a);
   const uint8_t* second = data + sizeof(fields) + a;
-  if (kind == 1 || kind == 3) {
+  if (kind == 1 || kind == 3 || kind == 4) {
     if (cap < 4 || cap > 32768 || offset > guestSize || cap > guestSize - offset) return false;
-    if (kind == 3) {
+    if (kind == 4) {
+      if (b) {
+        detachedBody_ = makeUniqueNoThrow<uint8_t[]>(b);
+        if (!detachedBody_) return false;
+        memcpy(detachedBody_.get(), second, b);
+      }
+      if (netBatchStart(data + sizeof(fields), a, detachedBody_.get(), b, nullptr, cap) != dessen::kPending ||
+          outCap_ != cap) return false;
+    } else if (kind == 3) {
       uint8_t scope[8];
       if (b != sizeof(scope) || !std::string_view(first).starts_with(dessenKosync::PREFIX) ||
           (first == dessenKosync::ACCOUNT || first == dessenKosync::SERVER) || kosyncAccount(scope, sizeof(scope)) != 8 ||
@@ -1452,6 +1539,7 @@ bool CrosspointServices::importNetworkRequest(const uint8_t* data, uint32_t size
     const std::string dest(reinterpret_cast<const char*>(second), b);
     if (fetchStart(first.c_str(), dest.c_str()) != dessen::kPending) return false;
   }
+  interactiveWifi_ = (fields[0] & 0x100u) != 0;
   networkDetached_ = true;
   return true;
 }
@@ -1496,6 +1584,219 @@ int CrosspointServices::poll() {
   return result_;
 }
 
+int CrosspointServices::executeNet(std::string_view request, const uint8_t* body, uint32_t bodySize, uint8_t* out,
+                                   uint32_t cap, bool detachResponse, bool validateOnly) {
+#ifdef BOARD_HAS_PSRAM
+  (void)detachResponse;
+#endif
+  const size_t newline = request.find('\n');
+  const auto first = request.substr(0, newline);
+  const size_t space = first.find(' ');
+  if (space == std::string_view::npos) {
+    return DSN_ERR_INVALID;
+  }
+  const std::string method(first.substr(0, space));
+  auto url = first.substr(space + 1);
+  if (url.ends_with('\r')) url.remove_suffix(1);
+  if ((method != "GET" && method != "POST" && method != "PUT" && method != "DELETE") || url.empty() ||
+      std::any_of(url.begin(), url.end(), [](unsigned char c) { return c <= 32 || c == 127; })) {
+    return DSN_ERR_INVALID;
+  }
+  if (cap < 4) {
+    return DSN_ERR_TOO_BIG;
+  }
+  std::vector<HttpDownloader::Header> headers;
+  headers.reserve(16);
+  for (size_t pos = newline; pos != std::string_view::npos && ++pos < request.size();) {
+    const size_t end = request.find('\n', pos);
+    auto line = request.substr(pos, end == std::string_view::npos ? end : end - pos);
+    pos = end;
+    if (line.ends_with('\r')) line.remove_suffix(1);
+    if (line.empty() && (end == std::string_view::npos || end + 1 == request.size())) break;
+    const size_t colon = line.find(':');
+    const auto name = line.substr(0, colon);
+    if (colon == std::string_view::npos || name.empty() ||
+        name.find_first_not_of("!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") !=
+            std::string_view::npos) {
+      return DSN_ERR_INVALID;
+    }
+    auto value = line.substr(colon + 1);
+    if (std::any_of(value.begin(), value.end(),
+                    [](unsigned char c) { return (c < 32 && c != '\t') || c == 127; })) {
+      return DSN_ERR_INVALID;
+    }
+    value.remove_prefix(std::min(value.find_first_not_of(" \t"), value.size()));
+    if (headers.size() == 16) {
+      return DSN_ERR_TOO_BIG;
+    }
+    headers.emplace_back(name, value);
+    const char* headerName = headers.back().first.c_str();
+    if (strcasecmp(headerName, "Host") == 0 || strcasecmp(headerName, "Connection") == 0 ||
+        strcasecmp(headerName, "Content-Length") == 0 || strcasecmp(headerName, "Transfer-Encoding") == 0 ||
+        strcasecmp(headerName, "X-CrossPoint-Device-ID") == 0 ||
+        strcasecmp(headerName, "X-CrossPoint-Device-Model") == 0 ||
+        strcasecmp(headerName, "X-CrossPoint-Firmware") == 0) {
+      return DSN_ERR_INVALID;
+    }
+  }
+
+  if (validateOnly) {
+    if (request.starts_with(dessenKosync::PREFIX) || !permissions_.allowsUrl(url)) return DSN_ERR_DENIED;
+    if (permissions_.allowsDeviceIdentity(url) && headers.size() > 13) return DSN_ERR_TOO_BIG;
+    return 0;
+  }
+
+  // Resolve the virtual target only now, after any VM suspension/reboot.
+  // The serialized request contains only a relative route, never auth headers.
+  const bool configuredSync = request.starts_with(dessenKosync::PREFIX);
+  std::string configuredUrl;
+  if (configuredSync) {
+    if (!permissions_.allowsKosyncRead() || !dessenKosync::requestAllowed(request, bodySize) ||
+        !KOREADER_STORE.hasCredentials()) { return DSN_ERR_DENIED; }
+    uint8_t scope[8];
+    if (kosyncAccount(scope, sizeof(scope)) != 8 || memcmp(scope, kosyncScope_, sizeof(scope))) {
+      return DSN_ERR_DENIED;
+    }
+    const auto base = KOREADER_STORE.getBaseUrl();
+    if (!DessenPermissions::validKosyncBase(base)) { return DSN_ERR_UNAVAILABLE; }
+    configuredUrl = base + std::string(request.substr(dessenKosync::PREFIX.size()));
+    url = configuredUrl;
+    const auto& user = KOREADER_STORE.getUsername();
+    if (user.empty() || std::any_of(user.begin(), user.end(), [](unsigned char c) { return c < 32 || c == 127; })) {
+      return DSN_ERR_INVALID;
+    }
+    // Credentials and custom proxy headers are applied only inside the native client.
+  }
+
+  // The installation manifest must explicitly allow physical identity
+  // disclosure to its HTTPS origins. dsn_device_id stays app-scoped.
+  if (!configuredSync && permissions_.allowsDeviceIdentity(url)) {
+    readerHardwareIdentity::Id id;
+    if (readerHardwareIdentity::read(id)) {
+      if (headers.size() > 13) {
+        return DSN_ERR_TOO_BIG;
+      }
+      headers.emplace_back("X-CrossPoint-Device-ID", id.data());
+      headers.emplace_back("X-CrossPoint-Device-Model", devicehardware::model());
+      headers.emplace_back("X-CrossPoint-Firmware", std::string(firmwareidentity::ID) + " " + CROSSPOINT_VERSION);
+    }
+  }
+
+  // Use the same PSRAM-aware TLS reserve as CatalogActivity.
+  if (url.size() >= 6 && strncasecmp(url.data(), "https:", 6) == 0 && !tlsHeapAvailable()) {
+    LOG_ERR("DSN", "HTTP TLS heap guard: free=%u max_block=%u", static_cast<unsigned>(ESP.getFreeHeap()),
+            static_cast<unsigned>(ESP.getMaxAllocHeap()));
+    return DSN_ERR_IO;
+  }
+
+  // DNS and sockets require an initialized, connected network stack.
+  if (WiFi.status() != WL_CONNECTED) {
+    return DSN_ERR_IO;
+  }
+  LOG_INF("DSN", "HTTP start: free=%u max_block=%u", static_cast<unsigned>(ESP.getFreeHeap()),
+          static_cast<unsigned>(ESP.getMaxAllocHeap()));
+  BoundedOutput response(cap - 4);
+  const auto onData = [&](const uint8_t* bytes, size_t len) { return response.append(bytes, len); };
+  const int status = configuredSync
+      ? KOReaderSyncClient::readResource(std::string(request.substr(dessenKosync::PREFIX.size())), onData,
+                                       [&] { return networkCancelled_.load(std::memory_order_relaxed); })
+      : HttpDownloader::request(method.c_str(), std::string(url), headers, body, bodySize, onData,
+                                &networkCancelled_);
+  LOG_INF("DSN", "HTTP finished: status=%d output_error=%d bytes=%u", status, response.error,
+          static_cast<unsigned>(response.size()));
+  if (status == 0 || response.error) {
+    return response.error ? response.error : DSN_ERR_IO;
+  }
+#ifndef BOARD_HAS_PSRAM
+  if (detachResponse) {
+    detachedResponseSize_ = response.size() + 4;
+    detachedResponse_ = makeUniqueNoThrow<uint8_t[]>(detachedResponseSize_);
+    if (!detachedResponse_) {
+      detachedResponseSize_ = 0;
+      return DSN_ERR_IO;
+    }
+    out = detachedResponse_.get();
+  }
+#endif
+  out[0] = (status >> 8) & 0xff;
+  out[1] = status & 0xff;
+  out[2] = 0;
+  out[3] = 0;
+  return response.copyTo(out + 4);
+}
+
+int CrosspointServices::executeNetBatch() {
+  dessen::netbatch::Plan batch;
+  if (!batch.parse(reinterpret_cast<const uint8_t*>(head_.data()), head_.size(), bodySize_, outCap_))
+    return DSN_ERR_INVALID;
+  // Recheck every target and header, including after an encrypted reboot handoff.
+  for (uint32_t i = 0; i < batch.count; ++i) {
+    const auto& entry = batch.entries[i];
+    const int valid = executeNet(entry.head, nullptr, entry.bodySize, nullptr, entry.responseCap, false, true);
+    if (valid < 0) return valid;
+  }
+  const uint8_t* body = body_;
+  uint8_t* out = out_;
+  std::unique_ptr<uint8_t[]> copiedBody;
+#ifndef BOARD_HAS_PSRAM
+  if (networkDetached_) {
+    // Preserve the proven single-request TLS heap behavior. Do not reserve
+    // the full guest response capacity while the radio/TLS client is live.
+    std::unique_ptr<uint8_t[]> packed;
+    uint32_t used = 0;
+    unsigned requestIndex = 0;
+    detachedResponse_.reset();
+    detachedResponseSize_ = 0;
+    LOG_INF("DSN", "HTTP batch staged start: requests=%u cap=%u", static_cast<unsigned>(batch.count),
+            static_cast<unsigned>(batch.responseCap));
+    const int result = dessen::netbatch::executeStaged(batch, [&](const auto& entry) {
+      LOG_INF("DSN", "HTTP batch request %u: retained=%u body=%u", ++requestIndex,
+              static_cast<unsigned>(used), static_cast<unsigned>(entry.bodySize));
+      const int code = executeNet(entry.head, entry.bodySize ? body + entry.bodyOffset : nullptr,
+                                  entry.bodySize, nullptr, entry.responseCap, true);
+      return dessen::netbatch::StagedResponse{code, detachedResponse_.get(), detachedResponseSize_};
+    }, [&](const auto& response) {
+      const uint32_t nextSize = used + 4 + response.size;
+      auto next = makeUniqueNoThrow<uint8_t[]>(nextSize);
+      if (!next) {
+        LOG_ERR("DSN", "HTTP batch response allocation failed: %u", static_cast<unsigned>(nextSize));
+        return false;
+      }
+      if (used) memcpy(next.get(), packed.get(), used);
+      dessen::netbatch::write32(next.get() + used, static_cast<uint32_t>(response.code));
+      if (response.size) memcpy(next.get() + used + 4, response.data, response.size);
+      packed = std::move(next);
+      used = nextSize;
+      detachedResponse_.reset();
+      detachedResponseSize_ = 0;
+      return true;
+    }, [&] { return networkCancelled_.load(std::memory_order_relaxed); });
+    detachedResponse_.reset();
+    detachedResponseSize_ = 0;
+    if (result >= 0) {
+      detachedResponse_ = std::move(packed);
+      detachedResponseSize_ = used;
+    }
+    LOG_INF("DSN", "HTTP batch staged finished: result=%d", result);
+    return result;
+  }
+#endif
+  if (bodySize_) {
+    // A guest may deliberately reuse its input body as its response buffer.
+    copiedBody = makeUniqueNoThrow<uint8_t[]>(bodySize_);
+    if (!copiedBody) return DSN_ERR_IO;
+    memcpy(copiedBody.get(), body_, bodySize_);
+    body = copiedBody.get();
+  }
+  LOG_INF("DSN", "HTTP batch start: requests=%u", static_cast<unsigned>(batch.count));
+  const int result = dessen::netbatch::execute(batch, out, [&](const auto& entry, uint8_t* response) {
+    return executeNet(entry.head, entry.bodySize ? body + entry.bodyOffset : nullptr,
+                      entry.bodySize, response, entry.responseCap, false);
+  }, [&] { return networkCancelled_.load(std::memory_order_relaxed); });
+  LOG_INF("DSN", "HTTP batch finished: result=%d", result);
+  return result;
+}
+
 bool CrosspointServices::serviceAsyncWork() {
   if (done_) return true;
   if (pending_ == Op::ReadingStats) return serviceReadingStats();
@@ -1509,7 +1810,7 @@ bool CrosspointServices::serviceAsyncWork() {
 #ifndef BOARD_HAS_PSRAM
   // The guest has already released RAM. Reconnect only for an explicitly
   // authorized logical Wi-Fi session; preserve offline behavior otherwise.
-  if (networkDetached_ && (pending_ == Op::WifiStart || pending_ == Op::Net || pending_ == Op::Fetch)) {
+  if (networkDetached_ && (pending_ == Op::WifiStart || pending_ == Op::Net || pending_ == Op::NetBatch || pending_ == Op::Fetch)) {
     if (wifiPhase_ != WifiPhase::Idle || WiFi.status() != WL_CONNECTED) {
       if (wifiPhase_ == WifiPhase::Idle) {
         radioOwned_ = true;
@@ -1519,11 +1820,13 @@ bool CrosspointServices::serviceAsyncWork() {
       }
       if (result_ == dessen::kPending) return false;
       if (result_ < 0) {
+        if (requestWifiPicker()) return true;
         cleanupDownload();
         completeSuspendedNetwork();
         return true;
       }
     }
+    interactiveWifi_ = false;
     LOG_INF("DSN", "Suspended Wi-Fi connected: free=%u max_block=%u", static_cast<unsigned>(ESP.getFreeHeap()),
             static_cast<unsigned>(ESP.getMaxAllocHeap()));
     if (pending_ == Op::WifiStart) {
@@ -1534,151 +1837,18 @@ bool CrosspointServices::serviceAsyncWork() {
   }
 #endif
   switch (pending_) {
-    case Op::Net: {
-      const std::string_view request = head_;
-      const size_t newline = request.find('\n');
-      const auto first = request.substr(0, newline);
-      const size_t space = first.find(' ');
-      if (space == std::string_view::npos) {
-        result_ = DSN_ERR_INVALID;
-        break;
-      }
-      const std::string method(first.substr(0, space));
-      auto url = first.substr(space + 1);
-      if (url.ends_with('\r')) url.remove_suffix(1);
-      if ((method != "GET" && method != "POST" && method != "PUT" && method != "DELETE") || url.empty() ||
-          std::any_of(url.begin(), url.end(), [](unsigned char c) { return c <= 32 || c == 127; })) {
-        result_ = DSN_ERR_INVALID;
-        break;
-      }
-      if (outCap_ < 4) {
-        result_ = DSN_ERR_TOO_BIG;
-        break;
-      }
-      std::vector<HttpDownloader::Header> headers;
-      headers.reserve(16);
-      result_ = 0;
-      for (size_t pos = newline; pos != std::string_view::npos && ++pos < request.size();) {
-        const size_t end = request.find('\n', pos);
-        auto line = request.substr(pos, end == std::string_view::npos ? end : end - pos);
-        pos = end;
-        if (line.ends_with('\r')) line.remove_suffix(1);
-        if (line.empty() && (end == std::string_view::npos || end + 1 == request.size())) break;
-        const size_t colon = line.find(':');
-        const auto name = line.substr(0, colon);
-        if (colon == std::string_view::npos || name.empty() ||
-            name.find_first_not_of("!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") !=
-                std::string_view::npos) {
-          result_ = DSN_ERR_INVALID;
-          break;
-        }
-        auto value = line.substr(colon + 1);
-        if (std::any_of(value.begin(), value.end(),
-                        [](unsigned char c) { return (c < 32 && c != '\t') || c == 127; })) {
-          result_ = DSN_ERR_INVALID;
-          break;
-        }
-        value.remove_prefix(std::min(value.find_first_not_of(" \t"), value.size()));
-        if (headers.size() == 16) {
-          result_ = DSN_ERR_TOO_BIG;
-          break;
-        }
-        headers.emplace_back(name, value);
-        const char* headerName = headers.back().first.c_str();
-        if (strcasecmp(headerName, "Host") == 0 || strcasecmp(headerName, "Connection") == 0 ||
-            strcasecmp(headerName, "Content-Length") == 0 || strcasecmp(headerName, "Transfer-Encoding") == 0 ||
-            strcasecmp(headerName, "X-CrossPoint-Device-ID") == 0 ||
-            strcasecmp(headerName, "X-CrossPoint-Device-Model") == 0 ||
-            strcasecmp(headerName, "X-CrossPoint-Firmware") == 0) {
-          result_ = DSN_ERR_INVALID;
-          break;
-        }
-      }
-      if (result_ < 0) break;
-
-      // Resolve the virtual target only now, after any VM suspension/reboot.
-      // The serialized request contains only a relative route, never auth headers.
-      const bool configuredSync = request.starts_with(dessenKosync::PREFIX);
-      std::string configuredUrl;
-      if (configuredSync) {
-        if (!permissions_.allowsKosyncRead() || !dessenKosync::requestAllowed(request, bodySize_) ||
-            !KOREADER_STORE.hasCredentials()) { result_ = DSN_ERR_DENIED; break; }
-        uint8_t scope[8];
-        if (kosyncAccount(scope, sizeof(scope)) != 8 || memcmp(scope, kosyncScope_, sizeof(scope))) {
-          result_ = DSN_ERR_DENIED; break;
-        }
-        const auto base = KOREADER_STORE.getBaseUrl();
-        if (!DessenPermissions::validKosyncBase(base)) { result_ = DSN_ERR_UNAVAILABLE; break; }
-        configuredUrl = base + std::string(request.substr(dessenKosync::PREFIX.size()));
-        url = configuredUrl;
-        const auto& user = KOREADER_STORE.getUsername();
-        if (user.empty() || std::any_of(user.begin(), user.end(), [](unsigned char c) { return c < 32 || c == 127; })) {
-          result_ = DSN_ERR_INVALID; break;
-        }
-        // Credentials and custom proxy headers are applied only inside the native client.
-      }
-
-      // The installation manifest must explicitly allow physical identity
-      // disclosure to its HTTPS origins. dsn_device_id stays app-scoped.
-      if (!configuredSync && permissions_.allowsDeviceIdentity(url)) {
-        readerHardwareIdentity::Id id;
-        if (readerHardwareIdentity::read(id)) {
-          if (headers.size() > 13) {
-            result_ = DSN_ERR_TOO_BIG;
-            break;
-          }
-          headers.emplace_back("X-CrossPoint-Device-ID", id.data());
-          headers.emplace_back("X-CrossPoint-Device-Model", devicehardware::model());
-          headers.emplace_back("X-CrossPoint-Firmware", std::string(firmwareidentity::ID) + " " + CROSSPOINT_VERSION);
-        }
-      }
-
-      // Use the same PSRAM-aware TLS reserve as CatalogActivity.
-      if (url.size() >= 6 && strncasecmp(url.data(), "https:", 6) == 0 && !tlsHeapAvailable()) {
-        LOG_ERR("DSN", "HTTP TLS heap guard: free=%u max_block=%u", static_cast<unsigned>(ESP.getFreeHeap()),
-                static_cast<unsigned>(ESP.getMaxAllocHeap()));
-        result_ = DSN_ERR_IO;
-        break;
-      }
-
-      // DNS and sockets require an initialized, connected network stack.
-      if (WiFi.status() != WL_CONNECTED) {
-        result_ = DSN_ERR_IO;
-        break;
-      }
-      LOG_INF("DSN", "HTTP start: free=%u max_block=%u", static_cast<unsigned>(ESP.getFreeHeap()),
-              static_cast<unsigned>(ESP.getMaxAllocHeap()));
-      BoundedOutput response(outCap_ - 4);
-      const auto onData = [&](const uint8_t* bytes, size_t len) { return response.append(bytes, len); };
-      const int status = configuredSync
-          ? KOReaderSyncClient::readResource(std::string(request.substr(dessenKosync::PREFIX.size())), onData,
-                                           [&] { return networkCancelled_.load(std::memory_order_relaxed); })
-          : HttpDownloader::request(method.c_str(), std::string(url), headers, body_, bodySize_, onData,
-                                    &networkCancelled_);
-      LOG_INF("DSN", "HTTP finished: status=%d output_error=%d", status, response.error);
-      if (status == 0) {
-        result_ = response.error ? response.error : DSN_ERR_IO;
-        break;
-      }
+    case Op::Net:
+      result_ = executeNet(head_, body_, bodySize_, out_, outCap_,
 #ifndef BOARD_HAS_PSRAM
-      if (networkDetached_) {
-        detachedResponseSize_ = response.size() + 4;
-        detachedResponse_ = makeUniqueNoThrow<uint8_t[]>(detachedResponseSize_);
-        if (!detachedResponse_) {
-          detachedResponseSize_ = 0;
-          result_ = DSN_ERR_IO;
-          break;
-        }
-        out_ = detachedResponse_.get();
-      }
+                           networkDetached_
+#else
+                           false
 #endif
-      out_[0] = (status >> 8) & 0xff;
-      out_[1] = status & 0xff;
-      out_[2] = 0;
-      out_[3] = 0;
-      result_ = response.copyTo(out_ + 4);
+      );
       break;
-    }
+    case Op::NetBatch:
+      result_ = executeNetBatch();
+      break;
     case Op::Fetch: {
       size_t bytes = 0;
       if (strncasecmp(url_.c_str(), "https:", 6) == 0 && !tlsHeapAvailable()) {
@@ -1734,6 +1904,10 @@ bool CrosspointServices::serviceAsyncWork() {
     case Op::TextInput:
     case Op::ReadingStats:
       return false;
+  }
+  if (pending_ == Op::WifiStart || pending_ == Op::WifiConnecting) {
+    if (result_ < 0 && requestWifiPicker()) return true;
+    interactiveWifi_ = false;
   }
   cleanupDownload();
 #ifndef BOARD_HAS_PSRAM

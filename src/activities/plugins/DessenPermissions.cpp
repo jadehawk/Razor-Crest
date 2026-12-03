@@ -163,7 +163,7 @@ bool DessenPermissions::addRule(std::string_view path, uint8_t access, bool cred
 }
 
 bool DessenPermissions::parse(std::string_view manifest, std::string_view appDirectory) {
-  valid = authorized = handoff = deviceIdentity = historyIdentity = kosyncRead = library = false;
+  valid = authorized = handoff = deviceIdentity = historyIdentity = historyImport = kosyncRead = library = false;
   ruleCount = originCount = 0;
   if (manifest.empty() || manifest.size() > MAX_MANIFEST || !canonical(appDirectory, appDir) || appDir == "/")
     return false;
@@ -256,6 +256,10 @@ bool DessenPermissions::parse(std::string_view manifest, std::string_view appDir
     if (!grants["kosync_read"].isUnbound()) {
       if (!grants["kosync_read"].is<bool>()) return false;
       kosyncRead = grants["kosync_read"].as<bool>();
+    }
+    if (!grants["history_import"].isUnbound()) {
+      if (!grants["history_import"].is<bool>()) return false;
+      historyImport = grants["history_import"].as<bool>();
     }
     if (!grants["history_identity"].isUnbound()) {
       if (!grants["history_identity"].is<bool>()) return false;

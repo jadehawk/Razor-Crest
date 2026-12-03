@@ -12,6 +12,7 @@ class MappedInputManager;
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace freeink {
@@ -66,6 +67,7 @@ class CrosspointServices : public dessen::Services {
   int readingStatsRead(uint32_t kind, uint32_t first, uint8_t* out, uint32_t cap) override;
   int bookCover(const char* path, uint32_t height, uint8_t* out, uint32_t cap) override;
   int wifiConnectStart() override;
+  int wifiConnectInteractiveStart() override;
 
   // ---- crypto (all wrap freeink::content::Crypto) ----
   int hash(int algo, const uint8_t* data, uint32_t n, uint8_t* out, uint32_t cap) override;
@@ -87,6 +89,8 @@ class CrosspointServices : public dessen::Services {
   // ---- async: queued on the render task, run on the loop task ----
   int keygenStart(uint32_t bits, uint8_t* pub, uint32_t pubCap, uint8_t* priv, uint32_t privCap) override;
   int netStart(const char* head, const uint8_t* body, uint32_t bn, uint8_t* resp, uint32_t cap) override;
+  int netBatchStart(const uint8_t* plan, uint32_t planLen, const uint8_t* body, uint32_t bodyLen,
+                    uint8_t* responses, uint32_t responseCap) override;
   int fetchStart(const char* url, const char* dest) override;
   int textInputStart(const char* prompt, char* out, uint32_t cap) override;
   int poll() override;
@@ -94,7 +98,7 @@ class CrosspointServices : public dessen::Services {
   // ---- loop-task side, driven by DessenAppActivity ----
   bool wantsKeyboard() const { return pending_ == Op::TextInput && !done_; }
   bool needsNetworkHeap() const {
-    return !done_ && (pending_ == Op::Net || pending_ == Op::Fetch || pending_ == Op::WifiStart ||
+    return !done_ && (pending_ == Op::Net || pending_ == Op::NetBatch || pending_ == Op::Fetch || pending_ == Op::WifiStart ||
                       pending_ == Op::WifiConnecting);
   }
   // Called by the operation's sole owner. True when the parked call has completed.
@@ -104,6 +108,9 @@ class CrosspointServices : public dessen::Services {
   void cancelReadingStats();
   void cancelNetwork() { networkCancelled_.store(true, std::memory_order_relaxed); }
   void failNetwork();
+  bool takeWifiPickerRequest();
+  // True means a detached request still needs its worker, false means completed.
+  bool wifiPickerFinished(bool connected);
 #ifndef BOARD_HAS_PSRAM
   bool detachNetworkBuffers(const uint8_t* base, uint32_t size);
   void restoreNetworkBuffers(uint8_t* base);
@@ -137,7 +144,10 @@ class CrosspointServices : public dessen::Services {
   static constexpr size_t MAX_SHARED_CREDENTIAL_SIZE = 4096;
   void cleanupDownload();
   int kosyncAccount(uint8_t* out, uint32_t cap);
-  enum class Op : uint8_t { None, Net, Fetch, Keygen, TextInput, WifiStart, WifiConnecting, ReadingStats };
+  enum class Op : uint8_t { None, Net, NetBatch, Fetch, Keygen, TextInput, WifiStart, WifiConnecting, ReadingStats };
+  int executeNet(std::string_view request, const uint8_t* body, uint32_t bodySize, uint8_t* out,
+                 uint32_t cap, bool detachResponse, bool validateOnly = false);
+  int executeNetBatch();
 
   static int resolve(const char* path, uint32_t maxLen = 255);  // validates an app path (already the SD path)
 
@@ -174,6 +184,9 @@ class CrosspointServices : public dessen::Services {
   unsigned long wifiStart_ = 0;
   unsigned long wifiOverallStart_ = 0;
   bool wifiScanned_ = false;
+  bool interactiveWifi_ = false;
+  bool wifiPickerRequested_ = false;
+  bool requestWifiPicker();
   bool wifiAutoReconnect_ = true;
   std::string wifiAttempted_;
   std::vector<std::string> wifiCandidates_;

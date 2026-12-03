@@ -25,6 +25,7 @@ class DessenPermissions {
   bool allowsHandoff() const { return allowsNetwork() && handoff; }
   bool allowsDeviceIdentity(std::string_view url) const;
   bool allowsHistoryIdentity() const { return ready() && historyIdentity; }
+  bool allowsHistoryImport() const { return ready() && historyImport; }
   static bool canonical(std::string_view path, std::string& out);
 
  private:
@@ -41,6 +42,6 @@ class DessenPermissions {
   std::array<std::string, MAX_ORIGINS> origins;
   std::string appDir;
   size_t ruleCount = 0, originCount = 0;
-  bool handoff = false, deviceIdentity = false, historyIdentity = false, kosyncRead = false, library = false, valid = false,
+  bool handoff = false, deviceIdentity = false, historyIdentity = false, historyImport = false, kosyncRead = false, library = false, valid = false,
        authorized = false;
 };

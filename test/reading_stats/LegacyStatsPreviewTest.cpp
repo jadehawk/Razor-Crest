@@ -15,17 +15,33 @@ int main() {
   auto missingCross = inspect(Source::CrossInk);
   assert(!missingCross.present && !missingCross.supported);
 
-  std::string crossInk(159, '\0');
-  crossInk[0] = 3;
+  Storage.mkdir("/.crosspoint");
+  const std::string path = "/.crosspoint/global_stats_crossink-a0a1a2a3a4a5.bin";
+  std::string crossInk(183, '\0');
+  crossInk[0] = 4;
   crossInk[1] = 5;
   crossInk[5] = char(0x10);
   crossInk[6] = char(0x0e);
   crossInk[9] = 21;
-  Storage.files["/.crosspoint/global_stats.bin"] = crossInk;
+  auto seal = [&](uint8_t seq) {
+    crossInk[175] = char(seq);
+    const auto crc = readingstats::legacy::crossInkCrc(reinterpret_cast<const uint8_t*>(crossInk.data()),179);
+    for (unsigned i=0;i<4;++i) crossInk[179+i] = char(crc >> (8*i));
+  };
+  seal(1);
+  Storage.files[path] = crossInk;
+  crossInk[1] = 6;
+  seal(2);
+  Storage.files[path+".bak"] = crossInk;
   auto cross = inspect(Source::CrossInk);
   assert(cross.present && cross.supported);
-  assert(cross.totals.sessions == 5 && cross.totals.totalSeconds == 3600 && cross.totals.turns == 21);
-  Storage.files["/.crosspoint/global_stats.bin"] = std::string(73, '\0');
+  assert(cross.totals.sessions == 6 && cross.totals.totalSeconds == 3600 && cross.totals.turns == 21);
+  Storage.files[path+".bak"][179] ^= 1;
+  assert(inspect(Source::CrossInk).totals.sessions == 5);
+  Storage.files["/.crosspoint/global_stats_crossink-b0b1b2b3b4b5.bin"] = crossInk;
+  assert(!inspect(Source::CrossInk).supported);
+  Storage.files.erase("/.crosspoint/global_stats_crossink-b0b1b2b3b4b5.bin");
+  Storage.files[path] = std::string(73, '\0');
   assert(!inspect(Source::CrossInk).supported);
 
   Storage.files["/.crosspoint/reading_stats.json"] = R"JSON(

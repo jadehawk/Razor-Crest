@@ -241,6 +241,12 @@ int HttpDownloader::request(const char* method, const std::string& url, const st
   const int status = http.sendRequest(method, body, bodySize, onData, [cancelFlag, started] {
     return (cancelFlag && cancelFlag->load(std::memory_order_relaxed)) || millis() - started >= 60000;
   });
+  if (status <= 0 || !http.responseComplete()) {
+    LOG_ERR("HTTP", "App request failed: method=%s body=%zu result=%d http_status=%d complete=%d "
+                    "aborted=%d sink_aborted=%d content_length_known=%d content_length=%zu elapsed=%lu ms",
+            method, bodySize, status, http.getStatus(), http.responseComplete(), http.aborted(),
+            http.callbackAborted(), http.hasContentLength(), http.getContentLength(), millis() - started);
+  }
   return status > 0 && http.responseComplete() ? status : 0;
 }
 #endif

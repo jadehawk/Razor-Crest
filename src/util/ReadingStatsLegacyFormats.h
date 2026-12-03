@@ -18,30 +18,34 @@ inline uint32_t le32(const uint8_t* p) {
   return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
 }
 
-// CrossInk /.crosspoint/global_stats.bin: v1=13, v2=17, v3=159 bytes.
+// CrossInk 2.0 only: device-qualified global v4 and book v7 slots.
+// The trailer contains a sequence and CRC-32 (IEEE) over payload+sequence.
+inline uint32_t crossInkCrc(const uint8_t* data, size_t size) {
+  uint32_t crc = UINT32_MAX;
+  for (size_t i = 0; i < size; ++i) {
+    crc ^= data[i];
+    for (unsigned bit = 0; bit < 8; ++bit)
+      crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+  }
+  return ~crc;
+}
+inline bool crossInkSlot(const uint8_t* data, size_t size, size_t payload, uint8_t version) {
+  return data && size == payload + 8 && data[0] == version &&
+         le32(data + payload + 4) == crossInkCrc(data, payload + 4);
+}
 inline bool crossInkGlobal(const uint8_t* data, size_t size, Counters& out) {
-  if (!data || !size) return false;
-  if ((data[0] == 1 && size != 13) || (data[0] == 2 && size != 17) || (data[0] == 3 && size != 159) || data[0] < 1 ||
-      data[0] > 3)
-    return false;
-  out = {};
-  out.sessions = le32(data + 1);
-  out.totalSeconds = le32(data + 5);
-  out.turns = le32(data + 9);
+  if (!crossInkSlot(data, size, 175, 4)) return false;
+  out = {le32(data + 1), le32(data + 5), le32(data + 9)};
   return true;
 }
-
-// CrossInk book cache stats: v1=11, v2=12, v3=16, v4=69,
-// v5=73 bytes. Session count is number of opens, not necessarily >=60s.
 inline bool crossInkBook(const uint8_t* data, size_t size, Counters& out) {
-  if (!data || !size) return false;
-  const size_t expected[] = {0, 11, 12, 16, 69, 73};
-  if (data[0] < 1 || data[0] > 5 || size != expected[data[0]]) return false;
-  out = {};
-  out.sessions = le16(data + 1);
-  out.totalSeconds = le32(data + 3);
-  out.turns = le32(data + 7);
+  if (!crossInkSlot(data, size, 91, 7) || le16(data + 73) >= 1000) return false;
+  out = {le16(data + 1), le32(data + 3), le32(data + 7)};
   return true;
+}
+inline bool newerSequence(uint32_t candidate, uint32_t current) {
+  const uint32_t delta = candidate - current;
+  return delta && delta < 0x80000000u;
 }
 
 // vCodex TimeUtils::daysFromCivil() is zero-based at 1970-01-01.

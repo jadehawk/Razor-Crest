@@ -4,6 +4,66 @@ const CALENDAR_CACHE_FILE: &[u8] = b"/server-calendar.bin";
 const CALENDAR_HEAD: &[u8] = b"GET https://sync.techy-notes.com/api/device/calendar\nAuthorization: Bearer ";
 const CALENDAR_BYTES: usize = 28 + DAYS*6;
 const STATS_CACHE_FILE: &[u8] = b"/server-overview.json";
+const BATCH_NO_SPACE: i32 = -7;
+const CALENDAR_RESPONSE_CAP: usize = CALENDAR_BYTES + 4;
+
+fn batch_supported() -> bool { dsn_net_batch(b"", b"", &mut []) == 1 }
+
+// Write a request descriptor and its authenticated HTTP head into existing
+// scratch. The body is a separate syscall range, shared by all descriptors.
+fn batch_head(plan:&mut [u8], pos:usize, prefix:&[u8], token:&[u8;72], body_len:usize, cap:usize)->usize {
+    let head_len=prefix.len()+73;
+    for (i,v) in [head_len,0,body_len,cap].iter().enumerate(){
+        plan[pos+i*4..pos+i*4+4].copy_from_slice(&(*v as u32).to_le_bytes());
+    }
+    let start=pos+16;
+    plan[start..start+prefix.len()].copy_from_slice(prefix);
+    plan[start+prefix.len()..start+head_len-1].copy_from_slice(token);
+    plan[start+head_len-1]=b'\n';
+    start+head_len
+}
+
+#[inline(never)]
+fn calendar_batch(pairing:&Pairing, first:&[u8], body_offset:usize, body_len:usize,
+                  first_cap:usize, scratch:&mut [u8], response_cap:usize)->i32 {
+    if pairing.standard() || pairing.phase!=PairPhase::Paired || !valid_token(&pairing.access_token){return -1;}
+    let plan_len=4+32+first.len()+CALENDAR_HEAD.len()+146;
+    if plan_len>scratch.len() || response_cap>scratch.len() ||
+        body_offset>scratch.len() || body_len>scratch.len()-body_offset ||
+        (body_len!=0 && body_offset<plan_len){return -1;}
+    scratch[..4].copy_from_slice(&2u32.to_le_bytes());
+    let pos=batch_head(scratch,4,first,&pairing.access_token,body_len,first_cap);
+    let end=batch_head(scratch,pos,CALENDAR_HEAD,&pairing.access_token,0,CALENDAR_RESPONSE_CAP);
+    // Firmware stages both inputs before publishing any response. Raw addresses
+    // permit overlap without manufacturing aliased Rust slice references.
+    let ptr=scratch.as_mut_ptr() as usize;
+    unsafe{dsn_call6(DSN_SYS_NET_BATCH,ptr,end,ptr+body_offset,body_len,ptr,response_cap)}
+}
+
+#[derive(Clone,Copy)]
+struct BatchRecord {code:i32,status:u16,start:usize,end:usize}
+fn batch_record(data:&[u8],pos:usize)->Option<BatchRecord>{
+    if pos>data.len() || data.len()-pos<4{return None;}
+    let code=le32(data,pos) as i32;
+    let pos=pos+4;
+    if code<0{return Some(BatchRecord{code,status:0,start:pos,end:pos});}
+    if data.len()-pos<4{return None;}
+    let status=u16::from_be_bytes([data[pos],data[pos+1]]);
+    let headers=u16::from_be_bytes([data[pos+2],data[pos+3]]) as usize;
+    if headers>data.len()-pos-4 || code as usize>data.len()-pos-4-headers{return None;}
+    let start=pos+4+headers;
+    Some(BatchRecord{code,status,start,end:start+code as usize})
+}
+fn batch_pair(data:&[u8],used:i32)->Option<(BatchRecord,BatchRecord)>{
+    if used<0 || used as usize>data.len(){return None;}
+    let data=&data[..used as usize];
+    let first=batch_record(data,0)?;
+    let second=batch_record(data,first.end)?;
+    (second.end==data.len()).then_some((first,second))
+}
+fn calendar_record_ok(record:BatchRecord,data:&[u8])->bool{
+    record.status==200 && record.code==CALENDAR_BYTES as i32 && valid_calendar(&data[record.start..record.end])
+}
 // A failed request leaves the last account snapshot available.
 #[inline(never)]
 fn json_u32(json: &[u8], name: &[u8]) -> Option<u32> {
@@ -144,12 +204,38 @@ impl ServerOverall {
     #[inline(never)]
     fn fetch_calendar(&self, pairing:&Pairing, scratch:&mut [u8]) {
         if pairing.standard() || !self.calendar_supported {return;}
-        if pairing.authorized(CALENDAR_HEAD,scratch,None)!=Ok(CALENDAR_BYTES) ||
-            !valid_calendar(&scratch[..CALENDAR_BYTES]) {return;}
+        if pairing.authorized(CALENDAR_HEAD,scratch,None)!=Ok(CALENDAR_BYTES) {return;}
+        self.store_calendar(pairing,scratch);
+    }
+    fn store_calendar(&self,pairing:&Pairing,scratch:&mut [u8]){
+        if !self.calendar_supported || scratch.len()<CALENDAR_BYTES+16 || !valid_calendar(&scratch[..CALENDAR_BYTES]){return;}
         scratch[CALENDAR_BYTES..CALENDAR_BYTES+8].copy_from_slice(&hist_hash(&pairing.access_token).to_le_bytes());
         let hash=hist_hash(&scratch[..CALENDAR_BYTES+8]);
         scratch[CALENDAR_BYTES+8..CALENDAR_BYTES+16].copy_from_slice(&hash.to_le_bytes());
         let _=app_write(CALENDAR_CACHE_FILE,&scratch[..CALENDAR_BYTES+16]);
+    }
+    #[inline(never)]
+    fn fetch_combined(&mut self,pairing:&Pairing,home:&mut Home,progress:&mut NetworkProgress)->bool{
+        if !batch_supported(){
+            let ok=self.fetch(pairing,&mut home.cover,progress);
+            if ok{self.fetch_calendar(pairing,&mut home.cover);}
+            return ok;
+        }
+        self.attempted=true;
+        self.attempts=self.attempts.saturating_add(1);
+        if !progress.connect(){return false;}
+        let scratch=home.network_scratch();
+        let cap=scratch.len();
+        let used=calendar_batch(pairing,OVERVIEW_HEAD,0,0,HOME_REC_BYTES-8,scratch,cap);
+        let Some((first,second))=batch_pair(scratch,used) else{return false;};
+        if first.status!=200 || first.code<0 || first.code as usize>HOME_REC_BYTES{return false;}
+        let calendar_ok=calendar_record_ok(second,scratch);
+        scratch.copy_within(first.start..first.end,0);
+        if calendar_ok{scratch.copy_within(second.start..second.end,HOME_REC_BYTES);}
+        let ok=self.accept_overview(&mut home.rec,first.code as usize);
+        if ok && calendar_ok{self.store_calendar(pairing,&mut home.cover);}
+        if ok && second.code==BATCH_NO_SPACE{self.fetch_calendar(pairing,&mut home.cover);}
+        ok
     }
     #[inline(never)]
     fn fetch(&mut self, pairing: &Pairing, response: &mut [u8], progress:&mut NetworkProgress) -> bool {

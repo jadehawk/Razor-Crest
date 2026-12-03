@@ -77,13 +77,55 @@ def main(host, app):
         assert "Generating pairing code..." not in prompt and not target.exists()
         cancelled = run(host, app, sd, network, keys=b"ucb")
         assert "Generating pairing code..." not in cancelled and not target.exists()
-        trace = run(host, app, sd, network)
+        os.environ["DESSEN_TEST_WIFI_CANCEL"]="1"
+        try:
+            offline=run(host,app,sd,network,keys=b"ucc")
+            assert "Wi-Fi connection unavailable. Retry." in offline and not target.exists(),offline[-2500:]
+            assert "Connect to Wi-Fi and try again." in offline
+        finally:
+            os.environ.pop("DESSEN_TEST_WIFI_CANCEL",None)
+        os.environ["DESSEN_TEST_WIFI_LEGACY"]="1"
+        try:
+            legacy=run(host,app,sd,network,keys=b"ucc")
+            assert PAIR_CODE in legacy and not target.exists()
+        finally:
+            os.environ.pop("DESSEN_TEST_WIFI_LEGACY",None)
+        os.environ["DESSEN_TEST_WIFI_PICKER"]="1"
+        try:
+            trace=run(host,app,sd,network)
+            assert trace.count("native-wifi-picker")==1 and trace.index("native-wifi-picker")<trace.index("Approve code in the web portal")
+        finally:
+            os.environ.pop("DESSEN_TEST_WIFI_PICKER",None)
         assert trace.index("Generate a pairing code?") < trace.index("Generating pairing code...")
         assert "Refreshing server statistics..." in trace
         assert json.loads((sd / "app" / "server-overview.json").read_text())["month_seconds"] == 7200
         assert target.exists(), ("Completed pairing did not persist shared credential", trace[-3500:])
         assert json.loads(target.read_text())["token"] == TOKEN, "Saved token mismatch"
+        assert len(json.loads(target.read_text())["reader"])==64
         assert "Server Statistics" in trace.split("\nrefresh\n")[-2], trace[-1800:]
+        # A moved SD card must not use the old token, cache, or web PIN.
+        saved=target.read_bytes()
+        history=sd/".crosspoint"/"reading_sessions.jsonl"
+        history.write_bytes(b"original history")
+        cursor=sd/"app"/"history-upload-v1"
+        cursor.write_bytes(b"original checkpoint")
+        os.environ["DESSEN_TEST_DEVICE_ID"]="a"*64
+        try:
+            moved=run(host,app,sd,network,keys=b"")
+            assert "Different Reader Detected" in moved and "Pair This Reader" in moved,moved[-2500:]
+            assert not target.exists() and not (sd/"app"/"server-overview.json").exists()
+            assert cursor.read_bytes()==b"original checkpoint" and history.read_bytes()==b"original history"
+            restarted=run(host,app,sd,network,keys=b"")
+            assert "Different Reader Detected" in restarted
+            repaired=run(host,app,sd,network,keys=b"cccbb")
+            assert json.loads(target.read_text())["reader"]=="a"*64,repaired[-2500:]
+            assert "Different Reader Detected" not in run(host,app,sd,network,keys=b"")
+        finally:
+            os.environ.pop("DESSEN_TEST_DEVICE_ID",None)
+        target.write_bytes(saved)
+        history.unlink()
+        cursor.unlink()
+        (sd/"app"/"reader-repair").write_bytes(b"0")
         # Generic capture and rename: the desktop fixture saves a small
         # sentinel BMP; the draw trace checks what was rendered before capture.
         os.environ["DESSEN_TEST_SCREENSHOT"]="1"

@@ -55,7 +55,7 @@ fn native_load(st: &mut Stats, book: &[u8], anchor: u32, scratch: &mut [u8]) -> 
         st.week_hour[i] = native_u32(&summary, 160+i*8);
     }
     st.native_stats = true;
-    if let Ok(source)=history_source() {if source.owned {st.owner=source.id;}}
+    if let Ok(source)=history_source() {if source.owned && !source.foreign {st.owner=source.id;}}
     let mut detail = Current { found: !book.is_empty() && native_u32(&summary,112)>0,
         secs: native_u32(&summary,104), sessions: native_u32(&summary,112),
         turns: 0, active: le32(&summary,20), periods: [0;4] };

@@ -23,6 +23,7 @@ constexpr char TEMP[] = "/.crosspoint/reading_sessions.migration.tmp";
 constexpr char BACKUP[] = "/.crosspoint/reading_sessions.migration.bak";
 constexpr char RECEIPT[] = "/.crosspoint/reading_sessions.migration.json";
 constexpr char RECEIPT_TEMP[] = "/.crosspoint/reading_sessions.migration.json.tmp";
+constexpr char IMPORT_BACKUP[] = "/.crosspoint/reading_sessions.import.bak";
 constexpr char CATALOG[] = "/.crosspoint/reading-stats/books_v1.bin";
 constexpr uint64_t HASH_INIT = 14695981039346656037ULL;
 constexpr size_t CHUNK = 4096;
@@ -42,6 +43,11 @@ uint32_t hash32(uint32_t h, const char* data, size_t size) {
   return h;
 }
 bool removeIfPresent(const char* path) { return !Storage.exists(path) || Storage.remove(path); }
+
+bool migrationFailure(const char* reason) {
+  LOG_ERR("RMIG", "Migration blocked: %s", reason);
+  return false;
+}
 
 struct Receipt {
   bool hadLog = false;
@@ -145,11 +151,17 @@ template <class T>
 bool readSnapshot(const std::string& path, T& out, bool required) {
   if (!Storage.exists(path.c_str())) {
     // A missing primary with a backup needs explicit recovery, not a guess.
-    return !required && !Storage.exists((path + ".bak").c_str());
+    if (!required && !Storage.exists((path + ".bak").c_str())) return true;
+    LOG_ERR("RMIG", "Missing primary snapshot: %s", path.c_str());
+    return false;
   }
   HalFile f;
-  return Storage.openFileForRead("RMIG", path, f) && !f.isDirectory() && f.fileSize64() == sizeof(T) &&
-         f.read(&out, sizeof(T)) == static_cast<int>(sizeof(T)) && out.valid();
+  if (!Storage.openFileForRead("RMIG", path, f) || f.isDirectory() || f.fileSize64() != sizeof(T) ||
+      f.read(&out, sizeof(T)) != static_cast<int>(sizeof(T)) || !out.valid()) {
+    LOG_ERR("RMIG", "Invalid or unreadable snapshot: %s", path.c_str());
+    return false;
+  }
+  return true;
 }
 
 struct Mapping {
@@ -277,24 +289,30 @@ bool inspectSession(char* line, size_t length, Mapping* mappings, size_t count, 
 // that cannot be represented by a verified catalog entry.
 bool checkDirectory(const Mapping* mappings, size_t count) {
   auto dir = Storage.open(DIR);
-  if (!dir || !dir.isDirectory()) return false;
+  if (!dir || !dir.isDirectory()) return migrationFailure("legacy directory unreadable");
   for (auto file = dir.openNextFile(); file; file = dir.openNextFile()) {
     char name[96]{};
-    if (!file.getName(name, sizeof(name))) return false;
+    if (!file.getName(name, sizeof(name))) return migrationFailure("legacy directory entry name unreadable");
     const std::string_view n(name);
     if (file.isDirectory()) {
-      if (n != "covers") return false;
+      if (n != "covers") {
+        LOG_ERR("RMIG", "Unexpected legacy subdirectory: %s", name);
+        return false;
+      }
       continue;
     }
     if (n == "global_v2.bin" || n == "global_v2.bin.bak" || n == "time_global_v1.bin" ||
         n == "time_global_v1.bin.bak" || n == "books_v1.bin" || n == "books_v1.bin.bak" ||
         n == "import_receipts_v1.bin")
       continue;
-    if (n.size() < 28 || !(n.starts_with("book_") || n.starts_with("time_"))) return false;
+    if (n.size() < 28 || !(n.starts_with("book_") || n.starts_with("time_"))) {
+      LOG_ERR("RMIG", "Unrecognized legacy file: %s", name);
+      return false;
+    }
     const auto suffix = n.substr(21);
     if ((n.starts_with("book_") && suffix != "_v2.bin" && suffix != "_v2.bin.bak") ||
         (n.starts_with("time_") && suffix != "_v1.bin" && suffix != "_v1.bin.bak"))
-      return false;
+      return migrationFailure("invalid legacy snapshot filename suffix");
     bool found = false;
     for (size_t i = 0; i < count; ++i) {
       char hex[17];
@@ -304,8 +322,57 @@ bool checkDirectory(const Mapping* mappings, size_t count) {
         break;
       }
     }
-    if (!found) return false;
+    if (!found) {
+      LOG_ERR("RMIG", "Legacy snapshot missing catalog entry: %s", name);
+      return false;
+    }
   }
+  return true;
+}
+
+// An earlier successful cutover may be followed by a downgrade or old code
+// recreating the legacy metadata directory. Do not migrate the existing JSONL
+// a second time. Only recognize catalog/cover-only leftovers, never counters,
+// receipts, transactions or unknown files, and independently verify the log.
+bool recoverMetadataOnlyCutover(char* buffer) {
+  if (!Storage.exists(LOG) || !Storage.exists(DIR)) return false;
+  {
+    auto dir = Storage.open(DIR);
+    if (!dir || !dir.isDirectory()) return false;
+    for (auto file = dir.openNextFile(); file; file = dir.openNextFile()) {
+      char name[96]{};
+      if (!file.getName(name, sizeof(name))) return false;
+      const std::string_view n(name);
+      if (file.isDirectory() ? n != "covers" : (n != "books_v1.bin" && n != "books_v1.bin.bak"))
+        return false;
+    }
+  }
+  auto query = makeUniqueNoThrow<Query>();
+  HalFile log;
+  if (!query || query->begin() != Status::Scanning || !Storage.openFileForRead("RMIG", LOG, log) ||
+      log.isDirectory())
+    return false;
+  uint64_t remaining = log.fileSize64();
+  while (remaining) {
+    const size_t n = std::min<uint64_t>(remaining, CHUNK);
+    if (log.read(buffer, n) != static_cast<int>(n) || query->feed(buffer, n) != Status::Scanning)
+      return false;
+    remaining -= n;
+    yieldWork();
+  }
+  if (query->finish() != Status::Ready) return false;
+  const auto& s = *query->summary();
+  if ((!s.baselineApplied && !s.importedSource) || s.rejected || s.incompleteTail || s.sourceConflict) return false;
+  log.close();
+  ready = true;
+  // Keep the entire obsolete metadata directory, including covers, rather
+  // than deleting it. A prior archive or failed rename is harmless: verify
+  // again on the next boot, with neither source overwritten.
+  constexpr char ARCHIVE[] = "/.crosspoint/reading-stats.post-cutover";
+  if (!Storage.exists(ARCHIVE) && Storage.rename(DIR, ARCHIVE))
+    LOG_INF("RMIG", "Existing baseline verified; residual catalog and covers archived");
+  else
+    LOG_INF("RMIG", "Existing baseline verified; residual metadata retained");
   return true;
 }
 
@@ -314,62 +381,80 @@ bool prepare(ResolveDocument resolve, Receipt& receipt, char* buffer) {
   auto book = makeUniqueNoThrow<Snapshot>();
   auto entry = makeUniqueNoThrow<BookEntry>();
   auto line = makeUniqueNoThrow<char[]>(MAX_LINE + 2);
-  if (!global || !book || !entry || !line) return false;
+  if (!global || !book || !entry || !line) return migrationFailure("snapshot workspace allocation failed");
   TimeBuckets globalTime{}, time{};
   if (!readSnapshot(std::string(DIR) + "/global_v2.bin", *global, false) ||
       !readSnapshot(std::string(DIR) + "/time_global_v1.bin", globalTime, false) || !validStats(*global, globalTime))
-    return false;
+    return migrationFailure("global snapshot validation failed");
   HalFile catalog;
   const bool hasCatalog = Storage.exists(CATALOG);
-  if (!hasCatalog && Storage.exists("/.crosspoint/reading-stats/books_v1.bin.bak")) return false;
+  if (!hasCatalog && Storage.exists("/.crosspoint/reading-stats/books_v1.bin.bak"))
+    return migrationFailure("catalog primary missing; backup retained");
   if (hasCatalog && (!Storage.openFileForRead("RMIG", CATALOG, catalog) || catalog.isDirectory() ||
                      catalog.fileSize64() % sizeof(BookEntry) || catalog.fileSize64() / sizeof(BookEntry) > 2048))
-    return false;
+    return migrationFailure("catalog unreadable, invalid length or above limit");
   const size_t count = hasCatalog ? catalog.fileSize64() / sizeof(BookEntry) : 0;
   auto mappings = makeUniqueNoThrow<Mapping[]>(std::max<size_t>(1, count));
-  if (!mappings) return false;
+  if (!mappings) return migrationFailure("catalog mapping allocation failed");
   for (size_t i = 0; i < count; ++i) {
     if (catalog.read(entry.get(), sizeof(BookEntry)) != sizeof(BookEntry) || !entry->valid() || entry->path[0] != '/' ||
-        hash64(HASH_INIT, entry->path, strlen(entry->path)) != entry->hash())
+        hash64(HASH_INIT, entry->path, strlen(entry->path)) != entry->hash()) {
+      LOG_ERR("RMIG", "Invalid catalog entry: index=%u", static_cast<unsigned>(i));
       return false;
+    }
     auto& m = mappings[i];
     m.pathHash = entry->hash();
-    if (!decodeDocumentId(resolve(entry->path), m.id)) return false;
-    for (size_t j = 0; j < i; ++j)
-      if (m.id == mappings[j].id || m.pathHash == mappings[j].pathHash) return false;
+    if (!decodeDocumentId(resolve(entry->path), m.id)) {
+      LOG_ERR("RMIG", "Cannot resolve catalog document: index=%u", static_cast<unsigned>(i));
+      return false;
+    }
+    for (size_t j = 0; j < i; ++j) {
+      if (m.id == mappings[j].id || m.pathHash == mappings[j].pathHash) {
+        LOG_ERR("RMIG", "Ambiguous catalog identity: entries=%u,%u", static_cast<unsigned>(j),
+                static_cast<unsigned>(i));
+        return false;
+      }
+    }
     yieldWork();
   }
   if (!checkDirectory(mappings.get(), count)) return false;
 
   HalFile dest;
-  if (!Storage.openFileForWrite("RMIG", TEMP, dest)) return false;
+  if (!Storage.openFileForWrite("RMIG", TEMP, dest)) return migrationFailure("cannot create migration candidate");
   receipt.hadLog = Storage.exists(LOG);
   uint64_t prior = 0;
   if (receipt.hadLog) {
     HalFile old;
-    if (!Storage.openFileForRead("RMIG", LOG, old) || old.isDirectory()) return false;
+    if (!Storage.openFileForRead("RMIG", LOG, old) || old.isDirectory())
+      return migrationFailure("original JSONL unreadable");
     receipt.oldSize = old.fileSize64();
     uint64_t copied = 0;
     size_t length = 0;
     while (copied < receipt.oldSize) {
       const size_t n = std::min<uint64_t>(CHUNK, receipt.oldSize - copied);
-      if (old.read(buffer, n) != static_cast<int>(n) || dest.write(buffer, n) != n) return false;
+      if (old.read(buffer, n) != static_cast<int>(n) || dest.write(buffer, n) != n)
+        return migrationFailure("original JSONL copy failed");
       receipt.oldHash = hash64(receipt.oldHash, buffer, n);
       for (size_t j = 0; j < n; ++j) {
         const char c = buffer[j];
         if (c == '\n') {
           if (length && line[length - 1] == '\r') --length;
-          if (!inspectSession(line.get(), length, mappings.get(), count, prior)) return false;
+          if (!inspectSession(line.get(), length, mappings.get(), count, prior)) {
+            LOG_ERR("RMIG", "Invalid or unmatched legacy session at byte=%llu",
+                    static_cast<unsigned long long>(copied + j));
+            return false;
+          }
           length = 0;
         } else {
-          if (length >= MAX_LINE + 1) return false;
+          if (length >= MAX_LINE + 1) return migrationFailure("legacy JSONL record too long");
           line[length++] = c;
         }
       }
       copied += n;
       yieldWork();
     }
-    if (length || prior > global->totalSeconds()) return false;
+    if (length) return migrationFailure("legacy JSONL has incomplete final record");
+    if (prior > global->totalSeconds()) return migrationFailure("JSONL seconds exceed global snapshot");
   }
   // Fixed-width decimal with spaces (valid JSON) allows us to patch the count
   // after streaming the body without storing a second copy of it in memory.
@@ -393,8 +478,11 @@ bool prepare(ResolveDocument resolve, Receipt& receipt, char* buffer) {
       if (!readSnapshot(std::string(DIR) + "/book_" + suffix + "_v2.bin", *book, false) ||
           !readSnapshot(std::string(DIR) + "/time_" + suffix + "_v1.bin", time, false) || !validStats(*book, time) ||
           book->lastSequence > global->lastSequence || mappings[i].priorSeconds > book->totalSeconds() ||
-          !emitScope(writer, *book, time, entry.get(), &mappings[i], totals))
+          !emitScope(writer, *book, time, entry.get(), &mappings[i], totals)) {
+        LOG_ERR("RMIG", "Book snapshot validation or candidate write failed: index=%u",
+                static_cast<unsigned>(i));
         return false;
+      }
       yieldWork();
     }
   }
@@ -429,12 +517,13 @@ bool prepare(ResolveDocument resolve, Receipt& receipt, char* buffer) {
     read += n;
     yieldWork();
   }
-  if (prefixHash != receipt.oldHash || query->finish() != Status::Ready) return false;
+  if (prefixHash != receipt.oldHash || query->finish() != Status::Ready)
+    return migrationFailure("candidate prefix or parser verification failed");
   const auto& s = *query->summary();
   if (!s.baselineApplied || s.incompleteTail || s.rejected || s.booksLimited != (count > MAX_BOOKS) ||
       s.books != std::min(count, MAX_BOOKS) || s.overall.seconds != global->totalSeconds() ||
       s.overall.sessions != global->sessions || s.overall.turns != global->pageTurns)
-    return false;
+    return migrationFailure("candidate totals or catalog count differ from legacy snapshot");
   for (unsigned p = 0; p < 4; ++p)
     if (s.overall.periods[p] != globalTime.total[p]) return false;
   for (uint32_t i = 0; i < readingstats::kHistoryDays && i < global->latestDay; ++i) {
@@ -450,26 +539,57 @@ bool prepare(ResolveDocument resolve, Receipt& receipt, char* buffer) {
 
 bool migrationReady() { return ready; }
 
-bool migrationPending() { return Storage.exists(RECEIPT) || Storage.exists(BACKUP); }
+bool migrationPending() { return Storage.exists(RECEIPT) || Storage.exists(BACKUP) || Storage.exists(IMPORT_BACKUP); }
+
+bool publishImportCandidate(const char* candidate) {
+  if (!ready || migrationPending()) return false;
+  const bool hadLog = Storage.exists(LOG);
+  if (hadLog && !Storage.rename(LOG, IMPORT_BACKUP)) return false;
+  if (!Storage.rename(candidate, LOG)) {
+    if (hadLog && !Storage.rename(IMPORT_BACKUP, LOG)) ready = false;
+    return false;
+  }
+  if (hadLog && !Storage.remove(IMPORT_BACKUP)) {
+    // Do not permit reader appends or uploads until startup recovers.
+    ready = false;
+    return false;
+  }
+  return true;
+}
 
 bool migrateLegacy(ResolveDocument resolve, bool (*recoverLegacy)(), void (*yieldCallback)()) {
   yieldMigrationWork = yieldCallback;
   ready = false;
+  // Import publication is an append-only replacement. If interrupted before
+  // removing the original backup, roll back to it, not a partial candidate.
+  // No appends or uploads are permitted while that backup exists.
+  if (Storage.exists(IMPORT_BACKUP)) {
+    if ((Storage.exists(LOG) && !Storage.remove(LOG)) || !Storage.rename(IMPORT_BACKUP, LOG))
+      return migrationFailure("interrupted import publication needs recovery");
+    LOG_INF("RMIG", "Interrupted history import rolled back; original restored");
+  }
   if (!Storage.exists(DIR) && !Storage.exists(RECEIPT) && !Storage.exists(BACKUP)) {
     ready = true;
     return true;
   }
   auto buffer = makeUniqueNoThrow<char[]>(CHUNK);
-  if (!buffer) return false;
+  if (!buffer) return migrationFailure("migration buffer allocation failed");
   Receipt receipt;
   if (Storage.exists(RECEIPT)) {
     if (readReceipt(receipt) && recover(receipt, buffer.get())) return true;
     LOG_ERR("RMIG", "Interrupted migration needs recovery; originals retained");
     return false;
   }
-  if (Storage.exists(BACKUP) || !resolve || (recoverLegacy && !recoverLegacy()) ||
-      !prepare(resolve, receipt, buffer.get()) || !writeReceipt(receipt) || !recover(receipt, buffer.get())) {
-    LOG_ERR("RMIG", "Migration not committed; originals retained");
+  const char* stage = nullptr;
+  if (Storage.exists(BACKUP)) stage = "unexpected migration backup";
+  else if (!resolve) stage = "document resolver unavailable";
+  else if (recoverLegacy && !recoverLegacy()) stage = "legacy transaction recovery";
+  else if (recoverMetadataOnlyCutover(buffer.get())) return true;
+  else if (!prepare(resolve, receipt, buffer.get())) stage = "candidate preparation";
+  else if (!writeReceipt(receipt)) stage = "receipt publication";
+  else if (!recover(receipt, buffer.get())) stage = "candidate publication";
+  if (stage) {
+    LOG_ERR("RMIG", "Migration not committed; originals retained; stage=%s", stage);
     return false;
   }
   return true;

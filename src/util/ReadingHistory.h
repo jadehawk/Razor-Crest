@@ -50,6 +50,7 @@ struct Summary {
   std::array<char, 13> sourceMac{};
   bool sourceConflict = false;
   bool baselineApplied = false;  // Razor-Crest historical checkpoint, not individual sessions.
+  uint8_t importedSource = 0; // 1=CrossInk, 2=vCodex; permanent receipt in the log.
 };
 
 // One owner feeds bounded chunks. Results are available only after finish().
@@ -121,6 +122,7 @@ class Query {
   bool overflow = false;
   bool baselineOpen = false;
   bool baselineGlobal = false;
+  uint8_t importSource = 0; // nonzero while an additive import transaction is open.
   uint32_t baselineRemaining = 0;
   uint32_t baselineHash = 2166136261u;
 };

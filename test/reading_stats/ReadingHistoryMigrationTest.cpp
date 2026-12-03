@@ -99,6 +99,32 @@ void cases() {
   assert(Storage.files["/.crosspoint/reading_stats.json"] == "untouched");
   const auto result = Storage.files[LOG];
   assert(migrateLegacy(id) && Storage.files[LOG] == result);
+  // Already-migrated log plus metadata-only leftovers: archive only after
+  // verifying the entire log, without modifying its bytes or sync cursor.
+  constexpr char ARCHIVE[] = "/.crosspoint/reading-stats.post-cutover";
+  const auto recreateMetadata = [] {
+    Storage.mkdir(DIR);
+    Storage.mkdir("/.crosspoint/reading-stats/covers");
+    Storage.files[std::string(DIR) + "/books_v1.bin"] = "residual catalog";
+    Storage.files[std::string(DIR) + "/covers/book.bmp"] = "cover";
+  };
+  recreateMetadata();
+  Storage.failRenameTo = ARCHIVE;
+  assert(migrateLegacy(id) && Storage.exists(DIR) && Storage.files[LOG] == result);
+  Storage.failRenameTo.clear();
+  assert(migrateLegacy(id) && !Storage.exists(DIR) && Storage.files[LOG] == result);
+  assert(Storage.files[std::string(ARCHIVE) + "/covers/book.bmp"] == "cover");
+  assert(Storage.files[std::string(ARCHIVE) + "/books_v1.bin"] == "residual catalog");
+  assert(Storage.files[CURSOR] == cursor && migrateLegacy(id));
+  recreateMetadata();
+  assert(migrateLegacy(id) && Storage.exists(DIR) && Storage.files[LOG] == result);
+  // An actual counter, unknown file or malformed canonical history must
+  // never take the metadata-only recovery path.
+  Storage.files[std::string(DIR) + "/global_v2.bin"] = "counter";
+  assert(!migrateLegacy(id) && !migrationReady() && Storage.files[LOG] == result);
+  Storage.files.erase(std::string(DIR) + "/global_v2.bin");
+  Storage.files[LOG] += "{unfinished";
+  assert(!migrateLegacy(id) && !migrationReady() && Storage.exists(DIR));
   // Failed publication after the first rename. The exact old prefix and
   // validated candidate remain recoverable; no legacy data is deleted.
   seed();
@@ -184,9 +210,42 @@ void actualPicco(const char* path) {
   assert(!Storage.exists(DIR));
   std::puts("PASS automatic migration against copied Picco RST2 data");
 }
+void actualX4(const char* path) {
+  seed();
+  Storage.files.clear();
+  Storage.directories.clear();
+  Storage.mkdir(DIR);
+  Storage.mkdir("/.crosspoint/reading-stats/covers");
+  auto load = [&](const char* relative, const std::string& target) {
+    std::ifstream file(std::string(path) + "/" + relative, std::ios::binary);
+    assert(file.good());
+    Storage.files[target].assign(std::istreambuf_iterator<char>(file), {});
+  };
+  load("reading_sessions.jsonl", LOG);
+  load("reading_sessions_sync.json", CURSOR);
+  load("reading-stats/books_v1.bin", std::string(DIR) + "/books_v1.bin");
+  load("reading_sessions.migration.tmp", TEMP);
+  const auto original = Storage.files[LOG], cursor = Storage.files[CURSOR], temp = Storage.files[TEMP];
+  const auto catalog = Storage.files[std::string(DIR) + "/books_v1.bin"];
+  assert(migrateLegacy(id) && migrationReady());
+  assert(Storage.files[LOG] == original && Storage.files[CURSOR] == cursor && Storage.files[TEMP] == temp);
+  assert(!Storage.exists(DIR));
+  assert(Storage.files["/.crosspoint/reading-stats.post-cutover/books_v1.bin"] == catalog);
+  Provider p;
+  assert(p.begin() == Status::Scanning);
+  while (p.step() == Status::Scanning) {}
+  assert(p.summary() && p.summary()->baselineApplied && !p.summary()->rejected && !p.summary()->incompleteTail);
+  std::printf("PASS copied X4 recovery: seconds=%llu sessions=%llu books=%u bytes=%llu\n",
+              static_cast<unsigned long long>(p.summary()->overall.seconds),
+              static_cast<unsigned long long>(p.summary()->overall.sessions),
+              static_cast<unsigned>(p.summary()->books),
+              static_cast<unsigned long long>(p.summary()->bytes));
+  assert(migrateLegacy(id) && Storage.files[LOG] == original);
+}
 }  // namespace
 int main(int argc, char** argv) {
   cases();
   if (argc == 2) actualPicco(argv[1]);
+  if (argc == 3 && std::string(argv[1]) == "--x4") actualX4(argv[2]);
   std::puts("PASS migration publication, recovery and safe cleanup");
 }

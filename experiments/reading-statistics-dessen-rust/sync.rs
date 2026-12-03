@@ -1,6 +1,25 @@
 // Techy-Notes device-code grant. Fixed-size buffers, no credentials in UI or logs.
 // The native reader's session uploader remains the authoritative event producer.
 const TOKEN_PATH: &[u8] = b"/.crosspoint/reading-statistics-token.json";
+const MOVED_READER: &[u8]=b"Different Reader Detected";
+const REPAIR_FILE:&[u8]=b"/reader-repair";
+#[inline(never)]
+fn pairing_device_id(out:&mut [u8;65])->bool {
+    dsn_device_id(out)==64 && out[..64].iter().all(|c|c.is_ascii_hexdigit())
+}
+#[inline(never)]
+fn save_reader_token(token:&[u8])->bool{
+    let mut id=[0u8;65];
+    if !pairing_device_id(&mut id){return false;}
+    let mut file=[0u8;176];
+    let mut w=HistoryJson::new(&mut file);
+    w.raw(b"{");
+    // HistoryJson::quoted inserts a leading comma, so write the first key
+    // directly and use the helper for the second field.
+    w.raw(b"\"token\":\"");w.raw(token);w.raw(b"\"");
+    w.quoted(b"reader",&id[..64]);w.raw(b"}\n");
+    match w.finish(){Some(n)=>dsn_fs_write(TOKEN_PATH,&file[..n])==0,None=>false}
+}
 const CODE_HEAD: &[u8] = b"POST https://sync.techy-notes.com/api/device/code\nContent-Type: application/json\n";
 const TOKEN_HEAD: &[u8] = b"POST https://sync.techy-notes.com/api/device/token\nContent-Type: application/json\n";
 const LOGIN_HEAD: &[u8] = b"POST https://sync.techy-notes.com/api/device/login-code\nAuthorization: Bearer ";
@@ -61,6 +80,21 @@ impl Pairing {
             let raw = &file[..n as usize];
             if let Some(token) = json_string(raw, b"token").or_else(|| json_string(raw, b"access_token")) {
                 if valid_token(token) {
+                    let mut id=[0u8;65];
+                    let have_id=pairing_device_id(&mut id);
+                    let moved=match json_string(raw,b"reader"){
+                        Some(saved)=>!have_id || saved!=&id[..64],
+                        None=>dsn_reading_stats_read(7,3,&mut [])==1
+                    };
+                    if moved{
+                        // Never revoke the old reader remotely. Its credential
+                        // is unusable here; keep the original upload checkpoint.
+                        let _=app_write(REPAIR_FILE,b"1");
+                        let _=dsn_fs_delete(TOKEN_PATH);
+                        clear_account_cache_preserving_history();
+                        result.message=MOVED_READER;
+                        return result;
+                    }
                     result.phase = PairPhase::Paired;
                     result.access_token.copy_from_slice(token);
                     result.message = b"Open Web Statistics to sign in";
@@ -68,6 +102,10 @@ impl Pairing {
             }
         }
         if result.phase != PairPhase::Paired {
+            if app_read(REPAIR_FILE,&mut file[..1])==1 && file[0]==b'1'{
+                result.message=MOVED_READER;
+                return result;
+            }
             let n=StatsSettings::path(&mut file,STANDARD_CACHE_FILE);
             let mut cached=[0u8;STANDARD_CACHE_BYTES];
             if n>0 {
@@ -90,7 +128,13 @@ impl Pairing {
     #[inline(never)]
     fn send(head: &[u8], body: &[u8], buffer: &mut [u8], progress: Option<&mut NetworkProgress>) -> Result<usize, PairPhase> {
         // The firmware connects saved networks and releases guest memory as needed.
-        if !match progress {Some(p)=>p.connect(),None=>dsn_wifi_connect()>=0} { return Err(PairPhase::NetworkError); }
+        let connected=if head==CODE_HEAD {
+            // Only the explicitly confirmed generation of a pairing code
+            // can open Wi-Fi setup. Polls and automatic refresh stay silent.
+            let rc=dsn_wifi_connect_interactive();
+            if rc==-1 || rc==ERR_UNAVAILABLE{dsn_wifi_connect()>=0}else{rc>=0}
+        }else{match progress {Some(p)=>p.connect(),None=>dsn_wifi_connect()>=0}};
+        if !connected {return Err(PairPhase::NetworkError);}
         let n = dsn_net_request(head, body, buffer);
         if n < 0 { return Err(PairPhase::NetworkError); }
         let n = n as usize;
@@ -207,7 +251,7 @@ impl Pairing {
             }
             Err(e) => {
                 self.phase = e;
-                self.message = b"Cannot reach Techy-Notes";
+                self.message = if e==PairPhase::NetworkError{b"Wi-Fi connection unavailable. Retry."}else{b"Cannot reach Techy-Notes"};
             }
         }
     }
@@ -232,13 +276,8 @@ impl Pairing {
             Ok(n) => {
                 if let Some(token) = json_string(&resp[..n], b"access_token") {
                     if valid_token(token) {
-                        let mut file = [0u8; 92];
-                        let prefix = b"{\"token\":\"";
-                        file[..prefix.len()].copy_from_slice(prefix);
-                        file[prefix.len()..prefix.len()+token.len()].copy_from_slice(token);
-                        let end = prefix.len() + token.len();
-                        file[end..end+3].copy_from_slice(b"\"}\n");
-                        if dsn_fs_write(TOKEN_PATH, &file[..end+3]) == 0 {
+                        if save_reader_token(token) {
+                            let _=app_write(REPAIR_FILE,b"0");
                             self.phase = PairPhase::Paired;
                             self.access_token.copy_from_slice(token);
                             self.message = b"Reader paired successfully";
@@ -378,6 +417,98 @@ impl Ui {
     }
 
     #[inline(never)]
+    fn history_confirmation(&self, kind:u8, totals:&[u32;2]){
+        if kind>=2 {self.new_history_dialog(totals,kind==3);return;}
+        let (title,message):(&[u8],&[u8])=if kind==1{
+            (b"Reader connected. Upload history?",b"Upload local reading history now? Cancel to refresh only.")
+        }else{
+            (b"Upload this reader's history?",b"Upload only this reader's own history, never copied history. Server statistics will also refresh.")
+        };
+        self.network_dialog(7,title,message,false,b"Continue");
+    }
+    // The confirmation uses the same measured action bounds for draw and tap.
+    #[inline(never)]
+    fn new_history_buttons(&self,label:&[u8])->(i32,i32,i32,i32,i32,i32){
+        let (yes,no,_,yw,nw,h)=self.overall_sync_confirmation_buttons(label);
+        (yes,no,self.content_bottom()-h-24,yw,nw,h)
+    }
+    // Measure and draw individual lines. Native GfxRenderer and the desktop
+    // target have different multiline wrapping implementations.
+    #[inline(never)]
+    fn history_paragraph(&self,mut y:i32,message:&[u8],font:i32,flags:i32,draw:bool)->i32{
+        let width=self.w-2*G-20;
+        let lh=dsn_line_height(font);
+        let mut start=0;
+        let mut previous=0;
+        for i in 0..=message.len(){
+            let end=i==message.len();
+            if end || message[i]==b' ' || message[i]==b'\n'{
+                if previous>start && (dsn_measure_text(&message[start..i],font,flags)>>16) as i32>width{
+                    if draw{text(G+10,y,width,lh,&message[start..previous],font,LEFT,flags);}
+                    y+=lh;start=previous+1;
+                }
+                if end || message[i]==b'\n'{
+                    if draw{text(G+10,y,width,lh,&message[start..i],font,LEFT,flags);}
+                    y+=lh;start=i+1;
+                }
+                previous=i;
+            }
+        }
+        y+3
+    }
+    #[inline(never)]
+    fn history_content(&self,totals:&[u32;2],font:i32,draw:bool,transfer:bool)->i32{
+        let lh=dsn_line_height(font);
+        let w=self.w-2*G;
+        let mut y=13+self.ls+self.lt+7;
+        if transfer{
+            y=self.history_paragraph(y,b"Transfer Reading History?",font,BOLD,draw);
+            y=self.history_paragraph(y,b"This SD card was used in another reader. Transfer its history if you replaced or upgraded your reader.",font,0,draw);
+        }else{
+            y=self.history_paragraph(y,b"New Reading History",font,BOLD,draw);
+            y=self.history_paragraph(y,b"This reader already has server stats.",font,0,draw);
+            y=self.history_paragraph(y,b"Possible reasons:\n- SD card replaced or formatted\n- Reading stats reset\n- History imported from other firmware",font,0,draw);
+        }
+        let time=if totals[0]<60{label!(n(totals[0]),s(b"s"))}else{dur(totals[0])};
+        let sessions=label!(n(totals[1]),s(if totals[1]==1{b" session".as_slice()}else{b" sessions"}));
+        if draw{
+            self.panel(G+10,y,w-20,2*lh+6);
+            text(G+16,y+3,w-32,lh,if transfer{b"History to transfer"}else{b"History to add"},font,CENTER,0);
+            text(G+16,y+lh+3,(w-32)/2,lh,time.get(),font,CENTER,BOLD);
+            text(G+16+(w-32)/2,y+lh+3,(w-32)/2,lh,sessions.get(),font,CENTER,BOLD);
+        }
+        y+=2*lh+10;
+        if transfer{
+            y=self.history_paragraph(y,b"Existing server stats are kept. Previously uploaded history is not added twice.",font,0,draw);
+            return self.history_paragraph(y,b"Transfer before reading on this device. After transfer, new sessions sync normally. The old reader cannot upload this same history.",font,0,draw);
+        }
+        y=self.history_paragraph(y,b"Server stats are kept. Only add history not already uploaded.",font,0,draw);
+        y=self.history_paragraph(y,b"One-time confirmation",font,BOLD,draw);
+        self.history_paragraph(y,b"After upload, new sessions sync normally. This prompt returns only after the changes above.",font,0,draw)
+    }
+    #[inline(never)]
+    fn new_history_dialog(&self,totals:&[u32;2],transfer:bool){
+        let accept:&[u8]=if transfer{b"Transfer"}else{b"Add History"};
+        dsn_clear();self.header(7);
+        let top=13+self.ls+self.lt;
+        let w=self.w-2*G;
+        let bottom=if self.touch{self.new_history_buttons(accept).2-8}else{self.content_bottom()-18};
+        self.panel(G,top,w,self.content_bottom()-top-13);
+        let font=if self.history_content(totals,SMALL,false,transfer)<=bottom{SMALL}else{0};
+        // Never draw the explanation over the controls even with unusual
+        // theme font metrics. A smaller system font is used only if needed.
+        let _=dsn_set_clip(G,top,w,bottom-top);
+        self.history_content(totals,font,true,transfer);
+        let _=dsn_set_clip(0,0,-1,-1);
+        if self.touch{
+            let (yes,no,y,yw,nw,h)=self.new_history_buttons(accept);
+            for (x,bw,label) in [(yes,yw,accept),(no,nw,b"Cancel".as_slice())]{
+                dsn_stroke(x,y,bw,h,BLACK,2,7,15);
+                text(x+4,y+(h-self.lb)/2,bw-8,self.lb,label,BODY,CENTER,BOLD);
+            }
+        }
+    }
+    #[inline(never)]
     fn network_dialog(&self, page: i32, title: &[u8], message: &[u8], generating: bool, accept: &[u8]) {
         dsn_clear();
         self.header(page);
@@ -440,6 +571,16 @@ impl Ui {
         let y = 13 + self.ls + self.lt;
         let h = (self.content_bottom() - y - 13).max(1);
         self.panel(x, y, w, h);
+        if pairing.message==MOVED_READER {
+            let tx=x+12;let tw=w-24;
+            text(tx,y+12,tw,self.lt,MOVED_READER,TITLE,CENTER,BOLD);
+            dsn_text_box(tx,y+self.lt+24,tw,4*self.ls,b"This SD card was used in another reader. Pair with your existing account to continue syncing.",SMALL,CENTER,4,0);
+            dsn_text_box(tx,y+self.lt+28+4*self.ls,tw,2*self.ls,b"Your reading history is preserved.",SMALL,CENTER,2,BOLD);
+            let (bx,by,bw,bh)=self.sync_button_bounds();
+            if self.touch{dsn_stroke(bx,by,bw,bh,BLACK,2,7,15);}
+            text(bx+4,by+(bh-self.lb)/2,bw-8,self.lb,b"Pair This Reader",BODY,CENTER,BOLD);
+            return;
+        }
         if pairing.phase == PairPhase::Paired {
             let tx=x+12;let tw=w-24;
             text(tx,y+18,tw,self.lt,b"READER PAIRED",TITLE,CENTER,BOLD);
@@ -465,8 +606,8 @@ impl Ui {
         text(tx, yy, tw, self.lb, if pairing.phase == PairPhase::Paired {
             b"READER PAIRED" } else { b"NOT PAIRED" }, BODY, CENTER, BOLD);
         yy += self.lb + 14;
-        text(tx, yy, tw, self.lb, pairing.message, BODY, CENTER, 0);
-        yy += self.lb + 15;
+        dsn_text_box(tx, yy, tw, 2*self.lb, pairing.message, BODY, CENTER, 2, 0);
+        yy += 2*self.lb + 8;
         if pairing.phase == PairPhase::Code {
             if self.w >= 640 {
                 // Landscape: QR and pairing instructions share the card.
@@ -497,7 +638,8 @@ impl Ui {
                 }
             }
         } else {
-            text(tx, yy, tw, self.lb, b"Pair without an existing account", SMALL, CENTER, 0);
+            let hint:&[u8]=if pairing.phase==PairPhase::NetworkError{b"Connect to Wi-Fi and try again."}else{b"Pair without an existing account"};
+            text(tx, yy, tw, self.lb, hint, SMALL, CENTER, 0);
             if !self.touch {
                 yy += self.lb + 20;
                 text(tx, yy, tw, self.lb, b"Open: Generate pairing code", BODY, CENTER, BOLD);
@@ -520,7 +662,11 @@ impl Ui {
 }
 
 #[inline(never)]
-fn clear_account_cache(){
+fn clear_account_cache(){clear_account_cache_impl(false);}
+#[inline(never)]
+fn clear_account_cache_preserving_history(){clear_account_cache_impl(true);}
+#[inline(never)]
+fn clear_account_cache_impl(preserve_history:bool){
         let mut path = [0u8; 192];
         let n = dsn_fs_app_dir(&mut path);
         if n > 0 {
@@ -530,6 +676,7 @@ fn clear_account_cache(){
                            b"/server-overview.json.part", b"/web-login.json.part",
                            b"/history-upload-v1", b"/history-upload-v1.bak", b"/history-upload-v1.part", CALENDAR_CACHE_FILE, b"/server-calendar.bin.bak", b"/server-calendar.bin.part"];
             for suffix in SUFFIXES.iter().copied() {
+                if preserve_history && suffix.starts_with(HISTORY_STATE){continue;}
                 if end + suffix.len() <= path.len() {
                     path[end..end + suffix.len()].copy_from_slice(suffix);
                     let _ = dsn_fs_delete(&path[..end + suffix.len()]);

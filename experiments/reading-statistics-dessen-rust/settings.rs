@@ -41,19 +41,19 @@ impl StatsSettings {
         if !self.save_failed{self.auto_fetch=!self.auto_fetch;}    }
 }
 // The same compact row order drives drawing, focus and touch hit testing.
-const SETTINGS_ORDER:[u8;7]=[3,2,4,5,0,1,6];
+const SETTINGS_ORDER:[u8;8]=[3,2,4,5,0,1,6,7];
 #[inline(never)]
-fn settings_visible(row:u8,sleep:bool,upload:bool,mode:u8,manage:bool)->bool {
-    match row{4=>mode==1||mode==3,1=>sleep,3=>upload&&mode==1,5=>mode==1||mode==2,6=>manage,_=>true}
+fn settings_visible(row:u8,sleep:bool,upload:bool,mode:u8,manage:bool,import:bool)->bool {
+    match row{4=>mode==1||mode==3,1=>sleep,3=>upload&&mode==1,5=>mode==1||mode==2,6=>manage,7=>import,_=>true}
 }
 #[inline(never)]
-fn settings_step(focus:u8,forward:bool,sleep:bool,upload:bool,mode:u8,manage:bool)->u8{
+fn settings_step(focus:u8,forward:bool,sleep:bool,upload:bool,mode:u8,manage:bool,import:bool)->u8{
     let order=SETTINGS_ORDER;
     let mut i=order.iter().position(|&v|v==focus).unwrap_or(0);
     loop{
-        i=(i+if forward{1}else{6})%7;
+        i=(i+if forward{1}else{7})%8;
         let row=order[i];
-        if settings_visible(row,sleep,upload,mode,manage){return row;}
+        if settings_visible(row,sleep,upload,mode,manage,import){return row;}
     }
 }
 #[inline(never)]
@@ -67,12 +67,15 @@ impl Ui {
     fn settings_layout(&self,sleep:bool,upload:bool,mode:u8,manage:bool)->(i32,i32,i32,i32,i32){
         let top=13+self.ls+self.lt;
         let actions=1+i32::from(mode==1||mode==3)+i32::from(mode==1||mode==2)+i32::from(upload&&mode==1);
-        let prefs=1+i32::from(sleep)+i32::from(manage);
+        let prefs=1+i32::from(sleep)+i32::from(manage)+i32::from(self.import_available);
         let gap=6;
-        let head=self.ls+10;
-        let info=5*self.ls+14;
+        let head=self.ls+6;
+        // The status card has a hard boundary, independent of visible rows.
+        let status_top=self.content_bottom()-3*self.ls-24;
+        let roomy=status_top-top-2*head-3*gap-(actions+prefs)*(self.ls+3)>=5*self.ls+14;
+        let info=if roomy{5*self.ls+14}else{4*self.ls+10};
         let action_top=top+info+gap;
-        let row=((self.content_bottom()-action_top-2*head-gap-2*self.ls-19)/(actions+prefs)).min(self.lb+20).max(self.ls+3);
+        let row=((status_top-action_top-2*head-2*gap)/(actions+prefs)).min(self.lb+20).max(1);
         let pref_top=action_top+head+actions*row+gap;
         (action_top,pref_top,head,row,prefs)
     }
@@ -83,7 +86,7 @@ impl Ui {
         let i=match row{
             2=>i32::from(upload&&mode==1),4=>1+i32::from(upload&&mode==1),
             5=>1+i32::from(upload&&mode==1)+i32::from(mode==1||mode==3),
-            1=>1,6=>1+i32::from(sleep),_=>0
+            1=>1,6=>1+i32::from(sleep),7=>1+i32::from(sleep)+i32::from(manage),_=>0
         };
         let y=if action{action_top}else{pref_top};
         (G+8,y+head+i*h,self.w-2*G-16,h-3)
@@ -99,8 +102,11 @@ impl Ui {
         dsn_line(G+8,top+self.ls+6,G+w-8,top+self.ls+6,1,DARK);
         text(G+10,top+self.ls+9,w-20,self.ls,if mode==2{b"Connected via KOSync"}else if mode==1{b"Connected via pairing code"}else{b"Not connected"},SMALL,LEFT,0);
         text(G+10,top+2*self.ls+9,w-20,self.ls,if mode==2{configured_name(sync_url)}else if paired{b"Techy-Notes Sync"}else if mode==3{b"Configured KOSync server"}else{b"No KOSync account configured"},SMALL,LEFT,BOLD);
-        let address:&[u8]=if mode==1{b"sync.techy-notes.com"}else if sync_url.is_empty(){b"--"}else{sync_url};
-        dsn_text_box(G+10,top+3*self.ls+9,w-20,self.ls,address,SMALL,LEFT,1,0);
+        let roomy=action_top-top-6>=5*self.ls+14;
+        if roomy{
+            let address:&[u8]=if mode==1{b"sync.techy-notes.com"}else if sync_url.is_empty(){b"--"}else{sync_url};
+            dsn_text_box(G+10,top+3*self.ls+9,w-20,self.ls,address,SMALL,LEFT,1,0);
+        }
         let now=dsn_time();let age=now.saturating_sub(server.last_synced);
         // Keep the entire status within the shared 24-byte label buffer.
         let last=if server.last_synced==0{label!(s(b"Last refresh: Never"))}
@@ -112,13 +118,13 @@ impl Ui {
                     else{(age/86400,b"d ago")};
                 label!(s(b"Last refresh: "),n(value),s(unit))
             };
-        text(G+10,top+4*self.ls+9,w-20,self.ls,last.get(),SMALL,LEFT,0);
+        text(G+10,top+(3+i32::from(roomy))*self.ls+9,w-20,self.ls,last.get(),SMALL,LEFT,0);
         self.panel(G,action_top,w,pref_top-action_top-6);
         text(G+10,action_top+4,w-20,self.ls,b"Sync Actions",SMALL,LEFT,BOLD);
         self.panel(G,pref_top,w,head+prefs*rh);
         text(G+10,pref_top+4,w-20,self.ls,b"Preferences",SMALL,LEFT,BOLD);
         for row in SETTINGS_ORDER{
-            if !settings_visible(row,sleep,upload,mode,manage){continue;}
+            if !settings_visible(row,sleep,upload,mode,manage,self.import_available){continue;}
             let (x,y,bw,bh)=self.settings_bounds(row,sleep,upload,mode,manage);
             if !self.touch&&focus==row{dsn_fill_round(x,y,bw,bh,LIGHT,7,15);}
             dsn_stroke(x,y,bw,bh,BLACK,1,7,15);
@@ -129,6 +135,7 @@ impl Ui {
                 3=>b"Upload & refresh",
                 4=>if paired{b"Open Web Stats"}else{b"Use - KOSYNC Account"},
                 5=>b"Disconnect Reader",
+                7=>b"Import Reading History",
                 _=>b"Manage Hidden Books"
             };
             if row<2{
@@ -139,13 +146,18 @@ impl Ui {
                 text(x+bw-sw-6,y+(bh-self.ls)/2,sw,self.ls,status,SMALL,RIGHT,BOLD);
             }else{text(x+6,y+(bh-self.ls)/2,bw-12,self.ls,caption,SMALL,CENTER,BOLD);}
         }
-        let y=self.content_bottom()-2*self.ls-15;
-        if settings.save_failed{
-            text(G+12,y,w-24,self.ls,b"Could not save setting / sleep image",SMALL,LEFT,BOLD);
-        }else if !message.is_empty(){
-            dsn_text_box(G+12,y,w-24,self.ls,message,SMALL,LEFT,1,0);
-            if refresh.is_some(){text(G+12,y+self.ls,w-24,self.ls,
-                if refresh==Some(true){b"Server statistics refreshed"}else{b"Server refresh failed"},SMALL,LEFT,BOLD);}
+        if settings.save_failed || !message.is_empty(){
+            let status_top=self.content_bottom()-3*self.ls-24;
+            self.panel(G,status_top,w,3*self.ls+12);
+            let y=status_top+6;
+            if settings.save_failed{
+                dsn_text_box(G+12,y,w-24,3*self.ls,b"Could not save setting / sleep image",SMALL,LEFT,3,BOLD);
+            }else{
+                let lines=if refresh.is_some(){2}else{3};
+                dsn_text_box(G+12,y,w-24,lines*self.ls,message,SMALL,LEFT,lines,0);
+                if refresh.is_some(){text(G+12,y+2*self.ls,w-24,self.ls,
+                    if refresh==Some(true){b"Server statistics refreshed"}else{b"Server refresh failed"},SMALL,LEFT,BOLD);}
+            }
         }
     }
 }

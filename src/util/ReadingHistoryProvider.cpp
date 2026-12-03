@@ -13,7 +13,7 @@ constexpr char HISTORY_PATH[] = "/.crosspoint/reading_sessions.jsonl";
 // Derived and disposable; not in the legacy reading-stats directory.
 constexpr char CACHE_PATH[] = "/.crosspoint/reading_sessions-history.cache";
 constexpr char TEMP_PATH[] = "/.crosspoint/reading_sessions-history.cache.tmp";
-constexpr char MAGIC[] = "RHISTC07";
+constexpr char MAGIC[] = "RHISTC09";
 constexpr uint64_t HASH_INITIAL = 14695981039346656037ULL;
 constexpr size_t HEADER = 288, DAY_BYTES = 20, WEEK_BYTES = 68, BOOK_BYTES = 432, BOOK_INDEX_BYTES = 28;
 constexpr size_t WEEK_START = HEADER + HISTORY_DAYS * DAY_BYTES;
@@ -66,7 +66,7 @@ void encodeSummary(char* p, const Summary& s) {
   put(p + 192, s.overall.turns, 8);
   put(p + 200, s.book.turns, 8);
   put(p + 208, (s.overall.turnsComplete ? 1 : 0) | (s.book.turnsComplete ? 2 : 0), 4);
-  put(p + 212, 0, 4);
+  put(p + 212, s.importedSource, 4);
   memcpy(p + 216, s.sourceId.data(), 16);
   memcpy(p + 232, s.sourceMac.data(), 13);
   put(p + 245, s.sourceConflict ? 1 : 0, 1);
@@ -91,7 +91,8 @@ bool decodeSummary(const char* p, Summary& s) {
   s.overall.turns = get(p + 192, 8);
   s.book.turns = get(p + 200, 8);
   const auto coverage = get(p + 208, 4);
-  if (coverage > 3 || get(p + 212, 4)) return false;
+  if (coverage > 3 || get(p + 212, 4) > 2) return false;
+  s.importedSource = static_cast<uint8_t>(get(p + 212, 4));
   s.overall.turnsComplete = coverage & 1;
   s.book.turnsComplete = coverage & 2;
   memcpy(s.sourceId.data(), p + 216, 16);
@@ -100,7 +101,7 @@ bool decodeSummary(const char* p, Summary& s) {
   s.sourceConflict = get(p + 245, 1) != 0;
   return s.books <= MAX_BOOKS && (!s.booksLimited || s.books == MAX_BOOKS) && s.anchorDay <= 47482 &&
          s.latestDay <= 47482 && s.activeDays <= HISTORY_DAYS && s.bookActiveDays <= HISTORY_DAYS &&
-         (s.baselineApplied || (s.bookActiveDays <= s.activeDays && s.book.sessions <= s.overall.sessions &&
+         (s.baselineApplied || s.importedSource || (s.bookActiveDays <= s.activeDays && s.book.sessions <= s.overall.sessions &&
                                 s.book.seconds <= s.overall.seconds)) &&
          s.overall.datedSessions <= s.overall.sessions && s.book.datedSessions <= s.book.sessions;
 }

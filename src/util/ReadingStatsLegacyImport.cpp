@@ -24,17 +24,7 @@ void setTotals(Snapshot& delta, uint64_t seconds, uint32_t sessions, uint32_t tu
   delta.seal();
 }
 
-bool readCrossInkStats(const std::string& filename, Counters& totals) {
-  HalFile file;
-  if (!Storage.openFileForRead("RST", filename, file)) return false;
-  const size_t length = file.fileSize();
-  uint8_t buffer[73] = {};
-  const int got = length <= sizeof(buffer) ? file.read(buffer, length) : -1;
-  file.close();
-  return got == static_cast<int>(length) && crossInkBook(buffer, length, totals);
-}
-
-bool tryCrossInkBook(const char* path, const char* title, const char* author, bool hasGlobal, ImportReport& report) {
+bool tryCrossInkBook(const char* path, const char* title, const char* author, const Preview& preview, ImportReport& report) {
   if (!path || *path != '/' || strstr(path, "..") || !Storage.exists(path)) return true;
   const size_t size = strlen(path);
   if (size < 6 || strcmp(path + size - 5, ".epub") != 0) return true;
@@ -44,18 +34,10 @@ bool tryCrossInkBook(const char* path, const char* title, const char* author, bo
   for (const unsigned char* it = reinterpret_cast<const unsigned char*>(path); *it; ++it)
     hash = (hash ^ *it) * 1099511628211ull;
   const std::string dir = "/.crosspoint/epub_" + std::to_string(hash);
-  std::string statsPath;
-  for (const char* name : {"stats_v5.bin", "stats_v4.bin", "stats.bin"}) {
-    const std::string candidate = dir + "/" + name;
-    if (Storage.exists(candidate.c_str())) {
-      statsPath = candidate;
-      break;
-    }
-  }
-  if (statsPath.empty()) return true;
-
+  const std::string statsPath = dir + "/stats_v7_" + preview.crossInkOrigin + ".bin";
+  if (!Storage.exists(statsPath.c_str()) && !Storage.exists((statsPath + ".bak").c_str())) return true;
   Counters numbers{};
-  if (!readCrossInkStats(statsPath, numbers)) {
+  if (!readCrossInkSlots(statsPath, false, numbers)) {
     ++report.errors;
     return false;
   }
@@ -63,7 +45,7 @@ bool tryCrossInkBook(const char* path, const char* title, const char* author, bo
   setTotals(delta, numbers.totalSeconds, numbers.sessions, numbers.turns);
   const std::string key = std::string("crossink:book:") + path;
   const auto result =
-      readingstats::importLegacy(LegacySource::CrossInk, key.c_str(), path, title, author, delta, !hasGlobal);
+      readingstats::importLegacy(LegacySource::CrossInk, key.c_str(), path, title, author, delta, !preview.present);
   ++report.booksSeen;
 #if defined(ARDUINO)
   yield();
@@ -82,6 +64,7 @@ bool tryCrossInkBook(const char* path, const char* title, const char* author, bo
 
 bool importCrossInk(ImportReport& report) {
   const Preview preview = inspect(Source::CrossInk);
+  if (!preview.present || !preview.supported) return false;
   const bool hasGlobal = preview.present;
   if (hasGlobal) {
     report.sourcePresent = true;
@@ -104,14 +87,14 @@ bool importCrossInk(ImportReport& report) {
   // preserves the exact path needed to resolve CrossInk's hashed cache name.
   const auto& recentBooks = RECENT_BOOKS.getBooks();
   if (!std::all_of(recentBooks.begin(), recentBooks.end(), [&](const auto& book) {
-        return tryCrossInkBook(book.path.c_str(), book.title.c_str(), book.author.c_str(), hasGlobal, report);
+        return tryCrossInkBook(book.path.c_str(), book.title.c_str(), book.author.c_str(), preview, report);
       }))
     return false;
   // Also revisit the native BIN index; it can contain books no longer recent.
   for (uint32_t i = 0, count = readingstats::bookCount(); i < count; ++i) {
     BookEntry book{};
     if (!readingstats::bookAt(i, book)) return false;
-    if (!tryCrossInkBook(book.path, book.title, book.author, hasGlobal, report)) return false;
+    if (!tryCrossInkBook(book.path, book.title, book.author, preview, report)) return false;
   }
   report.sourcePresent |= report.booksSeen != 0;
   return report.sourcePresent;
