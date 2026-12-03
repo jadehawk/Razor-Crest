@@ -1,7 +1,5 @@
 # Razor-Crest
 
-<a href="docs/images/razor-crest/reading-statistics-contact-sheet.jpg"><img src="docs/images/razor-crest/reading-statistics-contact-sheet.jpg" alt="Contact sheet of five photographed Reading Statistics screens" width="720"></a>
-
 **A personal fork of [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader), built around a more customizable e-reader.**
 
 Razor-Crest keeps CrossPoint's reading experience and adds a growing ecosystem of **on-device plugins, downloadable UI themes, wallpaper collections, native reading statistics, and customizable sleep screens**. The goal is to make these additions usable directly on the reader, including on the memory-constrained X3.
