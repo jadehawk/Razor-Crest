@@ -112,6 +112,9 @@ TEST(OtaVersion, LengthDelimitedBoardNamesSelectSpecialAssets) {
       otaversion::buildBoardAssetSuffix("metalio_eink4;", sizeof("metalio_eink4") - 1, true, suffix, sizeof(suffix)));
   EXPECT_STREQ(suffix, "-metalio-eink4");
 
+  ASSERT_TRUE(otaversion::buildBoardAssetSuffix("metalio_eink4_plus;", sizeof("metalio_eink4_plus") - 1, true, suffix, sizeof(suffix)));
+  EXPECT_STREQ(suffix, "-metalio-eink4-plus");
+
   ASSERT_TRUE(otaversion::buildBoardAssetSuffix("eego_a4;", sizeof("eego_a4") - 1, true, suffix, sizeof(suffix)));
   EXPECT_STREQ(suffix, "-eego-a4");
 }
@@ -124,6 +127,9 @@ TEST(OtaVersion, UpstreamBoardSuffixesKeepUnderscores) {
   ASSERT_TRUE(
       otaversion::buildBoardAssetSuffix("metalio_eink4;", sizeof("metalio_eink4") - 1, false, suffix, sizeof(suffix)));
   EXPECT_STREQ(suffix, "-metalio_eink4");
+
+  ASSERT_TRUE(otaversion::buildBoardAssetSuffix("metalio_eink4_plus;", sizeof("metalio_eink4_plus") - 1, false, suffix, sizeof(suffix)));
+  EXPECT_STREQ(suffix, "-metalio_eink4_plus");
 
   ASSERT_TRUE(otaversion::buildBoardAssetSuffix("eego_a4;", sizeof("eego_a4") - 1, false, suffix, sizeof(suffix)));
   EXPECT_STREQ(suffix, "-eego_a4");

@@ -105,7 +105,7 @@ bool belongsToControlsGroup(const SettingInfo& setting, ControlsGroup group) {
              field == &CrossPointSettings::backShortToFileBrowser;
     case ControlsGroup::Side:
       return shared || field == &CrossPointSettings::sideButtonLayout ||
-             field == &CrossPointSettings::sideButtonFollowOrientation;
+             field == &CrossPointSettings::sideButtonFollowOrientation || shortcut_button::isSetting(field);
     case ControlsGroup::Touch:
       return field == &CrossPointSettings::touchReaderControls || field == &CrossPointSettings::pageTurnGesture ||
              field == &CrossPointSettings::previousPageGesture || field == &CrossPointSettings::showReaderMenu;
@@ -308,7 +308,10 @@ void SettingsActivity::rebuildSettings() {
   // stock layout has one app slot (partitions_picco.csv), so it cannot update
   // itself either way.
   if (!BoardConfig::isPicco()) {
-    addAction(SettingsSection::General, StrId::STR_CHECK_UPDATES, SettingAction::CheckForUpdates);
+    // Plus beta releases are deliberately separate from the stable/nightly OTA feeds.
+    if (!BoardConfig::isMetalioEInk4Plus()) {
+      addAction(SettingsSection::General, StrId::STR_CHECK_UPDATES, SettingAction::CheckForUpdates);
+    }
     addAction(SettingsSection::General, StrId::STR_SD_FIRMWARE_UPDATE, SettingAction::SdFirmwareUpdate);
   }
   addAction(SettingsSection::General, StrId::STR_ABOUT, SettingAction::About);

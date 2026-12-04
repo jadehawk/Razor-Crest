@@ -34,7 +34,7 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   // --- Display ---
   emit(SettingInfo::StaticEnum(StrId::STR_SLEEP_SCREEN, &CrossPointSettings::sleepScreen, SLEEP_SCREEN_VALUES,
                                "sleepScreen", StrId::STR_CAT_DISPLAY));
-#if !FREEINK_DEVICE_METALIO_EINK4
+#if !FREEINK_DEVICE_METALIO_EINK4 && !FREEINK_DEVICE_METALIO_EINK4_PLUS
   // Razor-Crest: preserve the timed refresh key and menu entry with the
   // upstream visitor-based, non-retained settings list.
   emit(SettingInfo::Enum(
@@ -460,6 +460,12 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
     for (unsigned i = 0; i < 3; ++i) {
       emit(SettingInfo::StaticEnum(home_button::GESTURE_LABELS[i], home_button::FIELDS[i], home_button::ACTION_LABELS,
                                    home_button::KEYS[i], StrId::STR_CAT_CONTROLS));
+    }
+  }
+  if (BoardConfig::isMetalioEInk4Plus()) {
+    for (unsigned i = 0; i < 3; ++i) {
+      emit(SettingInfo::StaticEnum(shortcut_button::GESTURE_LABELS[i], shortcut_button::FIELDS[i],
+                                   home_button::ACTION_LABELS, shortcut_button::KEYS[i], StrId::STR_CAT_CONTROLS));
     }
   }
 }

@@ -1,0 +1,78 @@
+name: Razor-Crest Metalio Plus Beta
+# Deliberately not part of the regular stable or nightly release matrix.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the tested image as a GitHub prerelease
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: metalio-plus-beta
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == 'jadehawk/Razor-Crest' && github.ref_name == 'thinkforge/metalio-plus'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.asset.outputs.tag }}
+      filename: ${{ steps.asset.outputs.filename }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+      - name: Install S31 toolchain
+        run: |
+          uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.2.0.zip
+          uv pip install --system -U "littlefs-python>=0.16.0" "fatfs-ng>=0.1.14" "pyyaml>=6.0.2" "rich-click>=1.8.6" "zopfli>=0.2.2" "intelhex>=2.3.0" "rich>=14.0.0" "urllib3<2" "cryptography>=45.0.3" "certifi>=2025.8.3" "ecdsa>=0.19.1" "bitstring>=4.3.1" "reedsolo>=1.5.3,<1.8" "esp-idf-size>=2.0.0" "esp-coredump>=1.14.0"
+          pio pkg install -e metalio_eink4_plus-gh_release
+          uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.2.0"
+      - name: Build Plus beta image
+        run: pio run -e metalio_eink4_plus-gh_release -j1
+      - name: Validate and name image
+        id: asset
+        run: |
+          set -euo pipefail
+          base="$(sed -n 's/^version = //p' platformio.ini | head -n1)"
+          [[ "$base" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          sha="$(git rev-parse --short=7 HEAD)"
+          tag="razor-crest-metalio-plus-beta-v${base}-${sha}"
+          filename="razor-crest-${base}-beta-${sha}-metalio-eink4-plus.bin"
+          cp .pio/build/metalio_eink4_plus-gh_release/firmware.bin "$filename"
+          python -m esptool --chip esp32s31 image-info "$filename"
+          sha256sum "$filename" > SHA256SUMS.txt
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "filename=$filename" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: metalio-plus-beta
+          path: |
+            ${{ steps.asset.outputs.filename }}
+            SHA256SUMS.txt
+          if-no-files-found: error
+  publish:
+    if: inputs.publish
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: metalio-plus-beta
+      - name: Publish device-only prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          FILENAME: ${{ needs.build.outputs.filename }}
+        run: |
+          sha256sum --check SHA256SUMS.txt
+          gh release create "$TAG" "$FILENAME" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Razor-Crest Metalio E-Ink 4 Plus Beta" --notes "Experimental Plus-only ESP32-S31 firmware. Back up your data before testing. Not a stable release."

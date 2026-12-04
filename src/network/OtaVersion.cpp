@@ -172,6 +172,8 @@ bool buildBoardAssetSuffix(const char* boardName, size_t boardNameLen, bool hyph
     fixedSuffix = "-x3-x4";
   } else if (hyphenBoardSuffixes && board == "metalio_eink4") {
     fixedSuffix = "-metalio-eink4";
+  } else if (hyphenBoardSuffixes && board == "metalio_eink4_plus") {
+    fixedSuffix = "-metalio-eink4-plus";
   } else if (hyphenBoardSuffixes && board == "eego_a4") {
     fixedSuffix = "-eego-a4";
   }
