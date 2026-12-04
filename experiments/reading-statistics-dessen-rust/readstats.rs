@@ -732,6 +732,10 @@ pub extern "C" fn main() -> i32 {
                 history_refresh=Some(server.fetch_combined(&pairing,home,&mut progress));
             }else if history_refresh==Some(true) && !calendar_attempted{server.fetch_calendar(&pairing,&mut home.cover);}
             let _ = dsn_reading_stats_read(4,0,&mut []);
+            #[cfg(not(universal))]
+            if history_refresh==Some(true) && (history_message==HISTORY_OK || history_message==HISTORY_ALREADY_UPLOADED) && !pairing.rejected.get(){
+                ui.refresh_overlay(&st,&server,month_day,home.overlay_scratch());
+            }
             carousel.select(selection,&mut home.rec);
             carousel_record=true;
             show_server_after_refresh=false;
@@ -778,6 +782,10 @@ pub extern "C" fn main() -> i32 {
                 standard_requested=false;
                 match server.fetch_standard(&mut pairing,&mut home.cover,&mut progress){Ok(())=>{was_paired=true;true},Err(message)=>{history_message=message;false}}
             }else{server.fetch_combined(&pairing,home,&mut progress)};
+            #[cfg(not(universal))]
+            if refreshed && !pairing.rejected.get(){
+                ui.refresh_overlay(&st,&server,month_day,home.overlay_scratch());
+            }
             carousel.select(carousel.selected,&mut home.rec);
             carousel_record=true;
             if !refreshed && history_message.is_empty(){history_message=b"Server refresh failed. Retry.";}

@@ -129,6 +129,16 @@ def main(host, app):
         endpoint.write_text(json.dumps(dict(payload,seconds=10800,week_seconds=7200)))
         run(host,app,sd,network,keys=b"uccb")
         assert struct.unpack_from("<2I",cache.read_bytes(),12)==(10800,7200)
+        if struct.unpack_from("<I",Path(app).read_bytes(),4)[0]>=128*1024:
+            live=sd/"sleep-overlay.png";owner=sd/"rs-overlay-owner.png"
+            prefs=cache.parent/"web-settings.json"
+            prefs.write_text(json.dumps(dict(source="All devices",mask=32,position="Top")))
+            live.write_bytes(b"previous");owner.write_bytes(b"previous")
+            run(host,app,sd,network,keys=b"uccb",portrait=True)
+            png=live.read_bytes()
+            assert png.startswith(b"\x89PNG") and owner.read_bytes()==png
+            live.unlink();owner.unlink();prefs.unlink()
+            print("Automatic configured KOSync overlay refresh: PASS")
         for address,name in (("https://sync.crosspointreader.com","CrossPoint Sync"),("https://sync.techy-notes.com","Techy-Notes Sync"),("http://192.168.1.2:8080","Custom Sync Server")):
             (sd/".crosspoint"/"test-kosync-server.txt").write_text(address)
             named=run(host,app,sd,keys=b"ub")

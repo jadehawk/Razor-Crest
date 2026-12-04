@@ -114,7 +114,7 @@ impl OverlayMetrics{
  }
 }
 #[inline(never)]
-fn overlay_publish(p:&OverlayPrefs,st:&Stats,server:&OverlayMetrics,month_day:u32,w:usize,h:usize,scratch:&mut [u8])->&'static [u8]{
+fn overlay_publish(p:&OverlayPrefs,st:&Stats,server:&OverlayMetrics,month_day:u32,w:usize,h:usize,scratch:&mut [u8],save_prefs:bool)->&'static [u8]{
  let live=sleep_digest(OVERLAY_PATH,scratch);
  let Some(stage)=overlay_stage(live,scratch)else{return b"Another PNG overlay exists"};
  if !p.enabled{
@@ -147,7 +147,7 @@ fn overlay_publish(p:&OverlayPrefs,st:&Stats,server:&OverlayMetrics,month_day:u3
   };rows[n]=(i,value);n+=1;
  }
  if n==0{return b"Select at least one statistic";}
- if !p.save(scratch){return b"Could not save preferences";}
+ if save_prefs&&!p.save(scratch){return b"Could not save preferences";}
  let Some(n)=overlay_png(scratch,w,h,p,&rows[..n])else{return b"Overlay exceeds app memory"};
  if dsn_fs_write(stage,&scratch[..n])!=0{return b"Could not stage overlay owner";}
  if dsn_fs_write(OVERLAY_PATH,&scratch[..n])!=0{return b"Could not write overlay";}
@@ -158,6 +158,15 @@ fn overlay_publish(p:&OverlayPrefs,st:&Stats,server:&OverlayMetrics,month_day:u3
  b"Overlay refreshed"
 }
 impl Ui{
+ // Use only a newly accepted account snapshot. An owned, enabled PNG is
+ // the opt-in; never create a new overlay or overwrite a foreign image.
+ #[inline(never)]
+ fn refresh_overlay(&self,st:&Stats,server:&ServerOverall,month_day:u32,scratch:&mut [u8]){
+  let p=OverlayPrefs::load(scratch);
+  if !p.enabled{return;}
+  let metrics=OverlayMetrics::load(st,server,true,false,scratch);
+  let _=overlay_publish(&p,st,&metrics,month_day,self.w as usize,self.h as usize,scratch,false);
+ }
  // Single compact page; metrics are a 2-column group, every control uses the
  // same geometry for drawing, touch hit-testing and physical focus.
  fn overlay_bounds(&self,i:u8,annual:bool,help:bool)->(i32,i32,i32,i32){
@@ -299,7 +308,7 @@ impl Ui{
      text(G,y,self.w-2*G,self.lt,if p.enabled{b"Generating Sleep Overlay"}else{b"Removing Sleep Overlay"},TITLE,CENTER,BOLD);
      text(G,y+self.lt+10,self.w-2*G,self.lb,b"Please wait...",BODY,CENTER,0);
      dsn_refresh();
-     status=overlay_publish(&p,st,server,month_day,self.w as usize,self.h as usize,scratch);
+     status=overlay_publish(&p,st,server,month_day,self.w as usize,self.h as usize,scratch,true);
     }
    }
   }

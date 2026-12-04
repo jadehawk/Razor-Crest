@@ -246,6 +246,16 @@ def main(host, app):
                 assert "History upload failed" in bad
                 assert struct.unpack_from("<I",cursor.read_bytes(),60)[0]==0
                 assert json.loads(cache.read_text())["total_seconds"]==7200
+            full=struct.unpack_from("<I",Path(app).read_bytes(),4)[0]>=128*1024
+            if full:
+                live=root/"sleep-overlay.png";owner=root/"rs-overlay-owner.png";prefs=folder/"web-settings.json"
+                saved_prefs=json.dumps(dict(source="All devices",mask=32,position="Middle",yearGoal=42))
+                prefs.write_text(saved_prefs);live.write_bytes(b"owned");owner.write_bytes(b"owned")
+                # The upload fails but the separate overview still succeeds;
+                # the previous image must survive the failed upload.
+                ack(0,[None])
+                run(host,app,root,net,keys=keys+b"cb",portrait=True,installed=True)
+                assert live.read_bytes()==owner.read_bytes()==b"owned"
             calendar=b"RCA1"+struct.pack("<II",DAY,1)+SOURCE+bytes(371*6)
             calendar_path=net/"sync.techy-notes.com/api/device/calendar"
             calendar_path.write_bytes(calendar)
@@ -265,6 +275,10 @@ def main(host, app):
             assert book["series_index"]=="2.5" and book["author"]=="Author" and "path" not in book
             assert struct.unpack_from("<Q",cursor.read_bytes(),28)[0]==target
             assert json.loads(cache.read_text())["total_seconds"]==10800
+            if full:
+                overlay=live.read_bytes()
+                assert overlay.startswith(b"\x89PNG") and owner.read_bytes()==overlay
+                assert prefs.read_text()==saved_prefs
             fixture(net,"overview",{**overview(14400,1795700300),"calendar_version":1})
             trace=run(host,app,root,net,keys=keys+b"cb",portrait=True,installed=True)
             assert trace.count("network-batch begin")==1 and trace.count("calendar-request")==1
@@ -278,12 +292,20 @@ def main(host, app):
             assert "history-request " not in trace
             assert "Server Statistics" in trace.split("\nrefresh\n")[-2], trace[-1800:]
             assert json.loads(cache.read_text())["total_seconds"]==14400
+            if full:
+                refreshed_overlay=live.read_bytes()
+                assert refreshed_overlay!=overlay and owner.read_bytes()==refreshed_overlay
             fresh=cache.read_bytes()
             saved_cursor=cursor.read_bytes()
             fixture(net,"overview",dict(error="unavailable"),503)
             failed=run(host,app,root,net,keys=keys+b"cb",portrait=True,installed=True)
             assert "Server refresh failed" in failed and "Settings" in failed.split("\nrefresh\n")[-2]
             assert cache.read_bytes()==fresh and cursor.read_bytes()==saved_cursor
+            if full:
+                assert live.read_bytes()==owner.read_bytes()==refreshed_overlay
+                assert prefs.read_text()==saved_prefs
+                live.unlink();owner.unlink();prefs.unlink()
+                print("Automatic upload overlay refresh, already-uploaded refresh and failure preservation: PASS")
             # The desktop HTTP fixture keeps a separate status sidecar.
             (net/"sync.techy-notes.com"/"api"/"device"/"overview.status").unlink()
             fixture(net,"overview",overview(18000,1795700400))

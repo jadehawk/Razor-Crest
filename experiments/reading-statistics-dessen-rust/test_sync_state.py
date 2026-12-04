@@ -126,6 +126,57 @@ def main(host, app):
         confirmed=run(host,app,root,network,keys=b"uncc",installed=True)
         assert confirmed.index("Sync with server?") < confirmed.index("Refreshing server statistics...")
         assert json.loads(cache.read_text())["month_seconds"]==10800
+        # Full automatically regenerates only an existing, owned PNG. The
+        # preferences file and unrelated wallpaper remain byte-for-byte intact.
+        import struct
+        if struct.unpack_from("<I",Path(app).read_bytes(),4)[0]>=128*1024:
+            live=root/"sleep-overlay.png";owner=root/"rs-overlay-owner.png"
+            prefs=directory/"web-settings.json";wallpaper=root/"sleep.bmp"
+            settings=json.dumps(dict(source="All devices",mask=97,goal=60,yearGoal=42,
+                                     device="picco",position="Middle",border="Receipt",decorator="Cats"))
+            prefs.write_text(settings);wallpaper.write_bytes(b"USER WALLPAPER")
+            old=b"owned previous PNG";live.write_bytes(old);owner.write_bytes(old)
+            fixture(network,"overview",{**overview(14400,now),"today_seconds":1800,"books_finished":5,
+                    "finished_this_year":3,"finished_year":time.gmtime().tm_year})
+            run(host,app,root,network,keys=b"uncc",installed=True,portrait=True,touch=True)
+            png=live.read_bytes()
+            assert png.startswith(b"\x89PNG\r\n\x1a\n") and owner.read_bytes()==png
+            assert prefs.read_text()==settings and wallpaper.read_bytes()==b"USER WALLPAPER"
+            fixture(network,"overview",{**overview(18000,now),"today_seconds":3600,"books_finished":6,
+                    "finished_this_year":4,"finished_year":time.gmtime().tm_year})
+            run(host,app,root,network,keys=b"uncc",installed=True,portrait=True,touch=True)
+            new=live.read_bytes()
+            assert new!=png and owner.read_bytes()==new
+            fixture(network,"overview",{},status=500)
+            run(host,app,root,network,keys=b"uncc",installed=True,portrait=True)
+            assert live.read_bytes()==new and owner.read_bytes()==new
+            fixture(network,"overview",overview(21600,now))
+            (network/"sync.techy-notes.com/api/device/overview.status").unlink()
+            live.write_bytes(b"FOREIGN")
+            run(host,app,root,network,keys=b"uncc",installed=True,portrait=True)
+            assert live.read_bytes()==b"FOREIGN" and owner.read_bytes()==new
+            live.unlink()
+            run(host,app,root,network,keys=b"uncc",installed=True,portrait=True)
+            assert not live.exists()
+            # Stale-cache automatic refresh follows the same publication path.
+            live.write_bytes(new);owner.write_bytes(new)
+            preference.write_bytes(b"\1")
+            cache.write_text(json.dumps(stale))
+            run(host,app,root,network,keys=b"",installed=True,portrait=True)
+            assert live.read_bytes()!=new and live.read_bytes().startswith(b"\x89PNG")
+            assert owner.read_bytes()==live.read_bytes() and prefs.read_text()==settings
+            preference.write_bytes(b"\0")
+            # A device-source overlay ignores changed remote totals.
+            prefs.write_text(json.dumps(dict(source="Device",mask=32,device="picco")))
+            live.write_bytes(old);owner.write_bytes(old)
+            run(host,app,root,network,keys=b"uncc",installed=True,portrait=True)
+            local=live.read_bytes()
+            assert local.startswith(b"\x89PNG") and local==owner.read_bytes()
+            fixture(network,"overview",overview(28800,now))
+            run(host,app,root,network,keys=b"uncc",installed=True,portrait=True)
+            assert live.read_bytes()==local
+            live.unlink();owner.unlink();prefs.unlink();wallpaper.unlink()
+            print("Automatic paired overlay refresh, ownership, failure, disabled, preferences and Device source: PASS")
         # A successful transport with a malformed batch must recover by using
         # the independent overview and calendar requests.
         import struct
