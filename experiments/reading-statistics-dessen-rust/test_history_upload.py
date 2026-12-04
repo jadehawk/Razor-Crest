@@ -235,13 +235,17 @@ def main(host, app):
             assert len(rows)==1 and len(rows[0]["items"])==2 and rows[0]["items"][0]["seconds"]==150,trace[-3000:]
             assert rows[0]["v"]==2 and "device_id" not in rows[0]
             assert cursor.exists() and struct.unpack_from("<I",cursor.read_bytes(),60)[0]==0
-            assert cache.read_bytes()==before
+            # Invalid upload receipts must not advance the checkpoint, but a
+            # separate authenticated overview refresh still succeeds.
+            assert json.loads(cache.read_text())["total_seconds"]==7200
+            assert (folder/"refresh-diagnostic").read_bytes()==b"overview cached"
             # Missing, extra or reordered acknowledgment rows cannot advance.
             for docs in ([None],[DOC,None],[None,DOC,DOC]):
                 ack(0,docs)
                 bad=run(host,app,root,net,keys=keys+b"cb",portrait=True,installed=True)
                 assert "History upload failed" in bad
-                assert struct.unpack_from("<I",cursor.read_bytes(),60)[0]==0 and cache.read_bytes()==before
+                assert struct.unpack_from("<I",cursor.read_bytes(),60)[0]==0
+                assert json.loads(cache.read_text())["total_seconds"]==7200
             calendar=b"RCA1"+struct.pack("<II",DAY,1)+SOURCE+bytes(371*6)
             calendar_path=net/"sync.techy-notes.com/api/device/calendar"
             calendar_path.write_bytes(calendar)
@@ -321,6 +325,8 @@ def main(host, app):
                     bad=run(host,app,root,net,keys=keys+b"cb",portrait=True,installed=True)
                     assert message in bad,bad[-2500:]
                     assert "history-request " not in bad and cursor.read_bytes()==saved_cursor
+                    assert json.loads(cache.read_text())["total_seconds"]==18000
+                    assert "Server statistics refreshed" in bad
                 finally:
                     os.environ.pop(name,None)
             token_file=sd/"reading-statistics-token.json"

@@ -5,17 +5,52 @@
   "version": "0.1.17",
   "permissions": {
     "filesystem": {
-      "app_directory": ["read", "write", "delete", "list"],
-      "read": ["/.crosspoint/reading_sessions.jsonl", "/Books/**", "/sleep.bmp", "/sleep-backup.bmp"],
-      "write": ["/sleep.bmp", "/sleep-backup.bmp"],
-      "delete": ["/sleep.bmp", "/sleep-backup.bmp"]
+      "app_directory": [
+        "read",
+        "write",
+        "delete",
+        "list"
+      ],
+      "read": [
+        "/.crosspoint/reading_sessions.jsonl",
+        "/Books/**",
+        "/sleep.bmp",
+        "/sleep-backup.bmp",
+        "/sleep-overlay.png",
+        "/sleep-overlay.bmp",
+        "/rs-sleep-backup.bmp",
+        "/rs-sleep-owner",
+        "/rs-overlay-owner.png",
+        "/rs-overlay-pending.png"
+      ],
+      "write": [
+        "/sleep.bmp",
+        "/sleep-overlay.png",
+        "/rs-sleep-backup.bmp",
+        "/rs-sleep-owner",
+        "/rs-overlay-owner.png",
+        "/rs-overlay-pending.png"
+      ],
+      "delete": [
+        "/sleep.bmp",
+        "/sleep-backup.bmp",
+        "/sleep-overlay.png",
+        "/rs-sleep-backup.bmp",
+        "/rs-sleep-owner",
+        "/rs-overlay-owner.png",
+        "/rs-overlay-pending.png"
+      ]
     },
     "library": true,
     "credentials": {
-      "shared": ["/.crosspoint/reading-statistics-token.json"]
+      "shared": [
+        "/.crosspoint/reading-statistics-token.json"
+      ]
     },
     "network": {
-      "origins": ["https://sync.techy-notes.com"],
+      "origins": [
+        "https://sync.techy-notes.com"
+      ],
       "handoff": true
     }
   },

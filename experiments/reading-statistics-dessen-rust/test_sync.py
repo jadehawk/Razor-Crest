@@ -130,7 +130,7 @@ def main(host, app):
         # sentinel BMP; the draw trace checks what was rendered before capture.
         os.environ["DESSEN_TEST_SCREENSHOT"]="1"
         original_wallpaper=sd/"sleep.bmp"
-        backup=sd/"sleep-backup.bmp"
+        backup=sd/"rs-sleep-backup.bmp"
         original_wallpaper.write_bytes(b"user wallpaper")
         preference=sd/"app"/"sleep-page"
         try:

@@ -154,8 +154,11 @@ def main(sdk,app):
         last_month=date.today().replace(day=1)-timedelta(days=1)
         assert last_month.strftime("%B %Y") in trace and "Prev Month" in trace and "Next Month" in trace
         boundary=run(str(host),app,root,keys=b"ddddpnnb",portrait=True,installed=True)
-        assert "Books" in boundary.split("refresh")[-2], boundary[-3000:]
-        repeated=run(str(host),app,root,keys=b"dddd"+b"pnnu"*20+b"b",portrait=True,installed=True)
+        assert "Reading Calendar" in boundary.split("refresh")[-2], boundary[-3000:]
+        for keys,expected in ((b"ddddpub","Your Week"),(b"ddddpdb","Books")):
+            result=run(str(host),app,root,keys=keys,portrait=True,installed=True)
+            assert expected in result.split("refresh")[-2],result[-3000:]
+        repeated=run(str(host),app,root,keys=b"dddd"+b"pndu"*20+b"b",portrait=True,installed=True)
         assert repeated.count("Reading Calendar")>=20 and repeated.count("Books")>=20
         # Exercise a six-row month on both X3-like metrics and portrait touch.
         month=date.today().replace(day=1)
@@ -205,7 +208,7 @@ def main(sdk,app):
             oldest=(oldest-timedelta(days=1)).replace(day=1)
         result=run(str(host),app,root,keys=b"dddd"+b"r"*12+b"b",touch=True,portrait=True,installed=True)
         assert oldest.strftime("%B %Y") in result.split("refresh")[-2], result[-5000:]
-        assert "< Prev" not in touch and "Next >" not in touch
+        assert "< Prev" in touch and "Next >" in touch
         assert "This Device" in touch and "Books • Local" in touch,touch[-5000:]
         # A reader with no RTC and no dated sessions still has a server calendar.
         undated=bytearray(summary)

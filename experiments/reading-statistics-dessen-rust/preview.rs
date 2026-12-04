@@ -140,7 +140,6 @@ impl Ui {
         self.header(0);
         let source=if server.standard{configured_name(sync_url)}else{b"Techy-Notes Sync"};
         if !self.sleep_render{dsn_text_box(self.w/4,5,self.w/2,self.ls,source,SMALL,CENTER,1,BOLD);}
-        checkpoint(210);
         let x = G;
         let w = self.w - G * 2;
         let y = 13 + self.ls + self.lt;

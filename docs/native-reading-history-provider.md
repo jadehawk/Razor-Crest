@@ -124,7 +124,7 @@ completed at 160 MHz with zero rejected records. Ten books: 60,883 ms, free
 errors (5,334–7,738 B requested). The retained index and calendar compete with
 rendering memory. The derived checkpoint now separates those lifetimes.
 
-## Derived checkpoint (RHISTC09)
+## Derived checkpoint (RHISTC10)
 
 `/.crosspoint/reading_sessions-history.cache` is disposable; no statistics are lost
 if it is removed. The only authoritative source remains reading_sessions.jsonl.

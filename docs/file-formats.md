@@ -905,12 +905,12 @@ of these sidecars but preserves the independent `My Clippings.txt` export.
 
 ## `/.crosspoint/reading_sessions-history.cache`
 
-Disposable native reading-history checkpoint, format `RHISTC09`. All integers are
+Disposable native reading-history checkpoint, format `RHISTC10`. All integers are
 explicit little-endian; no compiler-dependent structures are serialized.
 
 | Offset | Size | Field |
 | ---: | ---: | --- |
-| 0 | 8 | ASCII magic/version RHISTC09 |
+| 0 | 8 | ASCII magic/version RHISTC10 |
 | 8 | 4 | Requested local Unix day anchor (0 = inferred) |
 | 12 | 4 | Flags: selected document bit 0, detailed book totals bit 1 |
 | 16 | 16 | Binary selected document ID (zero if absent) |

@@ -180,6 +180,7 @@ impl Ui {
             5 => "Books • Local".as_bytes(),
             7 => b"Settings",
             8 => b"Hidden Books",
+            9 => b"Sleep Overlay",
             _ => b"Server Sync",
         };
         if self.touch && !self.sleep_render {

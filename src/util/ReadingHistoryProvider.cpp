@@ -13,7 +13,7 @@ constexpr char HISTORY_PATH[] = "/.crosspoint/reading_sessions.jsonl";
 // Derived and disposable; not in the legacy reading-stats directory.
 constexpr char CACHE_PATH[] = "/.crosspoint/reading_sessions-history.cache";
 constexpr char TEMP_PATH[] = "/.crosspoint/reading_sessions-history.cache.tmp";
-constexpr char MAGIC[] = "RHISTC09";
+constexpr char MAGIC[] = "RHISTC10";
 constexpr uint64_t HASH_INITIAL = 14695981039346656037ULL;
 constexpr size_t HEADER = 288, DAY_BYTES = 20, WEEK_BYTES = 68, BOOK_BYTES = 432, BOOK_INDEX_BYTES = 28;
 constexpr size_t WEEK_START = HEADER + HISTORY_DAYS * DAY_BYTES;

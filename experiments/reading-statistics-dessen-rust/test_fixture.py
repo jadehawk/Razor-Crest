@@ -41,6 +41,7 @@ def run(host,app,root,keys, touch=True, one_book=False, series=False, portrait=F
     if series: env['DESSEN_TEST_SERIES']='1'
     if portrait: env['DESSEN_TEST_PORTRAIT']='1'
     env["DESSEN_FS_ROOT"]=str(root)
+    (root / "app").mkdir(exist_ok=True)
     proc=subprocess.run([host,app],input=keys,env=env,capture_output=True,timeout=20)
     assert proc.returncode==0,(proc.returncode,proc.stderr[-1000:],proc.stdout[-1000:])
     return proc.stdout.decode(errors="replace")

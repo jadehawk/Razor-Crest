@@ -1010,6 +1010,15 @@ void setup() {
   // Output polarity is resolved per render by ActivityManager (night mode
   // inverts only the reading surfaces), so nothing to restore here.
 
+#if CROSSPOINT_DESSEN_APPS
+  // A consumed ticket must not affect a later launch if a recovery/panic
+  // screen or another boot destination supersedes its intended app.
+  if (resumeDessenAvailable && (recoveryFirmwareMode || rebootedFromPanic || resume != BootResume::Silent ||
+                                snapshotTarget != SILENT_REBOOT_TARGET_DESSEN)) {
+    DessenAppActivity::abandonResume();
+  }
+#endif
+
   if (recoveryFirmwareMode) {
     // Skip normal home/reader routing: jump straight into the SD firmware picker.
     activityManager.replaceActivity(

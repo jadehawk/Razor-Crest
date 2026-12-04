@@ -696,10 +696,10 @@ fn clear_account_cache_impl(preserve_history:bool){
         let n = dsn_fs_app_dir(&mut path);
         if n > 0 {
             let end = n as usize;
-            static SUFFIXES: [&[u8]; 13] = [b"/server-overview.json", b"/web-login.json", STANDARD_CACHE_FILE,
+            static SUFFIXES: [&[u8]; 14] = [b"/server-overview.json", b"/web-login.json", STANDARD_CACHE_FILE,
                            b"/server-overview.json.bak", b"/web-login.json.bak",
                            b"/server-overview.json.part", b"/web-login.json.part",
-                           b"/history-upload-v1", b"/history-upload-v1.bak", b"/history-upload-v1.part", CALENDAR_CACHE_FILE, b"/server-calendar.bin.bak", b"/server-calendar.bin.part"];
+                           b"/history-upload-v1", b"/history-upload-v1.bak", b"/history-upload-v1.part", CALENDAR_CACHE_FILE, b"/server-calendar.bin.bak", b"/server-calendar.bin.part", b"/refresh-diagnostic"];
             for suffix in SUFFIXES.iter().copied() {
                 if preserve_history && suffix.starts_with(HISTORY_STATE){continue;}
                 if end + suffix.len() <= path.len() {

@@ -134,7 +134,12 @@ impl Ui {
                             Some(n) => n,
                             None => { failed=true; break; }
                         }
-                    } else { log_books_page(book_offset+shown,&mut batch,scratch) };
+                    } else {
+                        #[cfg(universal)]
+                        {log_books_page(book_offset+shown,&mut batch,scratch)}
+                        #[cfg(not(universal))]
+                        {match cached_books_page(st,book_offset+shown,&mut batch,scratch){Some(n)=>n,None=>{failed=true;break;}}}
+                    };
                     if count==0 {break;}
                     for book in &batch[..count.min((capacity-shown) as usize)] {
                         let yy=top+shown as i32*row_h;

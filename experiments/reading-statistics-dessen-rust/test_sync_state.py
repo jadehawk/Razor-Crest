@@ -126,6 +126,21 @@ def main(host, app):
         confirmed=run(host,app,root,network,keys=b"uncc",installed=True)
         assert confirmed.index("Sync with server?") < confirmed.index("Refreshing server statistics...")
         assert json.loads(cache.read_text())["month_seconds"]==10800
+        # A successful transport with a malformed batch must recover by using
+        # the independent overview and calendar requests.
+        import struct
+        fixture(network,"overview",{**overview(12600,now),"calendar_version":1})
+        calendar=b"RCA1"+struct.pack("<II",20782,1)+bytes(16+371*6)
+        (network/"sync.techy-notes.com/api/device/calendar").write_bytes(calendar)
+        os.environ["DESSEN_TEST_TRUNCATED_BATCH"]="1"
+        try:
+            recovered=run(host,app,root,network,keys=b"uncc",installed=True)
+            assert json.loads(cache.read_text())["month_seconds"]==12600
+            assert (directory/"server-calendar.bin").read_bytes()[:2254]==calendar
+            assert recovered.count("calendar-request")==2
+            assert (directory/"refresh-diagnostic").read_bytes()==b"overview cached"
+        finally:
+            os.environ.pop("DESSEN_TEST_TRUNCATED_BATCH",None)
         prompt=run(host,app,root,network,keys=b"unnc",installed=True)
         assert "Generate a web login?" in prompt
         assert not (directory/"web-login.json").exists()

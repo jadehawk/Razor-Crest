@@ -38,7 +38,45 @@ void FontDecompressor::freePageBuffer() {
   pageSlotCount = 0;
 }
 
+void FontDecompressor::freeHotSegments() {
+  for (auto& segment : hotSegments) {
+    fiFontFree(segment);
+    segment = nullptr;
+  }
+}
+
+bool FontDecompressor::decompressHotSegments(const EpdFontData* fontData, uint16_t groupIndex) {
+  const auto& group = fontData->groups[groupIndex];
+  if (!group.uncompressedSize || group.uncompressedSize > GROUP_SEG_BYTES * GROUP_SEG_COUNT) return false;
+  const auto count = (group.uncompressedSize + GROUP_SEG_BYTES - 1) / GROUP_SEG_BYTES;
+  for (unsigned i = 0; i < count; ++i) {
+    hotSegments[i] = static_cast<uint8_t*>(fiFontMalloc(GROUP_SEG_BYTES));
+    if (!hotSegments[i]) { freeHotSegments(); return false; }
+    memset(hotSegments[i], 0, GROUP_SEG_BYTES);
+  }
+  // Trusted built-in font groups are independent raw DEFLATE streams.
+  // Output and dictionary share storage, with no wrap before the group ends.
+  uzlib_uncomp decoder{};
+  static_assert(GROUP_SEG_COUNT <= UZLIB_DICT_MAX_SEGS);
+  uzlib_uncompress_init_segmented(&decoder, hotSegments, count, 11);
+  decoder.source = &fontData->bitmap[group.compressedOffset];
+  decoder.source_limit = decoder.source + group.compressedSize;
+  uint32_t remaining = group.uncompressedSize;
+  for (unsigned i = 0; i < count; ++i) {
+    const uint32_t n = remaining < GROUP_SEG_BYTES ? remaining : GROUP_SEG_BYTES;
+    decoder.dest = hotSegments[i];
+    decoder.dest_limit = decoder.dest + n;
+    if (uzlib_uncompress(&decoder) < 0 || decoder.dest != decoder.dest_limit) {
+      freeHotSegments();
+      return false;
+    }
+    remaining -= n;
+  }
+  return true;
+}
+
 void FontDecompressor::freeHotGroup() {
+  freeHotSegments();
   fiFontFree(hotGroup);
   hotGroup = nullptr;
   hotGroupCapacity = 0;
@@ -126,7 +164,7 @@ void FontDecompressor::compactSingleGlyph(const uint8_t* alignedSrc, uint8_t* pa
   if (width == 0 || height == 0) return;
   const uint32_t rowStride = (width + 3) / 4;
   if (width % 4 == 0) {
-    memcpy(packedDst, alignedSrc, rowStride * height);
+    if (packedDst != alignedSrc) memcpy(packedDst, alignedSrc, rowStride * height);
     return;
   }
   uint8_t outByte = 0, outBits = 0;
@@ -189,20 +227,21 @@ const uint8_t* FontDecompressor::getBitmap(const EpdFontData* fontData, const Ep
   }
 
   // Check if hot group already has this group decompressed — if not, decompress it
-  if (!(hotGroup != nullptr && hotGroupFont == fontData && hotGroupIndex == groupIndex)) {
+  if (!((hotGroup || hotSegments[0]) && hotGroupFont == fontData && hotGroupIndex == groupIndex)) {
     stats.cacheMisses++;
     const EpdFontGroup& group = fontData->groups[groupIndex];
 
     // ensureCapacity may free the buffer, so the cached-group identity dies with it either way.
     hotGroupFont = nullptr;
     hotGroupIndex = UINT16_MAX;
+    freeHotSegments();
     if (!ensureCapacity(hotGroup, hotGroupCapacity, group.uncompressedSize)) {
-      LOG_ERR("FDC", "Failed to allocate %u bytes for hot group %u", group.uncompressedSize, groupIndex);
-      stats.getBitmapTimeUs += micros() - tStart;
-      return nullptr;
-    }
-
-    if (!decompressGroup(fontData, groupIndex, hotGroup, group.uncompressedSize)) {
+      if (!decompressHotSegments(fontData, groupIndex)) {
+        LOG_ERR("FDC", "Failed to allocate %u bytes for hot group %u", group.uncompressedSize, groupIndex);
+        stats.getBitmapTimeUs += micros() - tStart;
+        return nullptr;
+      }
+    } else if (!decompressGroup(fontData, groupIndex, hotGroup, group.uncompressedSize)) {
       stats.getBitmapTimeUs += micros() - tStart;
       return nullptr;
     }
@@ -214,15 +253,27 @@ const uint8_t* FontDecompressor::getBitmap(const EpdFontData* fontData, const Ep
     stats.cacheHits++;
   }
 
-  // Compact just the requested glyph from byte-aligned data into scratch buffer
-  if (!ensureCapacity(hotGlyphBuf, hotGlyphBufCapacity, glyph->dataLength)) {
+  // Compact just the requested glyph from byte-aligned data into scratch buffer.
+  const uint32_t alignedBytes = ((glyph->width + 3) / 4) * glyph->height;
+  const uint32_t needed = hotSegments[0] ? alignedBytes : glyph->dataLength;
+  if (!ensureCapacity(hotGlyphBuf, hotGlyphBufCapacity, needed)) {
     LOG_ERR("FDC", "Failed to allocate %u bytes for glyph scratch", (unsigned)glyph->dataLength);
     stats.getBitmapTimeUs += micros() - tStart;
     return nullptr;
   }
 
   uint32_t alignedOff = getAlignedOffset(fontData, groupIndex, glyphIndex);
-  compactSingleGlyph(&hotGroup[alignedOff], hotGlyphBuf, glyph->width, glyph->height);
+  if (hotSegments[0]) {
+    const auto groupSize = fontData->groups[groupIndex].uncompressedSize;
+    if (alignedOff > groupSize || alignedBytes > groupSize - alignedOff) return nullptr;
+    for (uint32_t i = 0; i < alignedBytes; ++i) {
+      const auto pos = alignedOff + i;
+      hotGlyphBuf[i] = hotSegments[pos / GROUP_SEG_BYTES][pos % GROUP_SEG_BYTES];
+    }
+    compactSingleGlyph(hotGlyphBuf, hotGlyphBuf, glyph->width, glyph->height);
+  } else {
+    compactSingleGlyph(&hotGroup[alignedOff], hotGlyphBuf, glyph->width, glyph->height);
+  }
   stats.getBitmapTimeUs += micros() - tStart;
   return hotGlyphBuf;
 }

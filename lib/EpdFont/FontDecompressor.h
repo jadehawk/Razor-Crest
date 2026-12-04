@@ -72,6 +72,13 @@ class FontDecompressor {
   uint16_t hotGroupIndex = UINT16_MAX;
   uint8_t* hotGroup = nullptr;  // owned; freed in freeHotGroup()/dtor
   uint32_t hotGroupCapacity = 0;
+  // Fallback for fragmented heaps: up to eight small blocks contain the same
+  // decompressed group. They double as the inflater's bounded dictionary.
+  static constexpr uint32_t GROUP_SEG_BYTES = 2048;
+  static constexpr uint8_t GROUP_SEG_COUNT = 8;
+  uint8_t* hotSegments[GROUP_SEG_COUNT] = {};
+  void freeHotSegments();
+  bool decompressHotSegments(const EpdFontData* fontData, uint16_t groupIndex);
 
   // Scratch buffer for compacting a single glyph from the hot group.
   // Valid until the next getBitmap() call. Same ownership/OOM contract as hotGroup.

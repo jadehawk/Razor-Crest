@@ -9,14 +9,23 @@ const EMPTY_LOG_BOOK: LogBook = LogBook { id: [0;32], title: [0;80], len: 0, pro
 // Read complete lines only; skip corrupt, oversized and truncated records.
 #[inline(never)]
 fn session_lines(chunk: &mut [u8], visit: &mut dyn FnMut(&[u8])) {
+    let _=session_scan(chunk,false,visit);
+}
+// Fingerprint the exact bytes (including incomplete lines) during the existing
+// startup scan, not a separate read. An I/O error never validates a cache.
+#[inline(never)]
+fn session_scan(chunk: &mut [u8], fingerprint:bool, visit: &mut dyn FnMut(&[u8])) -> Option<(u64,u32)> {
+    let mut hash=HASH_INIT;
     // Larger reads amortize the native open/seek/close syscall. Only records
     // crossing a chunk boundary need copying into the carry buffer.
     let (line, chunk) = chunk.split_at_mut(512);
     let (mut offset, mut len, mut overflow) = (0u32, 0usize, false);
     loop {
         let n = dsn_fs_read_at(SESSION_LOG, offset, chunk);
-        if n <= 0 || n as usize > chunk.len() { break; }
+        if n==0{return Some((hash,offset));}
+        if n<0||n as usize>chunk.len(){return None;}
         let bytes = &chunk[..n as usize];
+        if fingerprint{for &b in bytes{hash=(hash^b as u64).wrapping_mul(1099511628211);}}
         let mut begin = 0;
         for (i, &b) in bytes.iter().enumerate() {
             if b != b'\n' { continue; }
@@ -37,7 +46,7 @@ fn session_lines(chunk: &mut [u8], visit: &mut dyn FnMut(&[u8])) {
             line[len..len + tail.len()].copy_from_slice(tail);
             len += tail.len();
         } else { overflow = true; }
-        let Some(next) = offset.checked_add(n as u32) else { break; };
+        let next = offset.checked_add(n as u32)?;
         offset = next;
     }
 }
@@ -120,36 +129,39 @@ impl SessionIds {
         self.ids[pos].copy_from_slice(id);
     }
 }
+// Aggregate ordinary rows and validated checkpoint book totals.
+fn inventory_row(line:&[u8],kind:u8,path:&[u8],latest:&mut (i64,i64),current_id:&mut [u8;32],wire:&mut [u8],count:&mut usize,overflow:&mut bool){
+ if matches!(kind,2|7){
+  if aggregate_global(line){if let Some(day)=field_count(line,b"latest").filter(|d|(10957..=47482).contains(d)){let t=day as i64*86400;if t>latest.0{*latest=(t,0);}}}
+  else if let Some(id)=aggregate_doc(line){cache_add(wire,count,overflow,id,field_count(line,b"seconds").unwrap_or(0),line);}
+ }else if kind==0{
+  if let Some((id,secs,start,tz))=session_meta(line){
+   let Some(tracked)=session_tracked(line,secs)else{return;};
+   if valid_epoch(start)&&start>latest.0{*latest=(start,tz);}
+   if path.first()==Some(&b'/')&&session_string(line,b"path")==Some(path){current_id.copy_from_slice(id);}
+   cache_add(wire,count,overflow,id,tracked,line);
+  }
+ }
+}
 #[inline(never)]
-fn session_inventory(path: &[u8], chunk: &mut [u8]) -> ((i64,i64), [u8;32], u32, bool) {
-    let mut latest = (0,0);
-    let mut current_id = [0u8;32];
-    let mut batch = SessionIds::new();
-    let mut has_baseline=false;
-    session_lines(chunk, &mut |line| {
-        if session_string(line,b"type").map_or(false, |v| v.starts_with(b"rc-baseline-")) { has_baseline=true; }
-        if let Some((id,_,start,tz))=session_meta(line) {
-            if valid_epoch(start) && start > latest.0 { latest=(start,tz); }
-            if path.first()==Some(&b'/') && session_string(line,b"path")==Some(path) {
-                current_id.copy_from_slice(id);
-            }
-            batch.insert(id,None);
-        }
-    });
-    if has_baseline { return ((0,0),[0;32],0,true); }
-    let mut total = batch.len as u32;
-    while batch.overflow {
-        let after = batch.ids[batch.len-1];
-        batch.len=0;
-        batch.overflow=false;
-        session_lines(chunk, &mut |line| {
-            if let Some((id,_,_,_))=session_meta(line) {
-                batch.insert(id,Some(&after));
-            }
-        });
-        total += batch.len as u32;
-    }
-    (latest,current_id,total,false)
+fn session_inventory(path:&[u8],chunk:&mut [u8],wire:&mut [u8])->((i64,i64),[u8;32],u32,u64,u8,HistoryPlan){
+ let mut latest=(0,0);let mut current_id=[0u8;32];let mut count=0;let mut overflow=false;
+ let mut validation=HistoryValidation::new();
+ let fp=session_scan(chunk,true,&mut |line|{
+  if validation.visit(line){inventory_row(line,0,path,&mut latest,&mut current_id,wire,&mut count,&mut overflow);}
+ });
+ let plan=if history_unique(validation.plan,chunk){validation.plan}else{HistoryPlan::empty()};
+ let Some((hash,bytes))=fp else{return (latest,current_id,0,0,0,plan);};
+ let cached=cache_valid(hash,bytes,chunk);
+ if plan.kind!=0{
+  latest=(0,0);count=0;overflow=false;
+  // Keep a known path identity from the superseded raw prefix for Current Book.
+  let fp2=history_scan(plan,chunk,true,&mut |line,k|inventory_row(line,k,path,&mut latest,&mut current_id,wire,&mut count,&mut overflow));
+  if fp2!=Some((hash,bytes)){return (latest,current_id,0,0,0,plan);}
+ }
+ if let Some(total)=cached{return (latest,current_id,total,hash,1,plan);}
+ let(total,ok)=cache_rebuild(hash,bytes,count,overflow,wire,chunk,plan);
+ (latest,current_id,total,hash,if ok{2}else{0},plan)
 }
 fn civil_from_days(day: u32) -> (u32,u32,u32) {
     let z=day+719468; let era=z/146097; let doe=z%146097;
@@ -162,68 +174,31 @@ fn civil_from_days(day: u32) -> (u32,u32,u32) {
 fn log_period(local: u32) -> usize {
     match (local%86400)/3600 {6..=11=>0,12..=16=>1,17..=20=>2,_=>3}
 }
- // Count distinct documents in bounded sorted batches. Each pass retains the
- // smallest two IDs after the previous boundary, with latest recorded progress.
- #[inline(never)]
- fn log_book_batch(after: &[u8;32], out: &mut [LogBook;2], chunk: &mut [u8]) -> usize {
-     let mut count=0usize;
-     session_lines(chunk, &mut |line| {
-         let Some((id,secs,_,_))=session_meta(line) else {return;};
-         if id <= after.as_slice() {return;}
-         let pos=out[..count].iter().position(|b| b.id.as_slice()>=id).unwrap_or(count);
-         if pos>=out.len() {return;}
-         if pos==count || out[pos].id.as_slice()!=id {
-             if count<out.len() {count+=1;}
-             if pos==0 && count==2 {out[1]=out[0];}
-             let book=&mut out[pos];
-             book.id.copy_from_slice(id);
-             book.seconds=0;
-             book.progress=-1;
-             book.len=0;
-         }
-         let book=&mut out[pos];
-         book.seconds=book.seconds.saturating_add(secs);
-         if let Some(p)=session_num(line,b"to").filter(|v| (0..=10000).contains(v)) {
-             book.progress=p as i32/100;
-         }
-         if book.len==0 {
-             if let Some(title)=session_string(line,b"title") {
-                 let mut n=title.len().min(80);
-                 while n>0 && core::str::from_utf8(&title[..n]).is_err() {n-=1;}
-                 book.title[..n].copy_from_slice(&title[..n]); book.len=n as u8;
-             }
-         }
-     });
-     count
- }
- #[inline(never)]
- fn log_books_page(offset: u32, out: &mut [LogBook;2], chunk: &mut [u8]) -> usize {
-     let mut after=[0u8;32];
-     let mut skipped=0;
-     loop {
-         let n=log_book_batch(&after,out,chunk);
-         if n==0 {return 0;}
-         if skipped+n as u32>offset {
-             let first=(offset-skipped) as usize;
-             if first==1 {out[0]=out[1];}
-             return n-first;
-         }
-         after=out[n-1].id;
-         skipped+=n as u32;
-     }
- }
 #[inline(never)]
-fn load_sessions(st: &mut Stats, path: &[u8], current_id: &[u8;32], chunk: &mut [u8]) -> Current {
+fn load_sessions(st: &mut Stats, path: &[u8], current_id: &[u8;32], chunk: &mut [u8], days:&mut [u8], plan:HistoryPlan) -> Current {
     let mut current=Current {found:false,secs:0,sessions:0,turns:0,active:0,periods:[0;4]};
     let mut current_days=[0u8; (DAYS+7)/8];
-    let (days,chunk)=chunk.split_at_mut(DAY_BYTES);
     days.fill(0);
 
-    session_lines(chunk, &mut |line| {
+    let _=history_scan(plan,chunk,false,&mut |line,kind|{
+        if kind!=0{
+            let global=aggregate_global(line);
+            let selected=!global&&aggregate_doc(line)==Some(current_id.as_slice());
+            if matches!(kind,2|7){
+                let secs=field_count(line,b"seconds").unwrap_or(0);let sessions=field_count(line,b"sessions").unwrap_or(0);let periods=aggregate_periods(line).unwrap_or([0;4]);
+                if global{st.total=st.total.saturating_add(secs);st.sessions=st.sessions.saturating_add(sessions);for i in 0..4{st.hour[i]=st.hour[i].saturating_add(periods[i]);}}
+                if selected{current.found=true;current.secs=current.secs.saturating_add(secs);current.sessions=current.sessions.saturating_add(sessions);for i in 0..4{current.periods[i]=current.periods[i].saturating_add(periods[i]);}}
+            }else if let Some(day)=aggregate_day(line){
+                if day<=st.end&&st.end-day<DAYS as u32{
+                    let pos=DAYS-1-(st.end-day)as usize;
+                    if matches!(kind,3|8){let secs=field_count(line,b"seconds").unwrap_or(0);if global{add_day(days,pos,secs);}if selected&&secs>0{current_days[pos/8]|=1<<(pos%8);}}
+                    else if global&&st.end-day<7{let periods=aggregate_periods(line).unwrap_or([0;4]);for i in 0..4{st.week_hour[i]=st.week_hour[i].saturating_add(periods[i]);}}
+                }
+            }
+            return;
+        }
         let Some((id,secs,start,tz))=session_meta(line) else {return;};
-        let tracked=if session_num(line,b"v")==Some(2) {
-            match session_num(line,b"tracked_secs") {Some(v) if (secs as i64..=604800).contains(&v)=>v as u32,_=>return}
-        } else {secs};
+        let Some(tracked)=session_tracked(line,secs)else{return;};
         st.total=st.total.saturating_add(tracked);
         st.sessions=st.sessions.saturating_add(1);
         let is_current=path.first()==Some(&b'/') && (id==current_id || session_string(line,b"path")==Some(path));
@@ -250,15 +225,4 @@ fn add_day(days:&mut [u8],pos:usize,seconds:u32) {
     let n=pos*4;
     let value=le32(days,n).saturating_add(seconds);
     days[n..n+4].copy_from_slice(&value.to_le_bytes());
-}
-
-// Stock hosts have no native checkpoint. Scan only the requested calendar month.
-#[inline(never)]
-fn stock_calendar(first:u32,count:u32,days:&mut [u8],scratch:&mut [u8]) {
-    session_lines(scratch,&mut |line| {
-        let Some((_,seconds,start,tz))=session_meta(line) else{return;};
-        if !valid_epoch(start){return;}
-        let date=(start+tz*60) as u32 / 86400;
-        if date>=first && date-first<count {add_day(days,(date-first) as usize,seconds);}
-    });
 }

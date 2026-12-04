@@ -59,6 +59,7 @@
 #include "util/PluginEvents.h"
 #include "util/PluginHttp.h"
 #include "util/PluginLocations.h"
+#include "util/PluginPackageVariants.h"
 #include "util/PluginPickerLayout.h"
 #include "util/QrUtils.h"
 #include "util/StringUtils.h"
@@ -1194,7 +1195,9 @@ void PluginCatalogActivity::enterPluginPicker() {
   token.clear();
   config.clear();
   resetBrowse();
-  browseHistory.clear();
+  decltype(items){}.swap(items);
+  decltype(pluginTabNavs){}.swap(pluginTabNavs);
+  decltype(browseHistory){}.swap(browseHistory);
   browseCurrentUrl.clear();
   errorMessage.clear();
   session.reset();  // no TLS while only picking
@@ -1332,15 +1335,32 @@ void PluginCatalogActivity::enterCatalog() {
   }
 }
 
-// Leaving the open catalog (Back at its root, or Back out of an error /
-// sign-in screen): return to the plugin picker. Wi-Fi stays up so the next
-// pick connects instantly; onExit tears it down when the activity ends.
+// Leaving the open catalog: return to the plugin picker. On PSRAM boards
+// keep Wi-Fi up for rapid browsing. C3 boards need the radio's heap back
+// before the next installed app can run.
 void PluginCatalogActivity::exitCatalog() {
   clearEphemeralToken();
   if (!initialPlugin.empty()) {
     finish();  // A direct File Transfer shortcut returns to its parent list.
     return;
   }
+#ifndef BOARD_HAS_PSRAM
+  session.reset();  // TLS must be destroyed before the radio is stopped.
+  const auto before = HalMemory::getInternalHeap();
+  if (WiFi.getMode() != WIFI_MODE_NULL) {
+    WiFi.disconnect(false);
+    if (!WiFi.mode(WIFI_OFF)) LOG_ERR("PCAT", "Wi-Fi shutdown failed on return to picker");
+    delay(50);
+  }
+  {
+    RenderLock lock;
+    if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseSdFontCaches();
+  }
+  const auto after = HalMemory::getInternalHeap();
+  LOG_INF("PCAT", "Catalog radio/cache release: free=%u->%u max_block=%u->%u",
+          static_cast<unsigned>(before.freeBytes), static_cast<unsigned>(after.freeBytes),
+          static_cast<unsigned>(before.largestBlockBytes), static_cast<unsigned>(after.largestBlockBytes));
+#endif
   enterPluginPicker();
 }
 
@@ -4039,6 +4059,25 @@ HttpDownloader::DownloadError PluginCatalogActivity::downloadBundle(const Item& 
     return HttpDownloader::FILE_ERROR;
   }
   std::string base = item.base;
+  // Canonical plugin catalogs retain the universal base/files. Resolve an
+  // alternative from the cached SD feed only for the selected install.
+  const bool canonicalPackage =
+      manifest.itemsPath == "plugins" && manifest.idPath == "name" && manifest.versionPath == "version" &&
+      manifest.bundleBasePath == "base" && manifest.bundleFilesPath == "files" &&
+      manifest.compatFamilyPath == "compatibility.firmware_family" &&
+      manifest.compatApiMinPath == "compatibility.plugin_api_min" &&
+      manifest.compatRequiresPath == "compatibility.requires";
+  if (canonicalPackage) {
+    HalFile catalog;
+    if (Storage.openFileForRead("PCAT", browseSourcePath.empty() ? BROWSE_TMP_PATH : browseSourcePath.c_str(), catalog)) {
+      const auto selected = pluginvariants::fromCatalog(
+          catalog, item.id, item.version, item.base, item.files, devicehardware::psramBytes(),
+          devicehardware::model(), firmwareidentity::PLUGIN_CAPABILITIES);
+      if (!selected.base.empty()) base = selected.base;
+      LOG_INF("PCAT", "Selected package variant %s for %s",
+              selected.id.empty() ? "universal" : selected.id.c_str(), item.id.c_str());
+    }
+  }
   if (!base.empty() && base.back() != '/') base += '/';
   const size_t total = item.files.size();
   // Every file downloads to <dest>.new first and replaces <dest> only once the
@@ -4057,6 +4096,10 @@ HttpDownloader::DownloadError PluginCatalogActivity::downloadBundle(const Item& 
     std::string rel = item.files[i];
     while (!rel.empty() && rel.front() == '/') rel.erase(rel.begin());
     const std::string dest = dir + "/" + rel;
+    if (canonicalPackage && strcasecmp(rel.c_str(), "config.json") == 0 &&
+        Storage.exists((dir + "/config.json").c_str())) {
+      continue;
+    }
     if (rel.empty() || !protectedpaths::isPluginPath(dest)) {
       // A manifest listing traversal or credential-store entries is hostile
       // or broken either way; abort rather than install a bundle with holes.

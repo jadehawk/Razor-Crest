@@ -141,7 +141,7 @@ bool DessenPermissions::reserved(std::string_view path) {
 }
 
 bool DessenPermissions::addRule(std::string_view path, uint8_t access, bool credential) {
-  if (ruleCount == MAX_RULES || !access) return false;
+  if (!access) return false;
   bool tree = path.size() > 3 && path.substr(path.size() - 3) == "/**";
   if (tree) path.remove_suffix(3);
   std::string normalized;
@@ -158,6 +158,17 @@ bool DessenPermissions::addRule(std::string_view path, uint8_t access, bool cred
   if (credential && (tree || !within(normalized, "/.crosspoint") || normalized.find('/', 13) != normalized.npos ||
                      !jsonStore(normalized)))
     return false;
+  // The manifest lists each operation separately. Identical scopes can share
+  // an entry; never combine a tree with an exact path or a credential with a
+  // regular file grant. Keep all validation above, including reserved paths.
+  for (size_t i = 0; i < ruleCount; ++i) {
+    auto& rule = rules[i];
+    if (rule.path == normalized && rule.tree == tree && rule.credential == credential) {
+      rule.access |= access;
+      return true;
+    }
+  }
+  if (ruleCount == MAX_RULES) return false;
   rules[ruleCount++] = {std::move(normalized), access, tree, credential};
   return true;
 }

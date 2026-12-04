@@ -10,6 +10,7 @@
 #include <Epub.h>
 #include <FreeInkUIGfxRenderer.h>
 #include <FsHelpers.h>
+#include <FontCacheManager.h>
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <HalFrontlight.h>  // declares the `Frontlight` singleton
@@ -595,6 +596,13 @@ int CrosspointServices::readingStatsStart(const uint8_t* book, uint32_t length, 
     if (id.find_first_not_of("0123456789abcdefABCDEF") != id.npos) return DSN_ERR_INVALID;
   }
   readingStats_.reset();
+#ifndef BOARD_HAS_PSRAM
+  // The framebuffer already contains the rendered text; release resident
+  // glyph data before allocating the history parser's working buffers.
+  if (hintRenderer_) {
+    if (auto* caches = hintRenderer_->getFontCacheManager()) caches->releaseSdFontCaches();
+  }
+#endif
   auto request = makeUniqueNoThrow<ReadingStatsRequest>();
   if (!request) {
     LOG_ERR("RHIST", "Cannot allocate %u-byte statistics request", static_cast<unsigned>(sizeof(ReadingStatsRequest)));

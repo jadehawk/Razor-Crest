@@ -1,6 +1,7 @@
 #include <EpdFont.h>
 #include <EpdFontFamily.h>
 #include <FontDecompressor.h>
+#include <FontAlloc.h>
 #include <gtest/gtest.h>
 #include <zlib.h>
 
@@ -86,4 +87,34 @@ TEST(FontDecompressor, CompactCompressedGlyphsUseTheLookupIndex) {
       EXPECT_EQ(bitmap[1], expected[i][1]) << "pass " << pass << " glyph " << i;
     }
   }
+}
+
+TEST(FontDecompressor, FragmentedHeapUsesSmallSegmentsWithoutChangingGlyphs) {
+  // 5x1 glyphs have two aligned bytes; make one 5x3 glyph straddle the 4096 boundary (also a 2048-byte segment boundary).
+  std::vector<uint8_t> aligned(12088);
+  for (size_t i = 0; i < aligned.size(); ++i) aligned[i] = static_cast<uint8_t>(i * 31);
+  auto compressed = rawDeflate(aligned.data(), aligned.size());
+  std::vector<EpdGlyph> glyphs(2048, EpdGlyph{5, 1, 80, 0, 1, 2, 0});
+  glyphs.back() = EpdGlyph{5, 3, 80, 0, 1, 4, 0};
+  const EpdFontGroup groups[] = {{0, static_cast<uint32_t>(compressed.size()),
+                                  static_cast<uint32_t>(aligned.size()), 2048, 0}};
+  EpdFontData data{};
+  data.bitmap = compressed.data(); data.glyph = glyphs.data();
+  data.groups = groups; data.groupCount = 1; data.is2Bit = true;
+  FontDecompressor ordinary, fragmented;
+  const auto* bitmap = ordinary.getBitmap(&data, &glyphs.back(), 2047);
+  ASSERT_NE(bitmap, nullptr);
+  const std::vector<uint8_t> expected(bitmap, bitmap + 4);
+  struct ResetLimit { ~ResetLimit() { testFontAllocLimit = SIZE_MAX; } } reset;
+  testFontAllocLimit = 2048;
+  for (int i = 0; i < 2; ++i) {
+    const auto* got = fragmented.getBitmap(&data, &glyphs.back(), 2047);
+    ASSERT_NE(got, nullptr);
+    EXPECT_EQ(std::vector<uint8_t>(got, got + 4), expected);
+  }
+  fragmented.clearCache();
+  testFontAllocLimit = 1024;
+  EXPECT_EQ(fragmented.getBitmap(&data, &glyphs.back(), 2047), nullptr);
+  testFontAllocLimit = 2048;
+  EXPECT_NE(fragmented.getBitmap(&data, &glyphs.back(), 2047), nullptr);
 }

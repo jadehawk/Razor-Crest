@@ -5,6 +5,11 @@ const CALENDAR_HEAD: &[u8] = b"GET https://sync.techy-notes.com/api/device/calen
 const CALENDAR_BYTES: usize = 28 + DAYS*6;
 const STATS_CACHE_FILE: &[u8] = b"/server-overview.json";
 const BATCH_NO_SPACE: i32 = -7;
+#[inline(never)]
+fn refresh_stage(stage:&[u8])->bool {
+    let _=app_write(b"/refresh-diagnostic",stage);
+    false
+}
 const CALENDAR_RESPONSE_CAP: usize = CALENDAR_BYTES + 4;
 
 fn batch_supported() -> bool { dsn_net_batch(b"", b"", &mut []) == 1 }
@@ -103,13 +108,15 @@ struct ServerOverall {
     daily_average_seconds: u32,
     longest_streak: u32,
     today_seconds: u32,
+    finished_this_year:u32,
+    finished_year:u32,
 }
 impl ServerOverall {
     #[inline(never)]
     fn new() -> Self {
         Self { calendar_supported: false, standard:false, attempted: false, attempts: 0, available: false, last_synced: 0, icon_revealed: false, total_seconds: 0, month_seconds: 0,
             month_active_days: 0, current_streak: 0, books: 0, sessions: 0,
-            page_turns: 0, best_day_seconds: 0, daily_average_seconds: 0, longest_streak:MISSING_STAT, today_seconds:MISSING_STAT }
+            page_turns: 0, best_day_seconds: 0, daily_average_seconds: 0, longest_streak:MISSING_STAT, today_seconds:MISSING_STAT,finished_this_year:MISSING_STAT,finished_year:0 }
     }
     #[inline(never)]
     fn stale(&self, now: u32) -> bool {
@@ -135,9 +142,10 @@ impl ServerOverall {
                     self.books=le32(data,28);
                     self.sessions=le32(data,32);
                     self.last_synced=le32(data,36);
-                    if data.len()==STANDARD_CACHE_BYTES{
+                    if data.len()>=56{
                         self.longest_streak=le32(data,40);
                         self.today_seconds=le32(data,44);
+                        if data.len()==64{self.finished_this_year=le32(data,48);self.finished_year=le32(data,52);}
                     }
                     self.available=true;
                 }
@@ -163,12 +171,13 @@ impl ServerOverall {
             self.page_turns = page_turns;
             self.best_day_seconds = best_day_seconds;
             self.daily_average_seconds = daily_average_seconds;
+            self.today_seconds=json_u32(payload,b"today_seconds").filter(|&v|v<=month_seconds).unwrap_or(MISSING_STAT);
             self.available = true;
         }
     }
 
     #[inline(never)]
-    fn save_cache(&self, output: &mut [u8]) {
+    fn save_cache(&self, output: &mut [u8]) -> bool {
 
         let mut writer=HistoryJson::new(output);
         writer.raw(b"{\"source\":\"server\"");
@@ -181,9 +190,10 @@ impl ServerOverall {
         writer.field(b"synced_at",self.last_synced as u64);
         writer.field(b"fetched_at",self.last_synced as u64);
         writer.field(b"calendar_version",u64::from(self.calendar_supported));
+        if self.today_seconds!=MISSING_STAT{writer.field(b"today_seconds",self.today_seconds as u64);}
         writer.raw(b"}");
-        let Some(used)=writer.finish() else{return;};
-        let _=app_write(STATS_CACHE_FILE,&output[..used]);
+        let Some(used)=writer.finish() else{return false;};
+        app_write(STATS_CACHE_FILE,&output[..used])
     }
 
     #[inline(never)]
@@ -194,10 +204,10 @@ impl ServerOverall {
         let previous = self.available;
         self.available = false;
         self.parse_overview(&payload[..size]);
-        if !self.available { self.available = previous; return false; }
+        if !self.available { self.available = previous; return refresh_stage(b"overview invalid"); }
         let now = dsn_time();
         if now >= 946_684_800 { self.last_synced = now; }
-        self.save_cache(payload);
+        let _=refresh_stage(if self.save_cache(payload){b"overview cached"}else{b"overview cache write failed"});
         true
     }
 
@@ -216,26 +226,32 @@ impl ServerOverall {
     }
     #[inline(never)]
     fn fetch_combined(&mut self,pairing:&Pairing,home:&mut Home,progress:&mut NetworkProgress)->bool{
-        if !batch_supported(){
-            let ok=self.fetch(pairing,&mut home.cover,progress);
-            if ok{self.fetch_calendar(pairing,&mut home.cover);}
-            return ok;
-        }
+        if !batch_supported(){return self.fetch_separately(pairing,&mut home.cover,progress);}
         self.attempted=true;
         self.attempts=self.attempts.saturating_add(1);
-        if !progress.connect(){return false;}
+        if !progress.connect(){return refresh_stage(b"Wi-Fi failed");}
         let scratch=home.network_scratch();
         let cap=scratch.len();
         let used=calendar_batch(pairing,OVERVIEW_HEAD,0,0,HOME_REC_BYTES-8,scratch,cap);
-        let Some((first,second))=batch_pair(scratch,used) else{return false;};
+        let Some((first,second))=batch_pair(scratch,used) else{
+            let _=refresh_stage(b"batch framing invalid");
+            return self.fetch_separately(pairing,&mut home.cover,progress);
+        };
         pairing.reject_status(first.status);pairing.reject_status(second.status);
-        if first.status!=200 || first.code<0 || first.code as usize>HOME_REC_BYTES{return false;}
+        if first.status!=200 || first.code<0 || first.code as usize>HOME_REC_BYTES{return refresh_stage(b"batch overview failed");}
         let calendar_ok=calendar_record_ok(second,scratch);
         scratch.copy_within(first.start..first.end,0);
         if calendar_ok{scratch.copy_within(second.start..second.end,HOME_REC_BYTES);}
         let ok=self.accept_overview(&mut home.rec,first.code as usize);
+        if !ok && !pairing.rejected.get(){return self.fetch_separately(pairing,&mut home.cover,progress);}
         if ok && calendar_ok{self.store_calendar(pairing,&mut home.cover);}
         if ok && second.code==BATCH_NO_SPACE{self.fetch_calendar(pairing,&mut home.cover);}
+        ok
+    }
+    #[inline(never)]
+    fn fetch_separately(&mut self, pairing: &Pairing, response: &mut [u8], progress:&mut NetworkProgress) -> bool {
+        let ok=self.fetch(pairing,response,progress);
+        if ok {self.fetch_calendar(pairing,response);}
         ok
     }
     #[inline(never)]
@@ -248,7 +264,7 @@ impl ServerOverall {
             // Calendar is refreshed once by the caller.
             return ok;
         }
-        false
+        refresh_stage(b"overview request failed")
     }
 }
 

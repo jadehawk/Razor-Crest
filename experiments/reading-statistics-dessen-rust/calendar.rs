@@ -12,7 +12,7 @@ impl Ui {
         (G,y,self.w-2*G,h)
     }
     #[inline(never)]
-    fn calendar_page(&self, st: &Stats, year: u32, month: u32, today: u32, all:bool, data:&[u8],local_days:&[u8]) {
+    fn calendar_page(&self, st: &Stats, year: u32, month: u32, today: u32, all:bool, data:&[u8],local_days:&[u8],browse_items:bool) {
         let x = G;
         let w = self.w - 2 * G;
         let y = 13 + self.ls + self.lt;
@@ -38,14 +38,15 @@ impl Ui {
         let month_title = label!(s(MONTHS[month as usize - 1]), s(b" "), n(year));
         let heading_h = self.lb;
         // Reserve measured width for navigation on narrow calendar cards.
-        let nav_w = if self.touch || self.sleep_render {0}else{
+        let nav_w = if self.sleep_render {0}else{
             (((dsn_measure_text(b"Next >", SMALL, BOLD) >> 16) as i32) + 12)
             .max(((dsn_measure_text(b"< Prev", SMALL, BOLD) >> 16) as i32) + 12)
             .min(w / 3)
         };
+        if browse_items && !self.sleep_render {dsn_fill(x+nav_w+8,y+4,(w-2*nav_w-16).max(1),heading_h+4,LIGHT);}
         text(x + nav_w + 8, y + 6, (w - 2 * nav_w - 16).max(1), heading_h,
             month_title.get(), BODY, CENTER, BOLD);
-        if !self.touch && !self.sleep_render {
+        if !self.sleep_render {
             text(x + 8, y + 7, nav_w, heading_h, b"< Prev", SMALL, LEFT, BOLD);
             text(x + w - nav_w - 8, y + 7, nav_w, heading_h,b"Next >", SMALL, RIGHT, BOLD);
         }

@@ -450,9 +450,14 @@ void Query::processLine() {
         std::string_view(mac.c_str(), mac.size()) != "000000000000") {
       if (result.sourceMac[0] && memcmp(result.sourceMac.data(), mac.c_str(), 12)) result.sourceConflict = true;
       memcpy(result.sourceMac.data(), mac.c_str(), 12);
-    } else if (!parsed["device"].isNull() || owned || kind == "rc-history-owner") {
+    } else if (!parsed["device"].isNull() || kind == "rc-history-owner" ||
+               (owned && (!type.isNull() || !parsed["v"].isNull()))) {
       result.sourceConflict = true;
     }
+    // A plain upstream session has no device/type/version fields. Keep it in
+    // the existing append-only history stream, without inventing a device ID
+    // or rewriting the bytes used for server checkpoints. Explicitly foreign
+    // or malformed tagged records still fail the ownership check.
     if (kind == "rc-history-owner") {
       const auto id = parsed["history_id"].as<JsonString>();
       DocumentId value{};

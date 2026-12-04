@@ -110,13 +110,17 @@ Select Custom in the firmware sleep-screen settings, with no active Razor-Crest
 wallpaper pack. In the app Settings, choose Sleep Screen and a statistics page.
 The app captures that page without status or navigation chrome using the generic
 screenshot service, stages it in the app directory, and publishes /sleep.bmp.
-An original root image is saved as /sleep-backup.bmp. Off restores it when the
-active image is still app-owned. Manual replacement and backup conflicts are
-reported instead of silently overwriting the user's files. After interruption,
+An original root image is saved as /rs-sleep-backup.bmp, with a persistent
+/rs-sleep-owner journal outside the plugin directory. Off restores a verified
+backup and never deletes unknown or manually replaced wallpapers. A legacy
+/sleep-backup.bmp is migrated only when its digest matches the old journal.
+Unidentified backups are preserved; Off stops new captures without claiming
+unknown files. After interruption,
 reopen the app to reconcile the journal. Older hosts without screenshot support
 hide the selector; the former plugin-local capture mode is not enabled automatically.
 
-Turn Sleep Screen off before uninstalling. Manual removal or external credential
+Turn Sleep Screen off before uninstalling. The root journal survives uninstall
+and permits later recovery. Manual removal or external credential
 changes while the app is not running cannot trigger app cleanup; external
 account changes are reconciled on the next launch. If necessary, restore the
 original backup manually. A selected Razor-Crest wallpaper pack retains priority.
@@ -166,3 +170,8 @@ validated acknowledgments. Older hosts retain the single-request path.
 The candidate must not be published until X3/X4 guest allocation, TLS heap,
 suspension/resume and real-device networking are verified. No firmware build was
 performed.
+
+Build the standalone full guest with make; build the lean WebUI-overlay guest
+with make APP_VARIANT=universal. Both use the same sleep recovery source.
+
+r32 Universal: 101 KiB with stack-gated enhanced and upstream host tests. The Universal guest keeps native cover support but uses the book-stack placeholder when a cover is unavailable; the Full guest retains cached thumbnail decoding. Persistent sleep ownership and legacy migration remain enabled.

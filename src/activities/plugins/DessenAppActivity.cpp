@@ -22,12 +22,12 @@
 #endif
 
 #include "MappedInputManager.h"
-#include "activities/util/KeyboardEntryActivity.h"
-#include "activities/network/WifiSelectionActivity.h"
 #include "StatsImportActivity.h"
-#include "util/ReadingHistoryMigration.h"
+#include "activities/network/WifiSelectionActivity.h"
+#include "activities/util/KeyboardEntryActivity.h"
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
+#include "util/ReadingHistoryMigration.h"
 
 namespace fui = freeink::ui;
 
@@ -88,6 +88,7 @@ constexpr uint32_t SNAPSHOT_BLOCK = 256;
 constexpr uint32_t SNAPSHOT_TAG = 16;
 constexpr uint32_t RESUME_MAGIC = 0xD5C03A91;
 constexpr uint32_t NETWORK_MAGIC = 0xD5C03A92;
+constexpr uint32_t LAUNCH_MAGIC = 0xD5C03A93;
 constexpr const char* REQUEST_SNAPSHOT = "/.crosspoint/dsn-request.snapshot";
 constexpr const char* VM_SNAPSHOT = "/.crosspoint/dsn-vm.snapshot";
 constexpr const char* RESPONSE_SNAPSHOT = "/.crosspoint/dsn-response.snapshot";
@@ -106,6 +107,7 @@ ResumeTicket& rebootTicket = *reinterpret_cast<ResumeTicket*>(rebootTicketStorag
 ResumeTicket activeTicket{};
 bool haveResume = false;
 bool haveNetwork = false;
+bool haveLaunchRetry = false;
 
 void clearTicket(ResumeTicket& ticket) {
   volatile uint8_t* bytes = reinterpret_cast<volatile uint8_t*>(&ticket);
@@ -154,8 +156,11 @@ bool readSnapshot(const char* path, uint8_t* memory, uint32_t size, const uint8_
 bool DessenAppActivity::takeResumePath(std::string& path, bool& launchHome) {
   haveResume = false;
   haveNetwork = false;
+  haveLaunchRetry = false;
   cleanupDessenTemporaryFiles();
-  if (esp_reset_reason() != ESP_RST_SW || (rebootTicket.magic != RESUME_MAGIC && rebootTicket.magic != NETWORK_MAGIC) ||
+  if (esp_reset_reason() != ESP_RST_SW ||
+      (rebootTicket.magic != RESUME_MAGIC && rebootTicket.magic != NETWORK_MAGIC &&
+       rebootTicket.magic != LAUNCH_MAGIC) ||
       !memchr(rebootTicket.appPath, 0, sizeof(rebootTicket.appPath))) {
     clearTicket(rebootTicket);
     Storage.remove(VM_SNAPSHOT);
@@ -178,13 +183,15 @@ bool DessenAppActivity::takeResumePath(std::string& path, bool& launchHome) {
   path = activeTicket.appPath;
   launchHome = activeTicket.homeLauncher;
   haveNetwork = activeTicket.magic == NETWORK_MAGIC;
-  haveResume = !haveNetwork;
+  haveLaunchRetry = activeTicket.magic == LAUNCH_MAGIC;
+  haveResume = activeTicket.magic == RESUME_MAGIC;
   return true;
 }
 
 void DessenAppActivity::abandonResume() {
   haveResume = false;
   haveNetwork = false;
+  haveLaunchRetry = false;
   clearTicket(activeTicket);
   clearTicket(rebootTicket);
   Storage.remove(VM_SNAPSHOT);
@@ -323,6 +330,7 @@ DessenAppActivity::~DessenAppActivity() {
   clearTicket(activeTicket);
   haveResume = false;
   haveNetwork = false;
+  haveLaunchRetry = false;
   Storage.remove(VM_SNAPSHOT);
   Storage.remove(RESPONSE_SNAPSHOT);
   Storage.remove(REQUEST_SNAPSHOT);
@@ -385,7 +393,14 @@ bool DessenAppActivity::loadApp() {
   // Peek the header for the memory block the app asked for (2nd u32, little-endian).
   uint8_t hdr[DSN_HEADER_SIZE];
   if (size < DSN_HEADER_SIZE || file.read(hdr, DSN_HEADER_SIZE) != static_cast<int>(DSN_HEADER_SIZE)) return false;
-  const uint32_t memSize = hdr[4] | hdr[5] << 8 | hdr[6] << 16 | hdr[7] << 24;
+  const uint32_t memSize = dessenlaunch::readHeaderLe32(hdr, 4);
+  if (!dessenlaunch::validHeader(hdr, size, DSN_MAGIC, DSN_API_VERSION)) {
+    LOG_ERR("DSN", "Invalid app header: magic=%08x memory=%u entry=%u abi=%u file=%u path=%s",
+            static_cast<unsigned>(dessenlaunch::readHeaderLe32(hdr, 0)), static_cast<unsigned>(memSize),
+            static_cast<unsigned>(dessenlaunch::readHeaderLe32(hdr, 8)),
+            static_cast<unsigned>(dessenlaunch::readHeaderLe32(hdr, 12)), static_cast<unsigned>(size), appPath.c_str());
+    return false;
+  }
   if (memSize < size || memSize > MAX_APP_MEMORY) {
     LOG_ERR("DSN", "App wants %u bytes (file %u, cap %u): out of range", static_cast<unsigned>(memSize),
             static_cast<unsigned>(size), static_cast<unsigned>(MAX_APP_MEMORY));
@@ -393,7 +408,11 @@ bool DessenAppActivity::loadApp() {
   }
   memory = makeUniqueNoThrow<uint8_t[]>(memSize);  // > ~4 KB -> PSRAM on an S3
   if (!memory) {
-    LOG_ERR("DSN", "OOM: %u bytes of app memory", static_cast<unsigned>(memSize));
+    LOG_ERR("DSN", "OOM: %u bytes of app memory (free=%u max_block=%u)", static_cast<unsigned>(memSize),
+            static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
+#ifndef BOARD_HAS_PSRAM
+    allocationFailed = true;
+#endif
     return false;
   }
   if (!file.seek(0) || file.read(memory.get(), size) != static_cast<int>(size)) {
@@ -412,6 +431,10 @@ bool DessenAppActivity::loadApp() {
 
 void DessenAppActivity::onEnter() {
   Activity::onEnter();
+#ifndef BOARD_HAS_PSRAM
+  // A launch retry is a fresh start, not a VM/network continuation.
+  launchRecovery = dessenlaunch::Recovery(haveLaunchRetry);
+#endif
   const size_t slash = appPath.find_last_of('/');
   if (slash == appPath.npos) {
     leaveApp();
@@ -426,6 +449,18 @@ void DessenAppActivity::onEnter() {
   }
   services->setHintContext(&renderer, &mappedInput);
 #ifndef BOARD_HAS_PSRAM
+  if (haveLaunchRetry) {
+    const bool valid =
+        appPath == activeTicket.appPath && memcmp(services->permissionDigest(), activeTicket.manifestDigest, 32) == 0;
+    abandonResume();
+    if (!valid) {
+      LOG_ERR("DSN", "Launch retry no longer matches requested app permissions");
+      leaveApp();
+      return;
+    }
+    LOG_INF("DSN", "Clean launch retry: free=%u max_block=%u", static_cast<unsigned>(ESP.getFreeHeap()),
+            static_cast<unsigned>(ESP.getMaxAllocHeap()));
+  }
   if (haveResume || haveNetwork) {
     if (appPath != activeTicket.appPath || memcmp(services->permissionDigest(), activeTicket.manifestDigest, 32) != 0) {
       abandonResume();
@@ -466,6 +501,7 @@ void DessenAppActivity::startAuthorizedApp() {
     RenderLock lock;
 #ifndef BOARD_HAS_PSRAM
     if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseSdFontCaches();
+    allocationFailed = false;
 #endif
     if (loadApp()) {
 #ifndef BOARD_HAS_PSRAM
@@ -479,11 +515,36 @@ void DessenAppActivity::startAuthorizedApp() {
       return;
     }
   }
+#ifndef BOARD_HAS_PSRAM
+  // No guest instructions have run on allocation failure. Preserve only the
+  // requested path and permission digest, not a guest memory snapshot.
+  if (launchRecovery.tryRestart(allocationFailed, haveResume || haveNetwork) &&
+      appPath.size() < sizeof(rebootTicket.appPath)) {
+    std::string normalized;
+    if (DessenPermissions::canonical(appPath, normalized) && normalized.ends_with("/app.bin")) {
+      clearTicket(rebootTicket);
+      memcpy(rebootTicket.appPath, appPath.c_str(), appPath.size() + 1);
+      memcpy(rebootTicket.manifestDigest, services->permissionDigest(), 32);
+      rebootTicket.homeLauncher = homeLauncher;
+      rebootTicket.magic = LAUNCH_MAGIC;
+      LOG_INF("DSN", "Launch memory recovery: restarting once for %s", appPath.c_str());
+      silentRestartToDessen(appPath);
+      // Sleep can supersede the reboot. Never leave an armed retry behind.
+      clearTicket(rebootTicket);
+    }
+  }
+  if (allocationFailed && launchRecovery.attempted())
+    LOG_ERR("DSN", "Launch memory recovery exhausted; returning without another restart");
+#endif
   leaveApp();
 }
 
 void DessenAppActivity::leaveApp() {
-  if (homeLauncher) {
+  if (homeLauncher
+#ifndef BOARD_HAS_PSRAM
+      || launchRecovery.attempted()
+#endif
+  ) {
     activityManager.goHome(HomeMenuItem::NONE, /*cleanInitialRefresh=*/false, /*forceDefaultHome=*/true);
   } else {
     finish();
@@ -698,13 +759,13 @@ void DessenAppActivity::loop() {
     // Keep a single pending input across a yielding redraw. A button release
     // while the guest is Running must not be discarded before wait_event.
     if ((state == dessen::State::Waiting || state == dessen::State::Running) &&
-        (hasEvent(snap) || appSwipe != dessen::FreeInkHost::SwipeNone) &&
-        !hasEvent(pendingInput) && pendingSwipe == dessen::FreeInkHost::SwipeNone) {
+        (hasEvent(snap) || appSwipe != dessen::FreeInkHost::SwipeNone) && !hasEvent(pendingInput) &&
+        pendingSwipe == dessen::FreeInkHost::SwipeNone) {
       pendingInput = snap;
       pendingSwipe = appSwipe;
     }
-    deliver = state == dessen::State::Waiting &&
-              (hasEvent(pendingInput) || pendingSwipe != dessen::FreeInkHost::SwipeNone);
+    deliver =
+        state == dessen::State::Waiting && (hasEvent(pendingInput) || pendingSwipe != dessen::FreeInkHost::SwipeNone);
   }
 
   // A launcher/home app asked to open a firmware screen and end. goTo*/goHome

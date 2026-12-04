@@ -7,15 +7,8 @@ use core::panic::PanicInfo;
 
 #[panic_handler]
 fn panic(_: &PanicInfo) -> ! {
-    dsn_exit(unsafe { core::ptr::read_volatile(core::ptr::addr_of!(CHECKPOINT)) });
+    dsn_exit(1);
     loop {}
-}
-
-// Volatile diagnostic marker survives optimizer and VM continuation.
-static mut CHECKPOINT: i32 = 0;
-#[inline(never)]
-fn checkpoint(code: i32) {
-    unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(CHECKPOINT), code); }
 }
 
 // Build labels in place instead of passing a 28-byte value through every
@@ -35,19 +28,28 @@ include!("build/dessen_compact.rs");
 include!("wide_math.rs");
 include!("dashboard.rs"); // Device Statistics + Current Book.
 include!("preview.rs"); // Local preview of the future server-wide Overall Statistics.
+#[cfg(not(universal))]
+include!("cached_cover.rs");
 include!("bookhero.rs"); // Shared Current Book and Continue Reading hero card.
 include!("pages.rs"); // Your Week and All Books.
 include!("calendar.rs"); // Native-style Reading Calendar.
 include!("sync.rs"); // Optional Techy-Notes device-code registration.
 include!("qr.rs"); // Scannable QR with prefilled pairing link.
 include!("settings.rs");
+#[cfg(not(universal))]
 include!("session_history.rs");
+#[cfg(universal)]
+include!("session_history_universal.rs");
+#[cfg(not(universal))]
+include!("book_cache.rs");
+#[cfg(not(universal))]
+include!("history_checkpoint.rs");
 include!("native_history.rs");
 include!("history_upload.rs");
 include!("crosspoint_sync.rs");
 include!("server.rs"); // Account-scoped server totals; local offline fallback.
-fn next_page(page: i32) -> i32 { match page { 5 => 7, 7 => 0, 6 => 7, _ => page + 1 } }
-fn prev_page(page: i32) -> i32 { match page { 0 => 7, 6 => 7, 7 => 5, _ => page - 1 } }
+fn next_page(page: i32, local_only: bool) -> i32 { match page { 5 if local_only => if cfg!(universal){1}else{9}, 9 => 1, 5 => 7, 7 => 0, 6 => 7, _ => page + 1 } }
+fn prev_page(page: i32, local_only: bool) -> i32 { match page { 1 if local_only => if cfg!(universal){5}else{9}, 9 => 5, 0 => 7, 6 => 7, 7 => 5, _ => page - 1 } }
 
 // sdk/dessen_abi.h
 const BLACK: i32 = 1;
@@ -77,7 +79,7 @@ const CENTER: i32 = 1;
 const RIGHT: i32 = 2;
 const BOLD: i32 = 1;
 const ERR_UNAVAILABLE: i32 = -4;
-const SIDE_KEY: u32 = 1 << 8; // Dessen PREV/NEXT source marker
+const SIDEWAYS: u32 = 1 << 8; // Upstream Dessen Left/Right marker
 
 const DAYS: usize = 53 * 7; // retained day history
 const G: i32 = 18; // safe-area side gutter for narrow displays
@@ -87,6 +89,8 @@ const G: i32 = 18; // safe-area side gutter for narrow displays
 struct Home {
     rec: [u8; 1100],        // "path\ttitle\tauthor\t..." (DSN_SHELF_RECORD_MAX)
     cover: [u8; 2304],      // {u16 w, u16 h} + 1-bit rows, from dsn_book_cover
+    #[cfg(not(universal))]
+    overlay_tail: [u8;2048], // extra bounded output storage, not used by networking
     f: [(usize, usize); 5], // path, title, author, progress, optional series
     percent: i32,           // 0..=100, or -1 if unknown
     cover_n: usize,
@@ -99,7 +103,13 @@ struct Home {
 const HOME_REC_BYTES: usize = 1100;
 const HOME_COVER_BYTES: usize = 2304;
 const _: () = assert!(core::mem::offset_of!(Home, cover) == HOME_REC_BYTES);
+#[cfg(not(universal))]
+const _: () = assert!(core::mem::offset_of!(Home, overlay_tail) == HOME_REC_BYTES+HOME_COVER_BYTES);
 impl Home {
+    #[cfg(not(universal))]
+    fn overlay_scratch(&mut self) -> &mut [u8] {
+        unsafe { core::slice::from_raw_parts_mut(self as *mut Home as *mut u8, HOME_REC_BYTES+HOME_COVER_BYTES+2048) }
+    }
     fn network_scratch(&mut self) -> &mut [u8] {
         unsafe { core::slice::from_raw_parts_mut(self as *mut Home as *mut u8,
             HOME_REC_BYTES + HOME_COVER_BYTES) }
@@ -172,6 +182,10 @@ struct Stats {
     latest_ago:u32,
     streak:u32,
     hour: [u32; 4],   // real native morning/afternoon/evening/night totals
+    #[cfg(not(universal))]
+    stock_hash:u64,
+    #[cfg(not(universal))]
+    stock_cache:u8,
     book_count: u32, // count of valid native per-book statistics records
     total: u32,
     sessions: u32,
@@ -325,6 +339,8 @@ struct Ui {
 }
 
 include!("sleep.rs");
+#[cfg(not(universal))]
+include!("overlay.rs");
 include!("book_filters.rs");
 
 // Only one confirmation can be pending: the event loop consumes it before
@@ -337,12 +353,15 @@ enum NetworkWork { None, Disconnect, HistoryUpload, Pairing, WebLogin, MonthSync
 
 #[no_mangle]
 pub extern "C" fn main() -> i32 {
-    checkpoint(201);
     init_fonts();
     let mut st = Stats {
         end: 0,
         day: [0; 31], latest_secs:0, latest_ago:0, streak:0,
         hour: [0; 4],
+        #[cfg(not(universal))]
+        stock_hash:0,
+        #[cfg(not(universal))]
+        stock_cache:0,
         book_count: 0,
         total: 0,
         sessions: 0,
@@ -351,7 +370,9 @@ pub extern "C" fn main() -> i32 {
         log_source: true, native_stats: false, books_limited: false, week_hour: [0;4], date_known: false, date_current: false, owner:[0;16],
     };
     // dsn_clock_t: u16 year, month, day, ... in local time.
-    let _ = dsn_timer_set(5000);
+    // A host without the pairing poll timer cannot run our server workflow.
+    // Unknown syscalls return a negative status on the original Dessen ABI.
+    let local_only = dsn_timer_set(5000) != 0;
     let mut c = [0u8; 8];
     let mut year = if dsn_clock(&mut c) >= 0 { c[0] as u32 | (c[1] as u32) << 8 } else { 0 };
     let mut have_clock = year >= 2000 && (1..=12).contains(&c[2]) && (1..=31).contains(&c[3]);
@@ -365,6 +386,8 @@ pub extern "C" fn main() -> i32 {
         f: [(0, 0); 5],
         percent: 0,
         cover: [0; 2304],
+        #[cfg(not(universal))]
+        overlay_tail:[0;2048],
         cover_n: 0,
         shelf_index: 0,
     };
@@ -373,15 +396,25 @@ pub extern "C" fn main() -> i32 {
     home.load();
     if have_sessions { loading_history(); }
     let anchor = if have_clock { days_from_civil(year,c[2] as u32,c[3] as u32) } else { 0 };
-    let use_native = native_available();
+    let use_native = !local_only && native_available();
     let native_detail = if use_native {
         native_load(&mut st, &home.rec[home.f[0].0..home.f[0].1], anchor, &mut home.cover)
     } else { None };
-    let (latest, current_id, book_count, has_baseline) = if have_sessions && !use_native {
-        session_inventory(&home.rec[home.f[0].0..home.f[0].1], &mut home.cover)
-    } else { ((0,0),[0;32],0,false) };
-    if has_baseline { st.err=ERR_UNAVAILABLE; }
-    if !use_native && !has_baseline { st.book_count=book_count; }
+    #[cfg(not(universal))]
+    let (latest,current_id,book_count,hash,cache,plan)=if have_sessions&&!use_native{
+        session_inventory(&home.rec[home.f[0].0..home.f[0].1],&mut home.cover,&mut home.overlay_tail)
+    }else{((0,0),[0;32],0,0,0,HistoryPlan::empty())};
+    #[cfg(not(universal))]
+    if !use_native{st.book_count=book_count;st.stock_hash=hash;st.stock_cache=cache;}
+    #[cfg(universal)]
+    let (latest,current_id,book_count,has_baseline)=if have_sessions&&!use_native{
+        session_inventory(&home.rec[home.f[0].0..home.f[0].1],&mut home.cover)
+    }else{((0,0),[0;32],0,false)};
+    #[cfg(universal)]
+    {
+        if has_baseline{st.err=ERR_UNAVAILABLE;}
+        if !use_native&&!has_baseline{st.book_count=book_count;}
+    }
     st.date_current = have_clock;
     if !have_clock && !st.native_stats {
         let now = dsn_time() as i64;
@@ -416,34 +449,46 @@ pub extern "C" fn main() -> i32 {
         touch,
         buttons,
         native_hint_height: (u16::from_le_bytes([device[22], device[23]]) as i32).min((scr & 0xffff) as i32),
-        rich_books: dsn_reading_stats_read(9, 0, &mut []) == 1,
-        import_available: dsn_reading_stats_read(10, 0, &mut []) == 1,
+        rich_books: !local_only && dsn_reading_stats_read(9, 0, &mut []) == 1,
+        import_available: !local_only && dsn_reading_stats_read(10, 0, &mut []) == 1,
         sleep_render:false,
     };
     // The cover buffer is shared by the two mutually exclusive hero pages.
     let mut current_cover_loaded = false;
 
+    // Retain the same bounded calendar totals calculated at launch.
+    // No SD reads or JSON parsing are needed when paging the stock calendar.
+    #[cfg(not(universal))]
+    static mut STOCK_DAYS:[u8;DAY_BYTES]=[0;DAY_BYTES];
+    #[cfg(not(universal))]
+    let stock_days=unsafe{&mut *core::ptr::addr_of_mut!(STOCK_DAYS)};
+    #[cfg(not(universal))]
     let detail = if let Some(detail) = native_detail { detail }
-        else if !use_native && !has_baseline { load_sessions(&mut st, &home.rec[home.f[0].0..home.f[0].1], &current_id, &mut home.cover) }
+        else if !use_native { load_sessions(&mut st, &home.rec[home.f[0].0..home.f[0].1], &current_id, &mut home.cover, stock_days, plan) }
         else { Current {found:false,secs:0,sessions:0,turns:0,active:0,periods:[0;4]} };
+    #[cfg(universal)]
+    let detail = if let Some(detail)=native_detail {detail}
+        else if !use_native&&!has_baseline {load_sessions(&mut st,&home.rec[home.f[0].0..home.f[0].1],&current_id,&mut home.cover)}
+        else{Current{found:false,secs:0,sessions:0,turns:0,active:0,periods:[0;4]}};
     let month_day = if have_clock { c[3] as u32 } else { 0 };
     // One guest invocation owns this storage; avoid a large constructor copy on the stack.
     static mut CAROUSEL: BookCarousel = BookCarousel::new();
     let carousel = unsafe { &mut *core::ptr::addr_of_mut!(CAROUSEL) };
-    carousel.load(&mut home.rec);
-    let mut carousel_record=true;
-    let native_scope=standard_account_scope();
+    if !local_only {carousel.load(&mut home.rec);}
+    let mut carousel_record=!local_only;
+    let native_scope=if local_only {0}else{standard_account_scope()};
     static mut SYNC_SERVER:[u8;160]=[0;160];
     let sync_url=unsafe{&mut *core::ptr::addr_of_mut!(SYNC_SERVER)};
     let sync_len=if native_scope!=0{configured_server(sync_url)}else{0};
     let sync_url=&sync_url[..sync_len];
-    let mut pairing = Pairing::new(native_scope);
-    pairing.load_web_login(&mut home.cover);
+    // Local compatibility must not read, invalidate or replace another reader's credentials.
+    let mut pairing = if local_only {Pairing::empty()}else{Pairing::new(native_scope)};
+    if !local_only {pairing.load_web_login(&mut home.cover);}
     let mut server = ServerOverall::new();
     if pairing.phase == PairPhase::Paired { server.load_cached(&pairing,&mut home.cover); }
     let mut page = if pairing.needs_repair() {6}else if pairing.phase == PairPhase::Paired { 0 } else { 1 };
-    let mut settings = StatsSettings::load();
-    let native_upload_supported = history_supported();
+    let mut settings = if local_only {StatsSettings{auto_fetch:false,sleep_page:0,save_failed:false}}else{StatsSettings::load()};
+    let native_upload_supported = !local_only && history_supported();
     let mut confirm = Confirmation::None;
     let mut history_message: &[u8] = b"";
     let mut history_refresh = None;
@@ -451,7 +496,7 @@ pub extern "C" fn main() -> i32 {
     let mut history_prompt=0u8; // 0 ordinary, 1 just paired, 2 new lifetime
     let mut history_preview=[0u32;2];
 
-    let sleep_capture_supported = dsn_screenshot(&[]) == 1;
+    let sleep_capture_supported = !local_only && dsn_screenshot(&[]) == 1;
     let mut choose_sleep=false;
     if settings.sleep_page>5 && sleep_capture_supported {
         if sleep_publish(false,0,&mut home.cover){settings.save_sleep(0);}
@@ -483,6 +528,11 @@ pub extern "C" fn main() -> i32 {
     let mut book_error=false;
     let mut calendar_all = true;
     let mut calendar_offset = 0u32; // months before the current month
+    // Original hosts collapse front and side keys. Confirm selects a temporary
+    // within-page mode on button-only boards; Back or Confirm leaves it.
+    // 0: combined keys, 1: explicit browse, 2: separate axes.
+    // Keep discovery session-local; a different host can reuse this SD card.
+    let mut browse_mode=if local_only {0u8}else{2};
     loop {
         if pairing.recover_rejected(){
             server=ServerOverall::new();
@@ -508,12 +558,21 @@ pub extern "C" fn main() -> i32 {
         }
         was_paired = paired;
         let first_page = if paired { 0 } else { 1 };
+        if local_only && !(1..=5).contains(&page) && page!=9 {page=1;}
+        #[cfg(not(universal))]
+        if local_only && page==9 {
+            let result=ui.overlay_editor(&st,&server,false,month_day,home.overlay_scratch(),true);
+            home.reload();carousel_record=false;current_cover_loaded=false;book_filter.ready=false;
+            if result==0{return 0;}
+            page=if result<0{5}else{1};continue;
+        }
         if page==6 && standard {page=7;}
         if page == 0 && first_page == 1 { page = 1; }
         if page == 7 && previous_page != 7 {
             settings_focus = if standard{2}else{settings_default(paired, upload_supported)};
         }
         if page!=5 {if previous_page==5 && manage_books {carousel.select(carousel.selected,&mut home.rec);carousel_record=true;} book_filter.ready=false;}
+        if previous_page!=page && browse_mode==1 {browse_mode=0;}
         previous_page = page;
         let capture = !book_error && !book_confirm && confirm == Confirmation::None && capture_sleep && work!=NetworkWork::MonthSync && work!=NetworkWork::HistoryUpload &&
             !choose_sleep;
@@ -555,7 +614,6 @@ pub extern "C" fn main() -> i32 {
             ui.network_progress(page,false,false);
         } else if page == 0 {
             current_cover_loaded = false;
-            checkpoint(206);
             if !carousel_record {carousel.select(carousel.selected,&mut home.rec);carousel_record=true;}
             ui.overall_preview(carousel, &home.rec, &server,
                                pairing.phase == PairPhase::Paired, &mut home.cover,sync_url);
@@ -571,6 +629,8 @@ pub extern "C" fn main() -> i32 {
                 let cover_limit = ((ui.content_bottom() - (13 + ui.ls + ui.lt) - 33) * 35 / 100 - 20).clamp(40, 150);
                 let (start, end) = home.f[0];
                 let n = dsn_book_cover(&home.rec[start..end], cover_limit, &mut home.cover);
+                #[cfg(not(universal))]
+                let n = if local_only && n<=4 {cached_cover(&home.rec[start..end],cover_limit,&mut home.cover)}else{n};
                 home.cover_n = if n > 4 { (n as usize).min(home.cover.len()) } else { 0 };
                 }
                 current_cover_loaded = true;
@@ -619,12 +679,21 @@ pub extern "C" fn main() -> i32 {
                             }
                         }
                     }else if st.err!=ERR_UNAVAILABLE {
+                        #[cfg(universal)]
                         stock_calendar(first,count,&mut local_days,&mut home.cover);
+                        #[cfg(not(universal))]
+                        for i in 0..count as usize{
+                            let d=first+i as u32;
+                            if d<=st.end&&st.end-d<DAYS as u32{
+                                let j=(DAYS-1-(st.end-d) as usize)*4;
+                                local_days[i*4..i*4+4].copy_from_slice(&stock_days[j..j+4]);
+                            }
+                        }
                     }
                 }
                 let size=if server_calendar && calendar_all {cached_calendar(&pairing,&mut home.cover)}else{0};
                 current_cover_loaded=false;
-                ui.calendar_page(&st,shown_year,shown_month,shown_day,server_calendar && calendar_all,&home.cover[..size],&local_days);
+                ui.calendar_page(&st,shown_year,shown_month,shown_day,server_calendar && calendar_all,&home.cover[..size],&local_days,browse_mode==1);
             }else{
                 ui.extra_page(&st, page - 1, book_offset,book_selected, books_ready,&book_filter,&home.rec[..128], &mut home.cover);
             }
@@ -638,10 +707,10 @@ pub extern "C" fn main() -> i32 {
             capture_sleep=false;
             continue;
         }
-        checkpoint(207);
         if work == NetworkWork::None {
             ui.draw_footer(if page==5 && book_filter.hidden{8}else{page}, carousel.count, paired, choose_sleep || (book_confirm && book_action!=4),
-                           book_error || (book_confirm && book_action==4) || confirm != Confirmation::None);
+                           book_error || (book_confirm && book_action==4) || confirm != Confirmation::None,
+                           browse_mode,have_clock,book_filter.count(st.book_count)>ui.books_capacity());
         }
         dsn_refresh();
         if work==NetworkWork::HistoryUpload {
@@ -659,7 +728,7 @@ pub extern "C" fn main() -> i32 {
             }else if history_message!=HISTORY_OK && history_message!=HISTORY_ALREADY_UPLOADED{
                 page=7;
             }
-            if history_refresh.is_none() && (history_message==HISTORY_OK || history_message==HISTORY_ALREADY_UPLOADED){
+            if history_refresh.is_none() && confirm!=Confirmation::HistoryUpload && !pairing.rejected.get(){
                 history_refresh=Some(server.fetch_combined(&pairing,home,&mut progress));
             }else if history_refresh==Some(true) && !calendar_attempted{server.fetch_calendar(&pairing,&mut home.cover);}
             let _ = dsn_reading_stats_read(4,0,&mut []);
@@ -780,20 +849,22 @@ pub extern "C" fn main() -> i32 {
                 if k==2{choose_sleep=false;break;}
                 if matches!(k,3|4|7|8){
                     loop{
-                        sleep_focus=(sleep_focus+if matches!(k,4|7){1}else{5})%6;
+                        sleep_focus=(sleep_focus+if matches!(k,4|7){1}else{SLEEP_OPTIONS-1})%SLEEP_OPTIONS;
                         if paired || sleep_focus!=1{break;}
                     }
                     break;
                 }
                 let mut apply=k==1;
                 if k==5{
-                    for i in 0..6{
-                        if (i!=1 || paired) && hit(((e>>8)&0xfff) as i32,((e>>20)&0xfff) as i32,ui.sleep_option(i)){
+                    for i in 0..SLEEP_OPTIONS{
+                        if (i!=1 || paired) && hit(((e>>8)&0xfff) as i32,((e>>20)&0xfff) as i32,ui.sleep_picker_option(i)){
                             sleep_focus=i;apply=true;break;
                         }
                     }
                 }
                 if apply {
+                    #[cfg(not(universal))]
+                    if sleep_focus==6{ui.overlay_editor(&st,&server,paired,month_day,home.overlay_scratch(),false);home.reload();carousel_record=false;current_cover_loaded=false;choose_sleep=true;break;}
                     if sleep_focus!=0 || sleep_publish(false,0,&mut home.cover){
                         settings.save_sleep(sleep_focus);
                         capture_sleep=settings.sleep_page!=0;
@@ -873,6 +944,12 @@ pub extern "C" fn main() -> i32 {
                 }
                 break;
             }
+            // Clean Dessen has only one physical PREV/NEXT pair. Never trap
+            // page navigation inside a calendar or multi-page book list.
+            if browse_mode!=2 && !ui.touch && ((page==4 && have_clock) ||
+                (page==5 && book_filter.count(st.book_count)>ui.books_capacity())) {
+                if e&255==1 || (browse_mode==1 && e&255==2) {browse_mode^=1;break;}
+            }
             match e & 0xff {
                 1 if page == 4 && server_calendar => {calendar_all=!calendar_all;calendar_offset=0;break;}
                 1 if page == 0 => {
@@ -908,30 +985,34 @@ pub extern "C" fn main() -> i32 {
                 3 | 4 | 7 | 8 | 9 | 10 => {
                     let kind = e & 0xff;
                     let forward = matches!(kind,4|7|9);
-                    let front = matches!(kind,3|4) && e & SIDE_KEY == 0;
+                    let front=matches!(kind,3|4) && e&SIDEWAYS!=0 && !(local_only&&ui.touch&&page==4);
+                    browse_mode=if front {2}else{browse_mode};
+                    let within=front || ((!local_only||!ui.touch)&&matches!(kind,3|4) && browse_mode==1);
                     if front && page == 7 {
                         settings_focus = settings_step(settings_focus,forward,sleep_capture_supported,upload_supported,mode,manage_books,ui.import_available);
                     } else if page == 4 && (have_clock || (server_calendar && calendar_all)) &&
-                        (front || (matches!(kind,9|10) && hit(((e>>8)&0xfff) as i32,((e>>20)&0xfff) as i32,ui.calendar_bounds()))) {
-                        let newer=forward; // Left swipe and physical Next advance toward the current month.
-                        if newer && calendar_offset==0{page=5;}
-                        else{calendar_offset=if newer{calendar_offset.saturating_sub(1)}else{(calendar_offset+1).min(11)};}
+                        (within || (matches!(kind,9|10) && ((local_only&&ui.touch&&e>>8==0) || hit(((e>>8)&0xfff) as i32,((e>>20)&0xfff) as i32,ui.calendar_bounds())))) {
+                        // A physical month key never changes pages at the boundary.
+                        if !within && forward && calendar_offset==0 {page=5;}
+                        else {calendar_offset=if forward{calendar_offset.saturating_sub(1)}else{(calendar_offset+1).min(11)};}
                     } else if page==5 && front && ui.rich_books && st.native_stats && book_filter.count(st.book_count)>0 {
                         book_selected=if forward{(book_selected+1).min(book_filter.count(st.book_count)-1)}else{book_selected.saturating_sub(1)};
                         let cap=ui.books_capacity();
                         book_offset=(book_selected/cap)*cap;
+                    } else if page==5 && (within || (ui.touch && matches!(kind,7|8))) && book_filter.count(st.book_count)>ui.books_capacity() {
+                        let cap=ui.books_capacity();
+                        if forward && book_offset+cap<book_filter.count(st.book_count){book_offset+=cap;}
+                        else if !forward {book_offset=book_offset.saturating_sub(cap);}
+                        book_selected=book_offset;
                     } else if page==6 {page=7;
                     } else if page == 0 && carousel.count > 1 &&
                         (front || (matches!(kind,9|10) && ui.overall_carousel_contains(
                             ((e >> 8) & 0xfff) as i32, ((e >> 20) & 0xfff) as i32))) {
                         carousel.step(if forward {1} else {-1},&mut home.rec);
                     } else {
-                        let cap = ui.books_capacity();
-                        if page == 5 && forward && book_offset + cap < book_filter.count(st.book_count) {book_offset += cap;book_selected=book_offset;}
-                        else if page == 5 && !forward && book_offset >= cap {book_offset -= cap;book_selected=book_offset;}
-                        else if page==5 && book_filter.hidden {page=7;book_filter.hidden=false;book_selected=0;book_offset=0;}
-                        else if forward {page=next_page(page); if page==0 {page=first_page;}}
-                        else {page=prev_page(page); if page==0 && first_page==1 {page=7;}}
+                        if page==5 && book_filter.hidden {page=7;book_filter.hidden=false;book_selected=0;book_offset=0;}
+                        else if forward {page=next_page(page,local_only); if page==0 {page=first_page;}}
+                        else {page=prev_page(page,local_only); if page==0 && first_page==1 {page=7;}}
                     }
                     break;
                 }
@@ -962,7 +1043,12 @@ pub extern "C" fn main() -> i32 {
                             break;
                         }
                     } else if page == 4 && hit(x,y,ui.calendar_bounds()) {
-                        let top=ui.calendar_bounds().1+ui.lb+5;
+                        let (cx,cy,cw,_)=ui.calendar_bounds();
+                        if ui.touch && (have_clock || (server_calendar && calendar_all)) && y>=cy && y<cy+ui.lb+5 {
+                            if x<cx+cw/4 {calendar_offset=(calendar_offset+1).min(11);break;}
+                            if x>=cx+cw*3/4 {calendar_offset=calendar_offset.saturating_sub(1);break;}
+                        }
+                        let top=cy+ui.lb+5;
                         if server_calendar && y>=top && y<top+ui.ls {
                             calendar_all=!calendar_all;calendar_offset=0;
                             break;
@@ -979,7 +1065,7 @@ pub extern "C" fn main() -> i32 {
                     } else if page == 2 && home.has_book() && y < (13 + ui.ls + ui.lt) + (ui.content_bottom() - (13 + ui.ls + ui.lt) - 33) * 35 / 100 {
                         dsn_open_book(home.field(0));
                     } else {
-                        page = next_page(page); if page == 0 { page = first_page; }
+                        page = next_page(page,local_only); if page == 0 { page = first_page; }
                         break;
                     }
                 }

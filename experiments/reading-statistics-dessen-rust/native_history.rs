@@ -100,7 +100,7 @@ fn loading_history() {
     let scr=dsn_screen();
     let (w,h)=((scr>>16) as i32,(scr&0xffff) as i32);
     dsn_clear();
-    text(18,h/2-20,w-36,24,b"Loading reading history...",TITLE,CENTER,BOLD);
+    text(18,h/2-20,w-36,24,b"Updating reading statistics...",TITLE,CENTER,BOLD);
     text(18,h/2+12,w-36,22,b"Hold Back to cancel",SMALL,CENTER,0);
     dsn_refresh();
 }

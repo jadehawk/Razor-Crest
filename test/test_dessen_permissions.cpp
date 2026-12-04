@@ -194,6 +194,30 @@ int main(int argc, char** argv) {
   assert(!p.allowsBook("/.crosspoint/wifi.json"));
   assert(!p.allowsBook("/.crosspoint/plugins/other/secret.epub"));
   assert(!p.allows("/private/novel.epub", Access::Read));
+  // Sixteen unique exact scopes fit even when each has three operations.
+  std::string paths;
+  for (unsigned i = 0; i < 16; ++i) {
+    if (i) paths += ",";
+    paths += "\"/rs-test-" + std::to_string(i) + "\"";
+  }
+  DessenPermissions merged;
+  assert(merged.parse("{\"permissions\":{\"filesystem\":{\"read\":[" + paths +
+                         "],\"write\":[" + paths + "],\"delete\":[" + paths + "]}}}",
+                      "/plugins/reader"));
+  merged.authorize();
+  for (unsigned i = 0; i < 16; ++i) {
+    auto name = "/rs-test-" + std::to_string(i);
+    for (auto access : {Access::Read, Access::Write, Access::Delete}) assert(merged.allows(name, access));
+    assert(!merged.allows(name + "/child", Access::Write));
+  }
+  assert(!merged.parse("{\"permissions\":{\"filesystem\":{\"read\":[" + paths +
+                          "],\"write\":[\"/one-more\"]}}}", "/plugins/reader"));
+  assert(merged.parse(R"({"permissions":{"filesystem":{"read":["/example/**"],"write":["/example"]}}})",
+                      "/plugins/reader"));
+  merged.authorize();
+  assert(merged.allows("/example/child", Access::Read));
+  assert(!merged.allows("/example/child", Access::Write));
+  assert(merged.allows("/example", Access::Write));
   if (argc > 1) {
     std::ifstream file(argv[1]);
     assert(file.good());
@@ -209,11 +233,14 @@ int main(int argc, char** argv) {
     assert(installed.allowsLibrary() && installed.allowsHandoff());
     assert(installed.allowsDeviceIdentity("https://sync.techy-notes.com/api/device/code"));
     assert(installed.allowsHistoryIdentity());
-    for (const char* path : {"/sleep.bmp", "/sleep-backup.bmp"}) {
+    for (const char* path : {"/sleep.bmp", "/rs-sleep-backup.bmp", "/rs-sleep-owner"}) {
       assert(installed.allows(path, Access::Read));
       assert(installed.allows(path, Access::Write));
       assert(installed.allows(path, Access::Delete));
     }
+    assert(installed.allows("/sleep-backup.bmp", Access::Read));
+    assert(installed.allows("/sleep-backup.bmp", Access::Delete));
+    assert(!installed.allows("/sleep-backup.bmp", Access::Write));
     assert(!installed.allows("/other.bmp", Access::Write));
     assert(!installed.allows("/Books/novel.epub", Access::Delete));
     assert(!installed.allowsDeviceIdentity("https://other.example/api/device/code"));

@@ -596,11 +596,26 @@ void sourceProvenance() {
   assert(readSourceIdentity(p, 0, identity, sizeof(identity)) == 40);
   load(owned.size());
   assert(p.summary()->overall.sessions == 1 && p.verifiedSourceHash() == hash);
-  // Foreign events and untagged post-ownership events do not affect local
-  // availability but prohibit exporting a claimed single-reader source.
+  // Upstream appends are accepted in the same history stream; the raw bytes
+  // and the previously acknowledged prefix stay unchanged.
   Storage.files[LOG] += initial;
   load();
+  assert(!p.summary()->sourceConflict && p.summary()->sourceId == id && p.summary()->overall.sessions == 3);
+  assert(readSourceIdentity(p, 0, identity, sizeof(identity)) == 40);
+  load(owned.size());
+  assert(p.verifiedSourceHash() == hash);
+  // A v2 event missing the required device identity must still be rejected.
+  auto invalid = initial;
+  invalid.insert(invalid.size() - 2, ",\"v\":2,\"tracked_secs\":120,\"turns\":0");
+  Storage.files[LOG] += invalid;
+  load();
   assert(p.summary()->sourceConflict && readSourceIdentity(p, 0, identity, sizeof(identity)) == DSN_ERR_DENIED);
+  Storage.files[LOG] = owned;
+  auto conflicting = tagged;
+  conflicting.replace(conflicting.find("a0a1a2a3a4a5"),12,"b0b1b2b3b4b5");
+  Storage.files[LOG] += conflicting;
+  load();
+  assert(p.summary()->sourceConflict && readSourceIdentity(p, 4, identity, sizeof(identity)) == DSN_ERR_DENIED);
   Storage.files[LOG] = owned;
   const auto macAt = Storage.files[LOG].find("a0a1a2a3a4a5");
   assert(macAt != std::string::npos);
@@ -622,6 +637,10 @@ void sourceProvenance() {
   Storage.files[LOG]+=tagged;
   load();
   assert(!p.summary()->sourceConflict && p.summary()->sourceId==id && p.summary()->overall.sessions==2);
+  Storage.files[LOG] += initial;
+  load();
+  assert(!p.summary()->sourceConflict && p.summary()->sourceId == id && p.summary()->overall.sessions == 3);
+  assert(readSourceIdentity(p,0,identity,sizeof(identity)) == 40 && identity[4] == 1);
   load(foreignHistory.size());
   assert(readSourceIdentity(p,4,identity,sizeof(identity))==40 && identity[4]==3);
   p.cancel();
@@ -653,7 +672,22 @@ int main(int argc, char** argv) {
   extendedSessions();
   sourceProvenance();
   std::puts("PASS query and provider regressions");
-  if (argc == 5 || argc == 7) {
+  if (argc == 2) {
+    std::ifstream f(argv[1],std::ios::binary);
+    assert(f);
+    const std::string bytes((std::istreambuf_iterator<char>(f)),{});
+    Storage.files[LOG] = bytes;
+    Provider p;
+    auto status=p.begin();
+    while (status==Status::Scanning) status=p.step();
+    assert(status==Status::Ready && !p.summary()->rejected && !p.summary()->sourceConflict);
+    uint8_t identity[40]{};
+    assert(readSourceIdentity(p,4,identity,sizeof(identity))==40 && (identity[4]&1));
+    assert(Storage.files[LOG]==bytes);
+    printf("PASS supplied source: %llu sessions, %llu seconds, unchanged history bytes\n",
+        static_cast<unsigned long long>(p.summary()->overall.sessions),
+        static_cast<unsigned long long>(p.summary()->overall.seconds));
+  } else if (argc == 5 || argc == 7) {
     fixture(argv[1], 1000, 10);
     fixture(argv[2], 10000, 10);
     fixture(argv[3], 100000, 10);

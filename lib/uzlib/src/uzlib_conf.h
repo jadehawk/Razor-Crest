@@ -31,7 +31,7 @@
 
 #ifndef UZLIB_DICT_MAX_SEGS
 /* Maximum number of segments a streaming dictionary may be split into. */
-#define UZLIB_DICT_MAX_SEGS 4
+#define UZLIB_DICT_MAX_SEGS 8
 #endif
 
 #endif /* UZLIB_CONF_H_INCLUDED */

@@ -42,7 +42,7 @@ impl Ui {
     // Physical side buttons always page; front Left/Right control books only
     // on Overall Statistics when more than one book can be selected.
     #[inline(never)]
-    fn draw_footer(&self, page: i32, books: usize, paired: bool, sync_controls: bool, modal: bool) {
+    fn draw_footer(&self, page: i32, books: usize, paired: bool, sync_controls: bool, modal: bool, browse_mode:u8,dated:bool,multiple_books:bool) {
         if self.footer_height() == 0 { return; }
         // These are fixed ABI strings, not user text. Select the whole
         // four-line legend directly instead of assembling it on the stack.
@@ -52,9 +52,15 @@ impl Ui {
                 0 if books > 1 => b"Exit\nOpen\nPrev Book\nNext Book",
                 0 if books == 1 => b"Exit\nOpen\nPrev Page\nNext Page",
                 2 => b"Exit\nOpen\nPrev Page\nNext Page",
+                4 if browse_mode!=2 && !dated => b"Exit\n\nPrev Page\nNext Page",
+                4 if browse_mode==1 => b"Back\nDone\nPrev Month\nNext Month",
+                4 if browse_mode==0 => b"Exit\nMonths\nPrev Page\nNext Page",
+                5 if multiple_books && browse_mode==1 => b"Back\nDone\nPrev Books\nNext Books",
+                5 if multiple_books && browse_mode==0 => b"Exit\nBrowse\nPrev Page\nNext Page",
                 4 if paired => b"Exit\nView\nPrev Month\nNext Month",
                 4 => b"Exit\n\nPrev Month\nNext Month",
                 5 if self.rich_books => b"Exit\nSelect\nUp\nDown",
+                5 if multiple_books => b"Exit\n\nPrev Books\nNext Books",
                 6 => b"Back\nOpen\nPrev Page\nNext Page",
                 7 => b"Exit\nSelect\nUp\nDown",
                 8 if self.rich_books => b"Back\nSelect\nUp\nDown",

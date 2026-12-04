@@ -11,6 +11,7 @@
 #include <string>
 
 #include "CrosspointServices.h"
+#include "DessenLaunchRecovery.h"
 #include "activities/Activity.h"
 
 // Runs one dessen app (a sandboxed RV32IM binary, e.g. <plugin dir>/app.bin)
@@ -50,7 +51,7 @@ class DessenAppActivity final : public Activity {
   void stopNetworkWork();
   static void runNetworkWork(void* context);
   void leaveApp();
-  void openKeyboard();       // service asked for text input
+  void openKeyboard();  // service asked for text input
   void openWifiPicker();
   bool storeOverlayFrame();  // best effort, under RenderLock
 
@@ -75,6 +76,8 @@ class DessenAppActivity final : public Activity {
   unsigned long historyProgressAt = 0;
   bool suppressTimerFrameRestore = false;
 #ifndef BOARD_HAS_PSRAM
+  dessenlaunch::Recovery launchRecovery;
+  bool allocationFailed = false;
   bool suspendNetwork();
   bool resumeNetwork();
   bool restoreContinuation();

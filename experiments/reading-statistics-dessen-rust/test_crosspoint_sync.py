@@ -28,7 +28,7 @@ def main(host, app):
         endpoint=network/"configured.test"/"api"/"v1"/"stats"/"overview?tz=0&days=365"
         endpoint.parent.mkdir(parents=True)
         payload=dict(seconds=7200,week_seconds=3600,reading_days=12,current_streak=3,
-                     books_finished=5,sessions=8,longest_streak=7,today_seconds=1800,anchor_day=9818,days=365,history_b64="AA==")
+                     books_finished=5,finished_this_year=3,sessions=8,longest_streak=7,today_seconds=1800,anchor_day=9818,days=365,history_b64="AA==")
         endpoint.write_text(json.dumps(payload))
         unsupported=run(host,app,sd,keys=b"ub")
         assert "Use - KOSYNC Account" not in unsupported
@@ -85,10 +85,11 @@ def main(host, app):
         trace=run(host,app,sd,network,keys=b"unccb")
         assert cache.exists() and "configured-sync request verified" in trace, trace[-5000:]
         saved=cache.read_bytes()
-        assert len(saved)==56 and saved[:12]==b"CPO2account1"
+        assert len(saved)==64 and saved[:12]==b"CPO3account1"
         assert struct.unpack_from("<7I",saved,12)[:6]==(7200,3600,12,3,5,8)
         assert "LAST 7 DAYS" in trace and "Finished" in trace, trace[-4000:]
         assert struct.unpack_from("<2I",saved,40)==(7,1800)
+        assert struct.unpack_from("<I",saved,48)==(3,)
         for label,value in (("Best Streak","7d"),("Read Today","30m")):
             assert re.search(r"text \d+,\d+ "+label+r"\ntext \d+,\d+ "+value+r"\n",trace),trace[-4000:]
         assert not (sd/".crosspoint"/"reading-statistics-token.json").exists()
@@ -143,7 +144,7 @@ def main(host, app):
         finally:
             os.environ.pop("DESSEN_TEST_KOSYNC_RETRY",None)
         # A stale snapshot triggers automatic refresh using the same account.
-        stale=bytearray(cache.read_bytes()[:48])
+        stale=bytearray(cache.read_bytes()[:-8])
         stale[36:40]=bytes(4)
         cache.write_bytes(seal(stale))
         (sd/"app"/"stats-settings").write_bytes(b"\1")

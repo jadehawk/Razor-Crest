@@ -2,10 +2,10 @@
 const STANDARD_CACHE_FILE:&[u8]=b"/crosspoint-overview.bin";
 const STANDARD_HEAD:&[u8]=b"GET kosync:/api/v1/stats/overview?tz=0&days=365";
 
-const STANDARD_CACHE_BYTES:usize=56;
+const STANDARD_CACHE_BYTES:usize=64;
 const MISSING_STAT:u32=u32::MAX;
 fn standard_cache_scope(data:&[u8])->Option<u64>{
-    let end=match data.len(){48 if &data[..4]==b"CPO1"=>40,56 if &data[..4]==b"CPO2"=>48,_=>return None};
+    let end=match data.len(){48 if &data[..4]==b"CPO1"=>40,56 if &data[..4]==b"CPO2"=>48,64 if &data[..4]==b"CPO3"=>56,_=>return None};
     if hist_u64(data,end)!=hist_hash(&data[..end]) || le32(data,16)>le32(data,12){return None;}
     let scope=hist_u64(data,4);
     (scope!=0).then_some(scope)
@@ -51,6 +51,9 @@ impl ServerOverall{
             self.longest_streak=json_u32(data,b"longest_streak").filter(|&v|v>=streak && v<=days).unwrap_or(MISSING_STAT);
             self.today_seconds=json_u32(data,b"today_seconds").filter(|&v|v<=week).unwrap_or(MISSING_STAT);
 
+            self.finished_this_year=json_u32(data,b"finished_this_year").filter(|&v|v<=books).unwrap_or(MISSING_STAT);
+            let now=dsn_time();
+            self.finished_year=if valid_epoch(now as i64){civil_from_days(now/86400).0}else{0};
             self.available=true;
         }
     }
@@ -84,14 +87,14 @@ impl ServerOverall{
         next.last_synced=if now>=946_684_800{now}else{0};
         next.attempted=true;
         next.attempts=self.attempts;
-        response[..4].copy_from_slice(b"CPO2");
+        response[..4].copy_from_slice(b"CPO3");
         response[4..12].copy_from_slice(&scope.to_le_bytes());
         for (i,value) in [next.total_seconds,next.month_seconds,next.month_active_days,next.current_streak,
-            next.books,next.sessions,next.last_synced,next.longest_streak,next.today_seconds].iter().enumerate(){
+            next.books,next.sessions,next.last_synced,next.longest_streak,next.today_seconds,next.finished_this_year,next.finished_year].iter().enumerate(){
             response[12+i*4..16+i*4].copy_from_slice(&value.to_le_bytes());
         }
-        let hash=hist_hash(&response[..48]);
-        response[48..56].copy_from_slice(&hash.to_le_bytes());
+        let hash=hist_hash(&response[..56]);
+        response[56..64].copy_from_slice(&hash.to_le_bytes());
         if !app_write(STANDARD_CACHE_FILE,&response[..STANDARD_CACHE_BYTES]){return Err(b"Could not save server stats.");}
         pairing.secret.fill(0);pairing.code.fill(0);
         pairing.standard_scope=scope;
