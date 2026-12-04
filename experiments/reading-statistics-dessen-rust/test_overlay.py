@@ -122,16 +122,21 @@ def main(host,app,renderer):
         assert live.read_bytes()==old
         # Goal dialogs: explicit physical adjustments and cancel restore.
         data=json.loads(prefs.read_text());data.update(source="Device",goal=60,yearGoal=25,position="Bottom");prefs.write_text(json.dumps(data))
-        trace=run_clean(host,app,sd,b"pc"+b"n"*8+b"cnnpc"+b"n"*4+b"cbb")
+        trace=run_clean(host,app,sd,b"pc"+b"n"*8+b"cnnpc"+b"n"*5+b"cbb")
         assert "Set Daily Goal" in trace and "65 min" in trace,trace[-5000:]
         assert json.loads(prefs.read_text())["goal"]==65
-        trace=run_clean(host,app,sd,b"pc"+b"n"*8+b"cnb"+b"n"*4+b"cbb")
+        trace=run_clean(host,app,sd,b"pc"+b"n"*8+b"cnb"+b"n"*5+b"cbb")
         assert json.loads(prefs.read_text())["goal"]==65
+        # Without a server snapshot, the target is still editable and saved
+        # immediately on Apply, without publishing an overlay or inventing progress.
+        trace=run_clean(host,app,sd,b"pc"+b"n"*9+b"cncbb")
+        assert "Set Yearly Book Goal" in trace and json.loads(prefs.read_text())["yearGoal"]==26,trace[-5000:]
+        assert "Overlay refreshed" not in trace
         # Annual goal edit with a dated server snapshot.
         snapshot.write_text(json.dumps(dict(version=1,day=int(time.time())//86400,total=987654,today=600,month=7200,streak=7,books=13,annual=12)))
         data=json.loads(prefs.read_text());data["source"]="All devices";prefs.write_text(json.dumps(data))
         trace=run_clean(host,app,sd,b"pc"+b"n"*10+b"cnc"+b"n"*4+b"cbb")
-        assert "Set Yearly Book Goal" in trace and json.loads(prefs.read_text())["yearGoal"]==26,trace[-5000:]
+        assert "Set Yearly Book Goal" in trace and json.loads(prefs.read_text())["yearGoal"]==27,trace[-5000:]
         # Touch whole goal row opens the same dialog. Locate drawn rectangles
         # dynamically, then tap + and Apply.
         def button_tap(trace,label):

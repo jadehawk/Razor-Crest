@@ -69,7 +69,8 @@ def main(host, app):
             "month_seconds": 7200, "month_active_days": 8,
             "current_streak": 5, "books": 13, "sessions": 19,
             "page_turns": 327, "best_day_seconds": 1800,
-            "daily_average_seconds": 900, "today_seconds": 120
+            "daily_average_seconds": 900, "today_seconds": 120,
+            "books_finished": 5, "finished_this_year": 3, "finished_year": time.gmtime().tm_year
         })
         target = sd / ".crosspoint" / "reading-statistics-token.json"
         prompt = run(host, app, sd, network, keys=b"uc")
@@ -99,6 +100,12 @@ def main(host, app):
         assert trace.index("Generate a pairing code?") < trace.index("Generating pairing code...")
         assert "Refreshing server statistics..." in trace
         assert json.loads((sd / "app" / "server-overview.json").read_text())["month_seconds"] == 7200
+        cache=json.loads((sd / "app" / "server-overview.json").read_text())
+        import struct
+        full=struct.unpack_from("<I",Path(app).read_bytes(),4)[0]>=128*1024
+        if full:
+            assert (cache["books_finished"],cache["finished_this_year"],cache["finished_year"])==(5,3,time.gmtime().tm_year)
+
         assert target.exists(), ("Completed pairing did not persist shared credential", trace[-3500:])
         assert json.loads(target.read_text())["token"] == TOKEN, "Saved token mismatch"
         assert len(json.loads(target.read_text())["reader"])==64

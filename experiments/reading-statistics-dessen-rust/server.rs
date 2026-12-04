@@ -108,6 +108,8 @@ struct ServerOverall {
     daily_average_seconds: u32,
     longest_streak: u32,
     today_seconds: u32,
+    #[cfg(not(universal))]
+    books_finished:u32,
     finished_this_year:u32,
     finished_year:u32,
 }
@@ -116,7 +118,7 @@ impl ServerOverall {
     fn new() -> Self {
         Self { calendar_supported: false, standard:false, attempted: false, attempts: 0, available: false, last_synced: 0, icon_revealed: false, total_seconds: 0, month_seconds: 0,
             month_active_days: 0, current_streak: 0, books: 0, sessions: 0,
-            page_turns: 0, best_day_seconds: 0, daily_average_seconds: 0, longest_streak:MISSING_STAT, today_seconds:MISSING_STAT,finished_this_year:MISSING_STAT,finished_year:0 }
+            page_turns: 0, best_day_seconds: 0, daily_average_seconds: 0, longest_streak:MISSING_STAT, today_seconds:MISSING_STAT,#[cfg(not(universal))] books_finished:MISSING_STAT,finished_this_year:MISSING_STAT,finished_year:0 }
     }
     #[inline(never)]
     fn stale(&self, now: u32) -> bool {
@@ -172,6 +174,12 @@ impl ServerOverall {
             self.best_day_seconds = best_day_seconds;
             self.daily_average_seconds = daily_average_seconds;
             self.today_seconds=json_u32(payload,b"today_seconds").filter(|&v|v<=month_seconds).unwrap_or(MISSING_STAT);
+            #[cfg(not(universal))]
+            {
+                self.books_finished=json_u32(payload,b"books_finished").filter(|&v|v<=books).unwrap_or(MISSING_STAT);
+                self.finished_year=json_u32(payload,b"finished_year").filter(|&v|(2000..=2099).contains(&v)).unwrap_or(0);
+                self.finished_this_year=json_u32(payload,b"finished_this_year").filter(|&v|self.books_finished!=MISSING_STAT&&v<=self.books_finished&&self.finished_year!=0).unwrap_or(MISSING_STAT);
+            }
             self.available = true;
         }
     }
@@ -191,6 +199,14 @@ impl ServerOverall {
         writer.field(b"fetched_at",self.last_synced as u64);
         writer.field(b"calendar_version",u64::from(self.calendar_supported));
         if self.today_seconds!=MISSING_STAT{writer.field(b"today_seconds",self.today_seconds as u64);}
+        #[cfg(not(universal))]
+        {
+            if self.books_finished!=MISSING_STAT{writer.field(b"books_finished",self.books_finished as u64);}
+            if self.finished_this_year!=MISSING_STAT{
+                writer.field(b"finished_this_year",self.finished_this_year as u64);
+                writer.field(b"finished_year",self.finished_year as u64);
+            }
+        }
         writer.raw(b"}");
         let Some(used)=writer.finish() else{return false;};
         app_write(STATS_CACHE_FILE,&output[..used])

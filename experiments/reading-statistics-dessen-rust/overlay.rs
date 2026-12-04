@@ -32,6 +32,12 @@ fn overlay_clear_owners(){
 }
 impl OverlayPrefs{
  #[inline(never)]
+ fn save_year_goal(goal:u32,scratch:&mut [u8])->bool{
+  let mut saved=Self::load(scratch);
+  saved.year_goal=goal;
+  saved.save(scratch)
+ }
+ #[inline(never)]
  fn load(scratch:&mut [u8])->Self{
   let live=sleep_digest(OVERLAY_PATH,scratch);
   let enabled=live!=0&&overlay_stage(live,scratch).is_some();
@@ -55,14 +61,19 @@ impl OverlayPrefs{
  }
  #[inline(never)]
  fn save(&self,scratch:&mut [u8])->bool{
-  let mut n=0usize;
-  let mut add=|s:&[u8]|{scratch[n..n+s.len()].copy_from_slice(s);n+=s.len();};
-  add(b"{\"border\":\"");add(OVERLAY_BORDERS[self.border as usize]);add(b"\",\"decorator\":\"");add(OVERLAY_DECORS[self.decor as usize]);
-  add(b"\",\"source\":\"");add(if self.server{b"All devices"}else{b"Device"});add(b"\",\"position\":\"");add(OVERLAY_POSITIONS[self.position as usize]);
-  add(b"\",\"goal\":");add(label!(n(self.goal)).get());add(b",\"yearGoal\":");add(label!(n(self.year_goal)).get());
-  add(b",\"mask\":");add(label!(n(self.mask as u32)).get());
-  if self.device<11{add(b",\"device\":\"");add(OVERLAY_DEVICES[self.device as usize]);add(b"\"");}
-  add(b"}");app_write(OVERLAY_SETTINGS,&scratch[..n])
+  let mut writer=HistoryJson::new(scratch);
+  writer.raw(b"{\"border\":\"");
+  writer.raw(OVERLAY_BORDERS[self.border as usize]);writer.raw(b"\"");
+  writer.quoted(b"decorator",OVERLAY_DECORS[self.decor as usize]);
+  writer.quoted(b"source",if self.server{b"All devices"}else{b"Device"});
+  writer.quoted(b"position",OVERLAY_POSITIONS[self.position as usize]);
+  writer.field(b"goal",self.goal as u64);
+  writer.field(b"yearGoal",self.year_goal as u64);
+  writer.field(b"mask",self.mask as u64);
+  if self.device<11{writer.quoted(b"device",OVERLAY_DEVICES[self.device as usize]);}
+  writer.raw(b"}");
+  let Some(n)=writer.finish()else{return false;};
+  app_write(OVERLAY_SETTINGS,&scratch[..n])
  }
 }
 // Count distinct recorded completions, not merely opened books. Imported totals
@@ -98,7 +109,7 @@ impl OverlayMetrics{
    let metric=|k:&[u8],ok:bool|if ok{json_u32(data,k).unwrap_or(MISSING_STAT)}else{MISSING_STAT};
    Self{available,day,total:total.unwrap_or(MISSING_STAT),today:metric(b"today",same_day),month:metric(b"month",!st.date_current||(y,m)==(cy,cm)),streak:metric(b"streak",same_day),books:metric(b"books",true),annual:metric(b"annual",!st.date_current||y==cy)}
   }else{
-   Self{available:paired&&server.available,day:0,total:server.total_seconds,today:server.today_seconds,month:if server.standard{MISSING_STAT}else{server.month_seconds},streak:server.current_streak,books:if server.standard{server.books}else{MISSING_STAT},annual:if server.standard&&server.finished_year!=0&&st.date_current&&civil_from_days(st.end).0==server.finished_year{server.finished_this_year}else{MISSING_STAT}}
+   Self{available:paired&&server.available,day:0,total:server.total_seconds,today:server.today_seconds,month:if server.standard{MISSING_STAT}else{server.month_seconds},streak:server.current_streak,books:if server.standard{server.books}else{server.books_finished},annual:if server.finished_year!=0&&st.date_current&&civil_from_days(st.end).0==server.finished_year{server.finished_this_year}else{MISSING_STAT}}
   }
  }
 }
@@ -152,9 +163,9 @@ impl Ui{
  fn overlay_bounds(&self,i:u8,annual:bool,help:bool)->(i32,i32,i32,i32){
   let top=13+self.ls+self.lt;let w=self.w-2*G;
   let reserve=if self.touch&&!help{2*self.ls+24}else{5*self.ls+32};
-  let rh=((self.content_bottom()-top-reserve)/if annual{12}else{10}).min(self.lb+38).max(1);
+  let rh=((self.content_bottom()-top-reserve)/if annual{12}else{11}).min(self.lb+38).max(1);
   let a=u8::from(annual);
-  let row=match i{0=>0,1=>1,2..=7=>2+(i-2)/2,13=>5,8=>5+a,14=>7,9=>6+2*a,10=>7+2*a,11=>8+2*a,_=>9+2*a};
+  let row=match i{0=>0,1=>1,2..=7=>2+(i-2)/2,13=>5,8=>5+a,14=>6+a,9=>7+a,10=>8+a,11=>9+a,_=>10+a};
   let grid=(2..=7).contains(&i);
   let x=if grid&&i%2==1{G+w/2+3}else{G};
   (x,top+row as i32*rh+if row>=2{self.ls+6}else{0},if grid{w/2-3}else{w},rh-if self.touch{8}else{4})
@@ -166,7 +177,7 @@ impl Ui{
   let(_,my,_,_)=self.overlay_bounds(2,annual,help);
   text(G,my-self.ls-4,self.w-2*G,self.ls,b"Sleep Overlay Stats",SMALL,LEFT,BOLD);
   for i in 0..15u8{
-   if i>=13&&!annual{continue;}
+   if i==13&&!annual{continue;}
    let(x,y,w,h)=self.overlay_bounds(i,annual,dedicated&&(!server.available||server.day!=0));
    if !self.touch&&editing&&focus==i{dsn_fill_round(x,y,w,h,LIGHT,5,15);}
    dsn_stroke(x,y,w,h,BLACK,1,5,15);
@@ -253,7 +264,7 @@ impl Ui{
   let mut editing=!dedicated||self.touch;
   loop{
    let annual=p.server&&server.available&&server.annual!=MISSING_STAT;
-   let order:&[u8]=if annual{&[0,1,2,3,4,5,6,7,13,8,14,9,10,11,12]}else{&[0,1,2,3,4,5,6,7,8,9,10,11,12]};
+   let order:&[u8]=if annual{&[0,1,2,3,4,5,6,7,13,8,14,9,10,11,12]}else{&[0,1,2,3,4,5,6,7,8,14,9,10,11,12]};
    self.overlay_page(&p,focus,server,annual,status,dedicated,editing);
    let e=dsn_wait_event();let k=e&255;
    if k==2{
@@ -274,7 +285,12 @@ impl Ui{
     0=>p.enabled=!p.enabled,
     1=>{if p.server||server.available{p.server=!p.server;}else{status=b"Server stats unavailable";}},
     2..=7=>p.mask^=1<<(focus-2),13=>p.mask^=64,
-    14=>p.year_goal=self.goal_dialog(p.year_goal,true),
+    14=>{
+      let goal=self.goal_dialog(p.year_goal,true);
+      if goal!=p.year_goal{
+       if OverlayPrefs::save_year_goal(goal,scratch){p.year_goal=goal;}else{status=b"Could not save yearly goal";}
+      }
+    },
     8=>p.goal=self.goal_dialog(p.goal,false),
     9=>p.position=(p.position+1)%3,10=>p.border=(p.border+1)%3,11=>p.decor=(p.decor+1)%7,
     _=>{
