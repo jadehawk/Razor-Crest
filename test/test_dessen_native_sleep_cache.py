@@ -135,19 +135,20 @@ class DessenNativeSleepCacheTests(unittest.TestCase):
         self.assertIn("cachedBookThumbnail(full, height)", device_path)
         self.assertIn("packCachedBookCover(cached, height", device_path)
 
-    def test_month_taps_refresh_without_changing_page(self):
+    def test_month_taps_require_confirmation_and_refresh_server_page(self):
         ui = self.text("experiments/reading-statistics-dessen-rust/preview.rs")
         rust = self.text("experiments/reading-statistics-dessen-rust/readstats.rs")
         self.assertIn("fn overall_month_bounds(", ui)
         self.assertIn("let stale = server.stale(dsn_time())", ui)
         self.assertIn("let show_icon = !self.sleep_render && paired && (server.icon_revealed || stale);", ui)
         self.assertIn("let (mx, my, mw, mh) = ui.overall_month_bounds();", rust)
-        self.assertIn("confirm_month_sync = true;", rust)
-        self.assertIn("if syncing_month {", rust)
-        self.assertIn("let refreshed = server.fetch(&pairing,&mut home.cover);", rust)
+        self.assertIn("confirm=Confirmation::MonthSync;", rust)
+        self.assertIn("if work==NetworkWork::MonthSync {", rust)
+        self.assertIn("server.fetch_combined(&pairing,home,&mut progress)", rust)
         self.assertIn("if refreshed { page = 0; }", rust)
         self.assertIn("ui.overall_sync_confirmation();", rust)
-        self.assertIn("b\"Syncing...\"", ui)
+        sync = self.text("experiments/reading-statistics-dessen-rust/sync.rs")
+        self.assertIn("Syncing with server. Please wait.", sync)
         self.assertNotIn("THIS MONTH - LOCAL FALLBACK", ui)
 
 

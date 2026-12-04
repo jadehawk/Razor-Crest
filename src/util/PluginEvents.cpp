@@ -1,5 +1,6 @@
 #include "PluginEvents.h"
 
+#include <Arduino.h>
 #include <ArduinoJson.h>
 #include <HalStorage.h>
 #include <LibraryBuilder.h>
@@ -13,6 +14,7 @@
 #include <vector>
 
 #include "BookCacheUtils.h"
+#include "PluginDrainBudget.h"
 #include "PluginHttp.h"
 #include "PluginLocations.h"
 #include "SleepScreenSource.h"
@@ -469,7 +471,7 @@ enum class Delivery : uint8_t { Delivered, Retry, Skipped };
 // queue. `token` is shared across the drain: a 401-minted refresh persists to
 // the remaining lines instead of re-minting per line.
 Delivery deliverLine(const DrainManifest& mf, const std::string& lineText, std::string& token,
-                     const pluginhttp::Headers& config, GfxRenderer* renderer, const DrainKind kind) {
+                     const pluginhttp::Headers& config, GfxRenderer* renderer, const DrainKind kind, DrainBudget& budget) {
   JsonDocument doc;
   if (deserializeJson(doc, lineText) != DeserializationError::Ok) return Delivery::Delivered;  // corrupt line: drop
   const int e = eventFromName(doc["e"] | "");
@@ -501,6 +503,10 @@ Delivery deliverLine(const DrainManifest& mf, const std::string& lineText, std::
     for (auto& kv : meta) kv.first = "{meta." + kv.first + "}";
   }
 
+  // The final allowed operation may finish; count exhaustion only blocks starts.
+  const std::function<bool()> shouldAbort = budget.hasDeadline()
+                                                ? std::function<bool()>([&budget] { return !budget.timeAvailable(); })
+                                                : std::function<bool()>{};
   const auto run = [&](const std::string& tok) {
     pluginhttp::Headers headers;
     headers.reserve(handler->req.headers.size());
@@ -520,10 +526,11 @@ Delivery deliverLine(const DrainManifest& mf, const std::string& lineText, std::
       // Stream to a sibling temp and swap it in only on a clean 2xx, so a
       // 404/500 error body can never replace an existing dest (e.g. /sleep.bmp).
       const std::string tmp = dest + ".part";
+      if (!budget.beginAttempt()) return -1;
       const int st = pluginhttp::requestToFile(
           nullptr, drainSubstituted(handler->req.url, tok, config, meta, vars, ts, id), handler->req.method,
           drainSubstituted(handler->req.body, tok, config, meta, vars, ts, id), headers, tmp.c_str(),
-          MAX_EVENT_DOWNLOAD);
+          MAX_EVENT_DOWNLOAD, nullptr, shouldAbort);
       if (st >= 200 && st < 300) {
         // rename won't overwrite an existing file, so park the old dest as a
         // backup and restore it if the swap fails: a failed commit must not
@@ -551,15 +558,17 @@ Delivery deliverLine(const DrainManifest& mf, const std::string& lineText, std::
       }
       return st;
     }
+    if (!budget.beginAttempt()) return -1;
     String response;
-    return pluginhttp::request(
-        nullptr, drainSubstituted(handler->req.url, tok, config, meta, vars, ts, id), handler->req.method,
-        drainSubstituted(handler->req.body, tok, config, meta, vars, ts, id), headers, response, MAX_EVENT_RESPONSE);
+    return pluginhttp::request(nullptr, drainSubstituted(handler->req.url, tok, config, meta, vars, ts, id),
+                               handler->req.method,
+                               drainSubstituted(handler->req.body, tok, config, meta, vars, ts, id), headers, response,
+                               MAX_EVENT_RESPONSE, nullptr, shouldAbort);
   };
 
   int status = run(token);
   // A password-grant token expires; on 401/403 mint a fresh one and retry once.
-  if ((status == 401 || status == 403) && mf.hasPasswordGrant()) {
+  if ((status == 401 || status == 403) && mf.hasPasswordGrant() && budget.beginAttempt()) {
     std::string minted;
     // Same template vocabulary as the delivery request (e.g. a {cfg.*} client
     // secret in an auth header).
@@ -571,7 +580,7 @@ Delivery deliverLine(const DrainManifest& mf, const std::string& lineText, std::
     if (pluginhttp::mintPasswordToken(nullptr, drainSubstituted(mf.authReq.url, token, config, meta, vars, ts, id),
                                       mf.authReq.method,
                                       drainSubstituted(mf.authReq.body, token, config, meta, vars, ts, id), authHeaders,
-                                      mf.authTokenPath, minted)) {
+                                      mf.authTokenPath, minted, shouldAbort)) {
       pluginhttp::saveTokenToFile(mf.tokenFile, mf.tokenPath, minted);
       token = minted;
       status = run(token);
@@ -587,10 +596,12 @@ Delivery deliverLine(const DrainManifest& mf, const std::string& lineText, std::
 
 }  // namespace
 
-void drain(GfxRenderer* renderer, const DrainKind kind, const size_t maxEvents) {
-  size_t budget = maxEvents;
+void drain(GfxRenderer* renderer, const DrainKind kind, const size_t maxEvents, const DrainLimits limits) {
+  size_t remainingEvents = maxEvents;
+  DrainBudget budget(limits.maxAttempts, limits.maxElapsedMs,
+                     []() -> uint32_t { return static_cast<uint32_t>(millis()); });
   for (const auto& sub : subscribers) {
-    if (budget == 0) break;
+    if (remainingEvents == 0 || !budget.available()) break;
     if (sub.name[0] == '\0') continue;
     const std::string path = outboxPath(sub);
     if (!Storage.exists(path.c_str())) continue;
@@ -622,15 +633,15 @@ void drain(GfxRenderer* renderer, const DrainKind kind, const size_t maxEvents) 
     size_t pos = 0;
     bool stalled = false;
     bool changed = false;
-    while (pos < raw.size() && budget > 0 && !stalled) {
+    while (pos < raw.size() && remainingEvents > 0 && budget.available() && !stalled) {
       const size_t nl = raw.find('\n', pos);
       const size_t lineEnd = nl == std::string::npos ? raw.size() : nl;
       const std::string lineText = raw.substr(pos, lineEnd - pos);
       pos = nl == std::string::npos ? raw.size() : nl + 1;
       if (lineText.empty()) continue;
-      switch (deliverLine(mf, lineText, token, config, renderer, kind)) {
+      switch (deliverLine(mf, lineText, token, config, renderer, kind, budget)) {
         case Delivery::Delivered:
-          budget--;
+          remainingEvents--;
           changed = true;
           break;
         case Delivery::Skipped:

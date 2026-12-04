@@ -343,8 +343,8 @@ bool saveConfigValue(const std::string& file, const std::string& key, const std:
 
 int request(freeink::SecureHttpClient* session, const std::string& url, const std::string& method,
             const std::string& body, const Headers& headers, String& out, const size_t maxResponse,
-
             Headers* responseHeaders, const std::function<bool()>& shouldAbort, const size_t heapReserve) {
+  if (shouldAbort && shouldAbort()) return -1;
   if (!networkReady()) {
     LOG_ERR("PHTP", "Network request blocked: WiFi is not connected");
     return -1;
@@ -355,6 +355,7 @@ int request(freeink::SecureHttpClient* session, const std::string& url, const st
   freeink::SecureHttpClient tmp;
   freeink::SecureHttpClient* httpPtr = openClient(session, tmp, url, headers, shouldAbort);
   if (!httpPtr) return -1;
+  if (shouldAbort && shouldAbort()) return -1;
   freeink::SecureHttpClient& http = *httpPtr;
 
   out.remove(0);
@@ -463,6 +464,7 @@ int requestToFile(freeink::SecureHttpClient* session, const std::string& url, co
                   const std::string& body, const Headers& headers, const char* destPath, const size_t maxResponse,
                   const std::function<void(size_t, size_t)>& progress, const std::function<bool()>& shouldAbort,
                   const bool followAnonymousRedirects, const uint32_t timeoutMs) {
+  if (shouldAbort && shouldAbort()) return -1;
   if (!networkReady()) {
     LOG_ERR("PHTP", "Network request blocked: WiFi is not connected");
     return -1;
@@ -472,6 +474,7 @@ int requestToFile(freeink::SecureHttpClient* session, const std::string& url, co
   freeink::SecureHttpClient tmp;
   freeink::SecureHttpClient* httpPtr = openClient(session, tmp, url, headers, shouldAbort, timeoutMs);
   if (!httpPtr) return -1;
+  if (shouldAbort && shouldAbort()) return -1;
   freeink::SecureHttpClient& http = *httpPtr;
   if (followAnonymousRedirects && method == "GET" && body.empty() && headers.empty()) http.setFollowRedirects(5);
   if (progress) {
@@ -487,19 +490,21 @@ int requestToFile(freeink::SecureHttpClient* session, const std::string& url, co
   {
     HalFile file;
     if (!Storage.openFileForWrite("PHTP", destPath, file)) return -1;
-    status = http.sendRequest(method.c_str(), reinterpret_cast<const uint8_t*>(body.data()), body.size(),
-                              [&](const uint8_t* data, size_t len) {
-                                if (written + len > maxResponse) {
-                                  writeOk = false;
-                                  return false;
-                                }
-                                if (file.write(data, len) != len) {
-                                  writeOk = false;
-                                  return false;
-                                }
-                                written += len;
-                                return true;
-                              });
+    status = http.sendRequest(
+        method.c_str(), reinterpret_cast<const uint8_t*>(body.data()), body.size(),
+        [&](const uint8_t* data, size_t len) {
+          if (written + len > maxResponse) {
+            writeOk = false;
+            return false;
+          }
+          if (file.write(data, len) != len) {
+            writeOk = false;
+            return false;
+          }
+          written += len;
+          return true;
+        },
+        shouldAbort);
     file.flush();
     // file closed at scope exit, before any Storage.remove of destPath
   }
@@ -566,10 +571,10 @@ int requestToFile(freeink::SecureHttpClient* session, const std::string& url, co
 
 bool mintPasswordToken(freeink::SecureHttpClient* session, const std::string& url, const std::string& method,
                        const std::string& body, const Headers& headers, const std::string& tokenPath,
-                       std::string& outToken) {
+                       std::string& outToken, const std::function<bool()>& shouldAbort) {
   String response;
   constexpr size_t MAX_AUTH_RESPONSE = 8 * 1024;
-  const int status = request(session, url, method, body, headers, response, MAX_AUTH_RESPONSE);
+  const int status = request(session, url, method, body, headers, response, MAX_AUTH_RESPONSE, nullptr, shouldAbort);
   if (status < 200 || status >= 300) return false;
   JsonDocument doc;
   if (deserializeJson(doc, response) != DeserializationError::Ok) return false;

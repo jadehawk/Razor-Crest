@@ -35,9 +35,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
+#include <cerrno>
 #include <cstdarg>
+#include <cstdlib>
 #include <cstring>
 #include <utility>
+#include <vector>
 
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
@@ -389,6 +393,95 @@ static bool loadSleepFrameBuffer() {
   return true;
 }
 
+// The saved networks to try at sleep, best first, at most two. One saved
+// network is tried directly. With several, a scan finds which are in range:
+// the last-used one comes first, then the strongest. The scan costs a few
+// seconds but avoids waiting out the join deadline on a network that is not there.
+static std::vector<WifiCredential> pickSleepNetworks() {
+  std::vector<WifiCredential> picked;
+  if (WIFI_STORE.getCredentialCount() <= 1) {
+    if (auto only = WIFI_STORE.getCredentialAt(0)) picked.push_back(std::move(*only));
+    return picked;
+  }
+  const std::string last = WIFI_STORE.getLastConnectedSsid();
+  std::vector<std::pair<int32_t, WifiCredential>> inRange;
+  const int16_t found = WiFi.scanNetworks();
+  for (int16_t i = 0; i < found; i++) {
+    auto cred = WIFI_STORE.findCredential(WiFi.SSID(i).c_str());
+    if (!cred) continue;
+    // A network can be listed once per access point; keep its strongest entry.
+    const int32_t rssi = cred->ssid == last ? INT32_MAX : WiFi.RSSI(i);
+    const auto same = std::find_if(inRange.begin(), inRange.end(),
+                                   [&](const auto& entry) { return entry.second.ssid == cred->ssid; });
+    if (same == inRange.end()) {
+      inRange.emplace_back(rssi, std::move(*cred));
+    } else if (rssi > same->first) {
+      same->first = rssi;
+    }
+  }
+  WiFi.scanDelete();
+  for (size_t i = 0; i < inRange.size() && i < 2; i++) {
+    const auto best = std::max_element(inRange.begin(), inRange.end(),
+                                       [](const auto& a, const auto& b) { return a.first < b.first; });
+    picked.push_back(std::move(best->second));
+    best->first = INT32_MIN;  // taken
+  }
+  return picked;
+}
+
+// Joins a saved network for work done on the way into sleep.
+// Bounded by a 10-second deadline per network, two networks at most, and
+// skipped below 20% battery; every reason
+// for not connecting is logged, because sleep itself never reports a failure.
+static bool joinWifiForSleep(const bool showPopup) {
+  if (WiFi.status() == WL_CONNECTED) return true;
+  // A failed reading is not a low battery: only a known low level skips the join.
+  uint16_t battery = 0;
+  if (!powerManager.readBatteryPercentage(battery)) {
+    LOG_INF("SLP", "Battery level unreadable; joining WiFi anyway");
+  } else if (battery < 20) {
+    LOG_INF("SLP", "Sleep WiFi join skipped: battery %u%% is below 20%%", battery);
+    return false;
+  }
+  // Sleep can be the first WiFi use since boot or deep-sleep wake.
+  WIFI_STORE.loadFromFile();
+  if (showPopup) GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
+  WiFi.mode(WIFI_STA);
+  const std::vector<WifiCredential> networks = pickSleepNetworks();
+  if (networks.empty()) {
+    LOG_INF("SLP", "Sleep WiFi join skipped: no saved network in range");
+    return false;
+  }
+  // A network can be in range and still refuse the join (changed password, weak
+  // signal), so a second saved network gets one attempt.
+  // Same preparation as the WiFi screen's connect: no SDK-stored network, a
+  // clean station state after the scan, and the strongest access point of a
+  // network that has several.
+  WiFi.persistent(false);
+  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
+  for (const WifiCredential& network : networks) {
+    LOG_INF("SLP", "Joining %s", network.ssid.c_str());
+    WiFi.disconnect(true, true);
+    delay(100);
+    WiFi.begin(network.ssid.c_str(), network.password.c_str());
+    const unsigned long joinDeadline = millis() + 10000;
+    while (WiFi.status() != WL_CONNECTED && millis() < joinDeadline) {
+      delay(100);
+    }
+    if (WiFi.status() == WL_CONNECTED) break;
+    LOG_INF("SLP", "Join of %s timed out (status %d)", network.ssid.c_str(), static_cast<int>(WiFi.status()));
+  }
+  if (WiFi.status() != WL_CONNECTED) return false;
+  // Modem sleep can stall requests for seconds; the radio is torn down right after this work.
+  WiFi.setSleep(false);
+  trustedtime::startSync();  // snap the clock floor while the network is up
+  return true;
+}
+
+constexpr pluginevents::DrainLimits SLEEP_DRAIN_LIMITS{4, 15000};
+
+
 // sleep.enter must be queued before the sleep screen replaces the reader
 // activity: the event carries the reader snapshot, and activity teardown fires
 // reader.exit later. Network delivery is split around the paint below.
@@ -445,13 +538,13 @@ bool connectLastUsedWifi(const uint32_t timeoutMs, const bool showPopup) {
 
 // The optional popup is painted over by the sleep screen; post-paint callers
 // never request it, preserving the retained frame.
-static bool joinSleepWifi(const bool showPopup) { return connectLastUsedWifi(10000, showPopup); }
+static bool joinSleepWifi(const bool showPopup) { return joinWifiForSleep(showPopup); }
 
 // Runs one half of the sleep-entry drain. SleepImage must run before the sleep
 // screen paints so a fetched image appears on this sleep; Deferred runs after
 // the paint with no renderer, so plugin toasts cannot overwrite the retained
-// frame. Sleep never blocks on the network: one sleep makes at most one join
-// attempt (joinFailed), and a failure leaves the events queued for the next
+// frame. Sleep never blocks on the network: one sleep makes at most one saved-network join
+// sequence (joinFailed), and a failure leaves the events queued for the next
 // online drain (at-least-once).
 static void drainSleepPlugins(const pluginevents::DrainKind kind, const bool showPopup, bool& joinFailed) {
   const bool alreadyOnline = WiFi.status() == WL_CONNECTED;
@@ -463,9 +556,8 @@ static void drainSleepPlugins(const pluginevents::DrainKind kind, const bool sho
       LOG_DBG("MAIN", "Sleep-event WiFi join timed out; deferring delivery");
       return;
     }
-    trustedtime::startSync();  // snap the clock floor while the network is up
   }
-  pluginevents::drain(nullptr, kind);
+  pluginevents::drain(nullptr, kind, 4, SLEEP_DRAIN_LIMITS);
 }
 
 uint64_t timedSleepScreenRefreshUs() {
@@ -605,7 +697,7 @@ void enterDeepSleep(bool fromTimeout = false) {
     if (connected) {
       KOReaderSyncActivity::syncOnSleep(APP_STATE.openEpubPath, sleepLocal, sleepSaved, std::move(sleepMetadata));
     } else {
-      LOG_DBG("KOSync", "Sleep sync skipped: last-used WiFi unavailable");
+      LOG_DBG("KOSync", "Sleep sync skipped: saved WiFi unavailable");
     }
   }
 
@@ -1093,6 +1185,15 @@ void setup() {
   allowSleepAt = millis() + (isSilentReboot ? 0 : 2000);
 }
 
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+static bool parseSerialNumber(const char* start, const char* end, long& value) {
+  char* next;
+  errno = 0;
+  value = strtol(start, &next, 10);
+  return next != start && next == end && errno != ERANGE && value >= 0;
+}
+#endif
+
 void loop() {
   static unsigned long maxLoopDuration = 0;
   const unsigned long loopStartTime = millis();
@@ -1114,7 +1215,7 @@ void loop() {
   scene.pageShown = homeShown || remoteContext;
   scene.storageBusy = activityManager.requiresExclusiveStorageLoop();
   scene.wifiOn = WiFi.getMode() != WIFI_MODE_NULL;
-  const bool remoteActed = bleturner::tick(scene);
+  bool remoteActed = bleturner::tick(scene);
 
   if (activityManager.requiresExclusiveStorageLoop()) {
     // USB Drive handed the raw SD card to the host. Do not run screenshots,
@@ -1182,6 +1283,69 @@ void loop() {
         uint8_t* buf = display.getFrameBuffer();
         logSerial.write(buf, bufferSize);
         logSerial.printf("SCREENSHOT_END\n");
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+      } else if (cmd.startsWith("KEY ")) {
+        // CMD:KEY CONFIRM|BACK|HOME|NEXT|PREV: one click, as from a page turner.
+        String key = cmd.substring(4);
+        key.trim();
+        key.toUpperCase();
+        const RemoteButton button = key == "CONFIRM" ? RemoteButton::Confirm
+                                    : key == "BACK"  ? RemoteButton::Back
+                                    : key == "HOME"  ? RemoteButton::Home
+                                    : key == "NEXT"  ? RemoteButton::Next
+                                    : key == "PREV"  ? RemoteButton::Previous
+                                                     : RemoteButton::None;
+        const bool accepted = mappedInputManager.injectRemoteClick(button);
+        remoteActed |= accepted;
+        logSerial.print(accepted ? "KEY_OK\n" : "KEY_ERR\n");
+      } else if (cmd == "LIGHT" || cmd.startsWith("LIGHT ")) {
+        // CMD:LIGHT percent: frontlight brightness, 0 = off. Not saved.
+        long percent;
+        if (Frontlight.present() && parseSerialNumber(cmd.c_str() + 5, cmd.c_str() + cmd.length(), percent) &&
+            percent <= 100) {
+          if (percent > 0) Frontlight.setBrightness(static_cast<uint8_t>(percent));
+          Frontlight.setOn(percent > 0);
+          logSerial.print("LIGHT_OK\n");
+        } else {
+          logSerial.print("LIGHT_ERR\n");
+        }
+      } else if (cmd == "TAP" || cmd.startsWith("TAP ")) {
+        // CMD:TAP fx fy [ms]: touch at a fraction (0..1) of the screen as it is shown, from the
+        // top left, held ms milliseconds (default: lifted on the next loop pass).
+        float fx = -1.0f;
+        float fy = -1.0f;
+        long holdMs = 0;
+        int afterX = 0, afterY = 0;
+        const char* args = cmd.c_str() + 3;
+        const char* end = cmd.c_str() + cmd.length();
+        if (sscanf(args, "%f%n %f%n", &fx, &afterX, &fy, &afterY) == 2 &&
+            isspace(static_cast<unsigned char>(args[afterX])) && fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1 &&
+            (args + afterY == end ||
+             (isspace(static_cast<unsigned char>(args[afterY])) && parseSerialNumber(args + afterY, end, holdMs)))) {
+          // Inverse of GfxRenderer::tapToLogical's orientation mapping.
+          float nx = fx;
+          float ny = fy;
+          switch (renderer.getOrientation()) {
+            case GfxRenderer::Portrait:
+              nx = fy;
+              ny = 1.0f - fx;
+              break;
+            case GfxRenderer::PortraitInverted:
+              nx = 1.0f - fy;
+              ny = fx;
+              break;
+            case GfxRenderer::LandscapeClockwise:
+              nx = 1.0f - fx;
+              ny = 1.0f - fy;
+              break;
+            default:
+              break;
+          }
+          logSerial.print(gpio.injectTap(nx, ny, holdMs) ? "TAP_OK\n" : "TAP_ERR\n");
+        } else {
+          logSerial.print("TAP_ERR\n");
+        }
+#endif
       }
     }
   }
@@ -1239,7 +1403,12 @@ void loop() {
   const bool powerDoubleClickEnabled =
       CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn != CrossPointSettings::IGNORE;
 
+#if defined(CROSSPOINT_NO_AUTO_SLEEP) && CROSSPOINT_NO_AUTO_SLEEP
+  // CROSSPOINT_NO_AUTO_SLEEP=1 keeps the device awake on a test bench; the power key still sleeps it.
+  const unsigned long sleepTimeoutMs = 0;
+#else
   const unsigned long sleepTimeoutMs = SETTINGS.getSleepTimeoutMs();
+#endif
   if (sleepTimeoutMs > 0 && millis() - lastActivityTime >= sleepTimeoutMs) {
     LOG_DBG("SLP", "Auto-sleep triggered after %lu ms of inactivity", sleepTimeoutMs);
     enterDeepSleep(true);

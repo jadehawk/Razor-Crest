@@ -118,6 +118,15 @@ bool wantsConnect(DrainKind kind);
 // uses this to take over the end-of-book screen, versus merely being subscribed.
 bool emit(Event e, const Var* vars, size_t varCount);
 
+// Replays queued events synchronously while WiFi is connected. maxEvents caps
+// delivered lines; failures stay queued. Limits default to none (0 = off); all
+// plugins share the operation count and the deadline, including auth mint and
+// retry. Blocking SDK DNS/TCP connect can exceed the deadline.
+// A non-null renderer shows the handler's toast after a successful request.
+struct DrainLimits {
+  size_t maxAttempts = 0;     // 0 disables the operation count limit
+  uint32_t maxElapsedMs = 0;  // 0 disables the cooperative deadline
+};
 // Replays queued events through their manifest handlers. Call only while WiFi
 // is connected; requests run synchronously on the calling task. At most
 // `maxEvents` handlers run per call (each is a bounded HTTPS request) so a
@@ -127,7 +136,7 @@ bool emit(Event e, const Var* vars, size_t varCount);
 // When `renderer` is non-null, a handler's "toast" template is shown via the
 // standard popup after its request succeeds; the sleep path passes nullptr so
 // no plugin UI can overwrite the retained sleep frame.
-void drain(GfxRenderer* renderer, DrainKind kind = DrainKind::All, size_t maxEvents = 4);
+void drain(GfxRenderer* renderer, DrainKind kind = DrainKind::All, size_t maxEvents = 4, DrainLimits limits = {});
 
 // Path to the app.bin a launch-mode handler ("mode": "launch") just armed, or
 // "" if none. The UI loop calls this each tick and opens the app; one launch is
