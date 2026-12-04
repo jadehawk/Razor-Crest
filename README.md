@@ -2,7 +2,7 @@
 
 **A personal fork of [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader), built around a more customizable e-reader.**
 
-Razor-Crest keeps CrossPoint's reading experience and adds a growing ecosystem of **on-device plugins, downloadable UI themes, wallpaper collections, native reading statistics, and customizable sleep screens**. The goal is to make these additions usable directly on the reader, including on the memory-constrained X3.
+Razor-Crest keeps CrossPoint's reading experience and adds a growing ecosystem of **on-device plugins, downloadable UI themes, wallpaper collections, enhanced reading statistics integration, and customizable sleep screens**. The goal is to make these additions usable directly on the reader, including on the memory-constrained X3.
 
 **Developed and maintained by [Jadehawk / Techy-Notes](https://techy-notes.com).** I also originally developed [Plugin Hub](https://github.com/crosspoint-reader/crosspoint-plugin-hub) and continue to maintain it now that it is hosted as an **official CrossPoint project**. Plugin Hub itself is firmware-agnostic; Razor-Crest is my personal firmware fork.
 
@@ -23,7 +23,7 @@ Razor-Crest also serves as a place to develop and test ideas. **My hope is that,
 
 ## Screenshots
 
-A look at Razor-Crest's installed plugins, HALO theme, Paper Guides decorators, and native Reading Statistics dashboard. **The HALO appearance is based on [IOSDEC's original CrossPoint HALO project](https://github.com/iosdec/crosspoint-halo).** Click any screenshot to open the full-size image.
+A look at Razor-Crest's installed plugins, HALO theme, Paper Guides decorators, and the Reading Statistics plugin across compatible firmware. **The HALO appearance is based on [IOSDEC's original CrossPoint HALO project](https://github.com/iosdec/crosspoint-halo).** Click any screenshot to open the full-size image.
 
 ### Plugins and themes
 
@@ -49,15 +49,54 @@ Enable **Sync on Sleep** and **Sync on Book Open** independently under **Setting
 
 ### Reading Statistics
 
-The latest Reading Statistics plugin dashboard, photographed on a device. Select the contact sheet to enlarge it, or open the individual photos below.
+The independently distributed [Reading Statistics plugin](https://github.com/jadehawk/reading-statistics.crosspoint-plugin) is available in Universal and FULL variants. These are real device photographs taken on December 4, 2026. Click any individual photograph to open its original full-resolution image. All photographs retain their portrait orientation.
 
-| Overall Statistics | Current Book | Reading Calendar |
-| :---: | :---: | :---: |
-| <a href="docs/images/razor-crest/01-overall-statistics.jpg"><img src="docs/images/razor-crest/01-overall-statistics.jpg" alt="Overall Statistics photographed on a reader" width="205"></a> | <a href="docs/images/razor-crest/02-current-book.jpg"><img src="docs/images/razor-crest/02-current-book.jpg" alt="Current Book statistics photographed on a reader" width="205"></a> | <a href="docs/images/razor-crest/03-reading-calendar.jpg"><img src="docs/images/razor-crest/03-reading-calendar.jpg" alt="Reading Calendar photographed on a reader" width="205"></a> |
-| **All Books** | **Import Statistics** | |
-| <a href="docs/images/razor-crest/04-all-books.jpg"><img src="docs/images/razor-crest/04-all-books.jpg" alt="All Books statistics photographed on a reader" width="205"></a> | <a href="docs/images/razor-crest/05-import-statistics.jpg"><img src="docs/images/razor-crest/05-import-statistics.jpg" alt="Import Statistics photographed on a reader" width="205"></a> | |
+#### X4: Razor-Crest vs. CrossPoint + Dessen
 
-These five photos cover five of the dashboard's six pages; **Your Week** is not photographed in this set.
+Both columns show the same black X4. The right column uses CrossPoint with the proposed Dessen engine from [PR #4559](https://github.com/crosspoint-reader/crosspoint-reader/pull/4559), not a stock CrossPoint release. The Universal package runs the on-device dashboard on both; Razor-Crest provides additional native integration. The photographs show the actual reading history and available cover features on each firmware.
+
+| Razor-Crest (X4) | CrossPoint + Dessen (X4) |
+| :---: | :---: |
+| <a href="docs/images/razor-crest/reading-statistics/razor-crest-x4-device-statistics.jpg"><img src="docs/images/razor-crest/reading-statistics/razor-crest-x4-device-statistics.jpg" alt="Device Statistics" width="230"></a><br><sub>Device Statistics</sub> | <a href="docs/images/razor-crest/reading-statistics/crosspoint-dessen-x4-device-statistics.jpg"><img src="docs/images/razor-crest/reading-statistics/crosspoint-dessen-x4-device-statistics.jpg" alt="Device Statistics" width="230"></a><br><sub>Device Statistics</sub> |
+| <a href="docs/images/razor-crest/reading-statistics/razor-crest-x4-current-book.jpg"><img src="docs/images/razor-crest/reading-statistics/razor-crest-x4-current-book.jpg" alt="Current Book (firmware cover)" width="230"></a><br><sub>Current Book (firmware cover)</sub> | <a href="docs/images/razor-crest/reading-statistics/crosspoint-dessen-x4-current-book.jpg"><img src="docs/images/razor-crest/reading-statistics/crosspoint-dessen-x4-current-book.jpg" alt="Current Book (fallback cover)" width="230"></a><br><sub>Current Book (fallback cover)</sub> |
+| <a href="docs/images/razor-crest/reading-statistics/razor-crest-x4-your-week.jpg"><img src="docs/images/razor-crest/reading-statistics/razor-crest-x4-your-week.jpg" alt="Your Week" width="230"></a><br><sub>Your Week</sub> | <a href="docs/images/razor-crest/reading-statistics/crosspoint-dessen-x4-your-week.jpg"><img src="docs/images/razor-crest/reading-statistics/crosspoint-dessen-x4-your-week.jpg" alt="Your Week" width="230"></a><br><sub>Your Week</sub> |
+| <a href="docs/images/razor-crest/reading-statistics/razor-crest-x4-device-calendar.jpg"><img src="docs/images/razor-crest/reading-statistics/razor-crest-x4-device-calendar.jpg" alt="Reading Calendar - this device" width="230"></a><br><sub>Reading Calendar - this device</sub> | <a href="docs/images/razor-crest/reading-statistics/crosspoint-dessen-x4-device-calendar.jpg"><img src="docs/images/razor-crest/reading-statistics/crosspoint-dessen-x4-device-calendar.jpg" alt="Reading Calendar - this device" width="230"></a><br><sub>Reading Calendar - this device</sub> |
+| <a href="docs/images/razor-crest/reading-statistics/razor-crest-x4-local-books.jpg"><img src="docs/images/razor-crest/reading-statistics/razor-crest-x4-local-books.jpg" alt="Local Books (cover thumbnails)" width="230"></a><br><sub>Local Books (cover thumbnails)</sub> | <a href="docs/images/razor-crest/reading-statistics/crosspoint-dessen-x4-local-books.jpg"><img src="docs/images/razor-crest/reading-statistics/crosspoint-dessen-x4-local-books.jpg" alt="Local Books" width="230"></a><br><sub>Local Books</sub> |
+| <a href="docs/images/razor-crest/reading-statistics/razor-crest-x4-server-overlay.jpg"><img src="docs/images/razor-crest/reading-statistics/razor-crest-x4-server-overlay.jpg" alt="Server-backed Sleep Overlay" width="230"></a><br><sub>Server-backed Sleep Overlay</sub> | <a href="docs/images/razor-crest/reading-statistics/crosspoint-dessen-x4-server-overlay.jpg"><img src="docs/images/razor-crest/reading-statistics/crosspoint-dessen-x4-server-overlay.jpg" alt="WebUI-generated Sleep Overlay" width="230"></a><br><sub>WebUI-generated Sleep Overlay</sub> |
+
+#### Additional Razor-Crest features (X4)
+
+Enhanced native pairing, server statistics, history import and full-screen sleep images are available on supported Razor-Crest firmware. The transparent Sleep Overlay is separate from the full-screen sleep image.
+
+| Razor-Crest (X4) | Razor-Crest (X4) |
+| :---: | :---: |
+| <a href="docs/images/razor-crest/reading-statistics/razor-crest-x4-server-statistics.jpg"><img src="docs/images/razor-crest/reading-statistics/razor-crest-x4-server-statistics.jpg" alt="Server Statistics" width="230"></a><br><sub>Server Statistics</sub> | <a href="docs/images/razor-crest/reading-statistics/razor-crest-x4-full-screen-sleep.jpg"><img src="docs/images/razor-crest/reading-statistics/razor-crest-x4-full-screen-sleep.jpg" alt="Server Statistics as full-screen sleep image" width="230"></a><br><sub>Server Statistics as full-screen sleep image</sub> |
+| <a href="docs/images/razor-crest/reading-statistics/razor-crest-x4-server-statistics-later.jpg"><img src="docs/images/razor-crest/reading-statistics/razor-crest-x4-server-statistics-later.jpg" alt="Server Statistics - later snapshot" width="230"></a><br><sub>Server Statistics - later snapshot</sub> | <a href="docs/images/razor-crest/reading-statistics/razor-crest-x4-server-calendar.jpg"><img src="docs/images/razor-crest/reading-statistics/razor-crest-x4-server-calendar.jpg" alt="Reading Calendar - all devices" width="230"></a><br><sub>Reading Calendar - all devices</sub> |
+| <a href="docs/images/razor-crest/reading-statistics/razor-crest-x4-sync-settings.jpg"><img src="docs/images/razor-crest/reading-statistics/razor-crest-x4-sync-settings.jpg" alt="Native pairing and sync settings" width="230"></a><br><sub>Native pairing and sync settings</sub> | <a href="docs/images/razor-crest/reading-statistics/razor-crest-x4-import-history.jpg"><img src="docs/images/razor-crest/reading-statistics/razor-crest-x4-import-history.jpg" alt="Import Reading History" width="230"></a><br><sub>Import Reading History</sub> |
+| <a href="docs/images/razor-crest/reading-statistics/razor-crest-x4-device-overlay-receipt.jpg"><img src="docs/images/razor-crest/reading-statistics/razor-crest-x4-device-overlay-receipt.jpg" alt="Device Sleep Overlay - bottom position" width="230"></a><br><sub>Device Sleep Overlay - bottom position</sub> | <a href="docs/images/razor-crest/reading-statistics/razor-crest-x4-device-overlay.jpg"><img src="docs/images/razor-crest/reading-statistics/razor-crest-x4-device-overlay.jpg" alt="Device Sleep Overlay - alternate photograph" width="230"></a><br><sub>Device Sleep Overlay - alternate photograph</sub> |
+
+#### Universal vs. FULL: Sleep Overlay controls
+
+The Universal package is suitable for X3/X4 and configures transparent overlays in the plugin WebUI. FULL adds an on-device overlay editor on compatible PSRAM-equipped devices (at least 2 MiB of PSRAM). Both devices below run Razor-Crest; the black X4 demonstrates Universal and the white Picco demonstrates FULL.
+
+| Universal (X4) | FULL (Picco) |
+| :---: | :---: |
+| <a href="docs/images/razor-crest/reading-statistics/razor-crest-x4-universal-sleep-picker.jpg"><img src="docs/images/razor-crest/reading-statistics/razor-crest-x4-universal-sleep-picker.jpg" alt="Universal - WebUI overlay notice (X4)" width="230"></a><br><sub>Universal - WebUI overlay notice (X4)</sub> | <a href="docs/images/razor-crest/reading-statistics/razor-crest-picco-full-sleep-picker.jpg"><img src="docs/images/razor-crest/reading-statistics/razor-crest-picco-full-sleep-picker.jpg" alt="FULL - native Sleep Overlay and editor (Picco)" width="230"></a><br><sub>FULL - native Sleep Overlay and editor (Picco)</sub> |
+
+On FULL, the editor can select the statistics source, metrics, goals, position, border and decorator. A successful native server refresh can regenerate an existing owned overlay.
+
+| FULL editor (Picco) | FULL sleep result (Picco) |
+| :---: | :---: |
+| <a href="docs/images/razor-crest/reading-statistics/razor-crest-picco-full-overlay-editor.jpg"><img src="docs/images/razor-crest/reading-statistics/razor-crest-picco-full-overlay-editor.jpg" alt="FULL - on-device Sleep Overlay editor" width="230"></a><br><sub>FULL - on-device Sleep Overlay editor</sub> | <a href="docs/images/razor-crest/reading-statistics/razor-crest-picco-full-overlay.jpg"><img src="docs/images/razor-crest/reading-statistics/razor-crest-picco-full-overlay.jpg" alt="FULL - resulting server-backed overlay" width="230"></a><br><sub>FULL - resulting server-backed overlay</sub> |
+
+#### Stock CrossPoint: WebUI Sleep Overlay
+
+Without Dessen, stock CrossPoint uses the Reading Statistics WebUI instead of the on-device dashboard. Open **File Transfer**, visit the reader's web address and select **Reading Statistics** on the Plugins page. Configure and save a Sleep Overlay, then use a compatible sleep mode such as **Cover + Transparent**. Device statistics or supported server totals can be used.
+
+<p align="center">
+  <a href="docs/images/razor-crest/reading-statistics/crosspoint-dessen-x4-server-overlay.jpg"><img src="docs/images/razor-crest/reading-statistics/crosspoint-dessen-x4-server-overlay.jpg" alt="X4 with a WebUI-generated transparent Reading Statistics overlay" width="230"></a><br>
+  <sub>Representative example: the X4 photo from CrossPoint + Dessen is reused here to illustrate the same WebUI-generated overlay supported on stock CrossPoint; it is not a separate stock-firmware photograph.</sub>
+</p>
 
 ## What Razor-Crest Adds to CrossPoint
 
@@ -67,26 +106,24 @@ Razor-Crest retains the original CrossPoint reading experience while introducing
 - **Reader Decorators / Paper Guides** — Display optional Ruled Paper or Graph Paper behind EPUB text, with adjustable darkness, line thickness, spacing, and dotted styling. Configure it from Reader settings or the menu inside an open book.
 - **Standalone Wallpaper Packs** — Install and manage complete wallpaper collections directly from Plugin Hub. Select individual collections for the sleep screen, independently of the active UI theme.
 - **Timed Sleep-Screen Refresh** — Automatically rotate wallpapers while the reader is asleep, with configurable intervals ranging from 1 minute to 24 hours. Includes device-specific wake handling and battery-consumption warnings on the X3.
-- **Native Reading Statistics** — Collect persistent reading activity directly on the device, including reading time, sessions, and qualified page turns. Statistics are stored locally on the SD card and do not require Wi-Fi or an external server.
-- **On-Device Reading Statistics Dashboard** — Explore reading history through a six-page dashboard with statistics cards, weekly activity charts, a 28-day calendar, book covers, and detailed statistics for individual books.
-- **Live Reading Statistics Sleep Screen** — Display a personalized reading dashboard instead of a traditional sleep wallpaper. Supported timed refreshes can update the statistics display without connecting to Wi-Fi.
-- **Reading Statistics Import** — Import supported historical reading statistics from CrossInk and vCodex, preserving original records and preventing duplicate imports.
+- **Enhanced Reading Statistics integration** — Support the independent Reading Statistics plugin with native reading history, cached book covers, pairing, and compatible server synchronization on supported Razor-Crest firmware.
+- **Reading Statistics dashboard** — With Dessen and the compatible plugin installed, browse device and book statistics, weekly activity, reading calendars, local books and available server totals.
+- **Reading Statistics sleep customization** — Select a full-screen statistics image or configure a transparent overlay; the FULL plugin variant supports a native overlay editor on compatible PSRAM devices.
+- **Reading Statistics import** — Import supported CrossInk 2.0 and vCodex history through the native integration, preserving the original records.
 - **Enhanced Plugin Catalog Browsing** — Additional image previews, visual catalog layouts, cached content, and refresh controls for discovering and managing supported extensions.
 - **Dedicated Plugin Management Web UI** — Manage every installed plugin from a separate Plugins page, including plugins without browser-based settings. View plugin details and use Reinstall or Remove controls.
 - **Improved KOReader Sync Interface** — Compare local and remote reading positions using visual progress cards showing percentages, pages, chapters, and device information before choosing which position to keep.
 - **Automatic KOReader Progress Sync** — Optional Sync on Sleep and Sync on Book Open settings attempt to synchronize reading progress without a manual sync action when a configured sync server is reachable.
 
-These are **Razor-Crest additions**, not a claim that the underlying Plugin System, Plugin Hub, standard plugin installation, KOReader progress sync, or the merged static-catalog pagination fix are exclusive to this fork. Plugins such as [Wallpaper Downloader](https://github.com/jadehawk/wallpapers.crosspoint-plugin) and [Send2Ereader](https://github.com/jadehawk/send2ereader.crosspoint-plugin) remain separate, capability-based projects that can work with other compatible firmware.
+These are **Razor-Crest additions**, not a claim that the underlying Plugin System, Plugin Hub, standard plugin installation, KOReader progress sync, the Dessen dashboard, or the merged static-catalog pagination fix are exclusive to this fork. Plugins such as [Wallpaper Downloader](https://github.com/jadehawk/wallpapers.crosspoint-plugin) and [Send2Ereader](https://github.com/jadehawk/send2ereader.crosspoint-plugin) remain separate, capability-based projects that can work with other compatible firmware.
 
 ## See it in action
 
-The [Razor-Crest YouTube playlist](https://www.youtube.com/playlist?list=PLEZP8Igz2ssw) is deliberately arranged as a walkthrough: **install first, explore the results next**. Each image is a clickable YouTube preview. Playing a video with its playlist link preserves the sequence.
+The [Razor-Crest YouTube playlist](https://www.youtube.com/playlist?list=PLEZP8Igz2ssw) is deliberately arranged as a walkthrough: **install first, explore the results next**. Each image is a clickable YouTube preview. Playing a video with its playlist link preserves the sequence. The older Reading Statistics videos have been omitted from this table; the current plugin is shown in the photo comparison above.
 
 | In playlist order | Video demo |
 | --- | --- |
 | **1. Install plugins, themes, and packs**<br>Enable the plugin system and use the on-device catalog to add extensions. | <a href="https://www.youtube.com/watch?v=aG037VmTO5E&amp;list=PLEZP8Igz2ssw&amp;index=1"><img src="https://i.ytimg.com/vi/aG037VmTO5E/mqdefault.jpg" alt="Installing Plugins Themes Packs demo" width="240"></a> |
-| **2. Reading Statistics overview**<br>Browse the offline reading dashboard and per-book information. | <a href="https://www.youtube.com/watch?v=3cCaplvtFcY&amp;list=PLEZP8Igz2ssw&amp;index=2"><img src="https://i.ytimg.com/vi/3cCaplvtFcY/mqdefault.jpg" alt="Reading Statistics Overview demo" width="240"></a> |
-| **3. Reading Statistics sleep screen**<br>Use the live dashboard as a custom sleep-screen source. | <a href="https://www.youtube.com/watch?v=UPD7VzZ3orI&amp;list=PLEZP8Igz2ssw&amp;index=3"><img src="https://i.ytimg.com/vi/UPD7VzZ3orI/mqdefault.jpg" alt="Sleep Reading Stats demo" width="240"></a> |
 | **4. Sleep-screen wallpaper packs**<br>Select an installed collection for Custom sleep. | <a href="https://www.youtube.com/watch?v=FmqKx7wb4OU&amp;list=PLEZP8Igz2ssw&amp;index=4"><img src="https://i.ytimg.com/vi/FmqKx7wb4OU/mqdefault.jpg" alt="Sleep Wallpaper Pack demo" width="240"></a> |
 | **5. Wallpaper downloader plugin**<br>Browse and save additional wallpapers on the device. | <a href="https://www.youtube.com/watch?v=ddZdS-gFEOo&amp;list=PLEZP8Igz2ssw&amp;index=5"><img src="https://i.ytimg.com/vi/ddZdS-gFEOo/mqdefault.jpg" alt="Wallpaper Plugin demo" width="240"></a> |
 | **6. HALO theme**<br>See a complete UI appearance change, not just a sleep wallpaper. | <a href="https://www.youtube.com/watch?v=j0IXO0eukL4&amp;list=PLEZP8Igz2ssw&amp;index=6"><img src="https://i.ytimg.com/vi/j0IXO0eukL4/mqdefault.jpg" alt="Halo Theme demo" width="240"></a> |
@@ -110,26 +147,22 @@ The native installer uses declared package contents and staged updates, with com
 
 **[Watch demo 1: Installing plugins, themes, and packs](https://www.youtube.com/watch?v=aG037VmTO5E&list=PLEZP8Igz2ssw&index=1)**
 
-### 2. Native, offline Reading Statistics
+### 2. Reading Statistics
 
-Razor-Crest records native reading activity to compact binary files on the SD card—even if plugins are disabled. With the [Reading Statistics plugin](https://github.com/jadehawk/reading-statistics.crosspoint-plugin) installed, you can view a styled on-device dashboard with:
+[Reading Statistics](https://github.com/jadehawk/reading-statistics.crosspoint-plugin) is a separate plugin, not a Razor-Crest-exclusive application. Its Universal package provides the WebUI on compatible CrossPoint firmware and the on-device dashboard when Dessen is available. Local statistics do not require a server account.
 
-- Overall and current-book statistics, reading time, sessions, and qualified forward page turns.
-- Recent activity visualizations, including weekly bars and a 28-day history grid.
-- An **All Books** view with saved cover thumbnails, titles, authors, progress, and per-book detail pages.
-- An optional, reviewed import of supported **CrossInk** or **vCodex** legacy reading statistics. Original files are preserved and previously imported records are not silently duplicated.
+On supported Razor-Crest firmware, the native app also supports local reading history, book covers supplied by the firmware, server pairing, history upload and refresh, and supported CrossInk 2.0/vCodex imports. The plugin WebUI supports local statistics and compatible CrossPoint Sync or Techy-Notes Sync server totals.
 
-Collection and display are local; the native dashboard does **not** require a cloud account, external statistics server, or Wi-Fi. Native statistics and the dashboard integration are still a **development V1 contract**, not a promise of compatibility with every CrossPoint build.
+The FULL variant adds native overlay editing and additional history and book-cache functionality on compatible devices with at least 2 MiB of PSRAM. X3/X4 use Universal. See the [plugin documentation](https://github.com/jadehawk/reading-statistics.crosspoint-plugin) for installation, capabilities, and current release notes.
 
-**[Watch demo 2: Reading Statistics overview](https://www.youtube.com/watch?v=3cCaplvtFcY&list=PLEZP8Igz2ssw&index=2)** · [Technical details](docs/reading-stats-plugin-architecture.md)
+### 3. Reading Statistics on the sleep screen
 
-### 3. A live statistics sleep screen
+The plugin supports two distinct display options:
 
-With Reading Statistics installed and enabled, **Settings → Display → Sleep Screen → Custom → Wallpaper Collection** can offer **Reading Statistics** as a virtual source. Instead of an image file, the firmware draws the latest overview using locally saved reading data whenever the device enters Custom sleep.
+- **Full-screen statistics image:** on supported native firmware, select a statistics page as the sleep image from the plugin settings.
+- **Transparent Sleep Overlay:** configure the statistics source, metrics, goals and appearance in the plugin WebUI on Universal (including stock CrossPoint), or in the native editor on compatible FULL installations. Use a compatible transparent sleep mode, such as **Cover + Transparent**, to show the overlay with a book cover. On supported FULL installations, successful native server refreshes also update an existing owned overlay.
 
-The display has no dashboard navigation controls. On supported timed refresh, the overview can be redrawn on a timer wake **without starting Wi-Fi**. If the plugin is unavailable, the selector falls back to regular wallpapers.
-
-**[Watch demo 3: Reading Statistics on the sleep screen](https://www.youtube.com/watch?v=UPD7VzZ3orI&list=PLEZP8Igz2ssw&index=3)**
+The [photo comparison](#reading-statistics) above shows both options and the differences between Universal and FULL.
 
 ### 4. Wallpaper collections and timed sleep refresh
 
@@ -203,7 +236,7 @@ Razor-Crest is one part of a broader set of reader tools and services that I dev
 | Project | What it provides |
 | --- | --- |
 | **[Plugin Hub](https://github.com/crosspoint-reader/crosspoint-plugin-hub)** | **Originally created and still maintained by Jadehawk.** Now an **official CrossPoint-hosted project**, it discovers, installs, updates, and manages SD-card extensions. Its catalog is capability-based, not locked to Razor-Crest. |
-| [Reading Statistics](https://github.com/jadehawk/reading-statistics.crosspoint-plugin) | An on-device, offline dashboard for reading activity, book history, and supported statistics imports. |
+| [Reading Statistics](https://github.com/jadehawk/reading-statistics.crosspoint-plugin) | A cross-firmware reading statistics plugin with WebUI, a Dessen dashboard, optional server statistics and customizable sleep overlays. |
 | [Wallpaper Downloader](https://github.com/jadehawk/wallpapers.crosspoint-plugin) | Browse, preview, cache, and download images for the reader. |
 | [HALO theme](https://github.com/jadehawk/halo.crosspoint-theme) | Installable declarative UI theme inspired by [IOSDEC's original CrossPoint HALO](https://github.com/iosdec/crosspoint-halo). |
 | [Star Wars wallpaper packs](https://github.com/jadehawk/starwars.crosspoint-wallpaper) | Installable collections of sleep-screen wallpapers with device-appropriate image variants. |
