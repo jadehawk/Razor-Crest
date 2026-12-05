@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Host-only checks for the eight-target nightly feed generator."""
+"""Host-only checks for the nine-target nightly feed generator."""
 
 import sys
 import tempfile
@@ -21,17 +21,20 @@ class NightlyManifestTests(unittest.TestCase):
         self.dist = Path(self.temp.name)
         for device in DEVICES:
             filename = f"razor-crest-{VERSION}-{device}.bin"
-            (self.dist / filename).write_bytes(b"\xe9" + b"\0" * (64 * 1024 - 1))
+            data = bytearray(b"\xe9" + b"\0" * (64 * 1024 - 1))
+            if device == "metalio-eink4-plus":
+                data[12:14] = (0x20).to_bytes(2, "little")
+            (self.dist / filename).write_bytes(data)
 
     def generate(self):
         return make_manifest(self.dist, "jadehawk/Razor-Crest", TAG, VERSION, COMMIT)
 
-    def test_exactly_eight_compatible_targets_and_pinned_urls(self):
+    def test_exactly_nine_compatible_targets_and_pinned_urls(self):
         meta = self.generate()
         self.assertEqual(meta["channel"], "nightly")
         self.assertEqual(meta["source_commit"], COMMIT)
         self.assertEqual(meta["tag_name"], TAG)
-        self.assertEqual(len(meta["assets"]), 8)
+        self.assertEqual(len(meta["assets"]), 9)
         self.assertIn(f"razor-crest-{VERSION}-picco.bin", {a["name"] for a in meta["assets"]})
         self.assertNotIn(f"razor-crest-{VERSION}-onepage.bin", {a["name"] for a in meta["assets"]})
         self.assertEqual(
@@ -52,6 +55,19 @@ class NightlyManifestTests(unittest.TestCase):
         (self.dist / f"razor-crest-{VERSION}-sticky.bin").write_bytes(b"\xe9" + b"\0" * (64 * 1024 - 1))
         (self.dist / f"razor-crest-{VERSION}-other.bin").write_bytes(b"\xe9" + b"\0" * (64 * 1024 - 1))
         with self.assertRaisesRegex(ValueError, "extra"):
+            self.generate()
+
+    def test_plus_requires_s31_and_fits_expanded_slot(self):
+        path = self.dist / f"razor-crest-{VERSION}-metalio-eink4-plus.bin"
+        original = path.read_bytes()
+        path.write_bytes(original[:12] + b"\x09\0" + original[14:])
+        with self.assertRaisesRegex(ValueError, "Invalid S31"):
+            self.generate()
+        path.write_bytes(original + b"\0" * (0x780001 - len(original)))
+        with self.assertRaisesRegex(ValueError, "7.5 MiB"):
+            self.generate()
+        path.unlink()
+        with self.assertRaisesRegex(ValueError, "missing"):
             self.generate()
 
     def test_missing_picco_prevents_publication(self):

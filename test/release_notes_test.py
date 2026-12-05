@@ -72,10 +72,15 @@ class ReleaseNotesTests(unittest.TestCase):
             target = file.parent / file.name.replace(VERSION, version)
             target.write_bytes(file.read_bytes())
             assets.append(target)
+        plus = assets[0].parent / f"razor-crest-{version}-metalio-eink4-plus.bin"
+        plus.write_bytes(assets[0].read_bytes())
+        assets.append(plus)
         notes = build_notes("nightly", version, "rn-v" + version, SOURCE, REPO, "2.0.0",
                             assets, previous="a" * 40)
         self.assertIn("### Changes since previous Nightly", notes)
         self.assertIn("Only Nightly changes", notes)
+        self.assertEqual(notes.count(f" | `razor-crest-{version}-"), 9)
+        self.assertIn("Metalio E-Ink 4 Plus", notes)
         self.assertEqual(mock_changes.call_args.args[0], "a" * 40)
 
     def test_extra_onepage_is_rejected(self):

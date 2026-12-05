@@ -1,5 +1,6 @@
 #include "OtaUpdateActivity.h"
 
+#include <BoardConfig.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <WiFi.h>
@@ -78,6 +79,17 @@ void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
 void OtaUpdateActivity::onEnter() {
   Activity::onEnter();
   state = CHANNEL_SELECTION;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  const char* options[] = {"Nightly", tr(STR_CANCEL)};
+  confirmPopup.show(tr(STR_CHECK_UPDATES), options, 2, 0, [this](const int idx) {
+    if (idx != 0) {
+      finish();
+      return;
+    }
+    channel = otaversion::Channel::Nightly;
+    startWifiSelection();
+  });
+#else
   const char* options[] = {"Stable", "Nightly", tr(STR_CANCEL)};
   confirmPopup.show(tr(STR_CHECK_UPDATES), options, 3, 0, [this](const int idx) {
     if (idx == 2) {
@@ -87,6 +99,7 @@ void OtaUpdateActivity::onEnter() {
     channel = idx == 1 ? otaversion::Channel::Nightly : otaversion::Channel::Stable;
     startWifiSelection();
   });
+#endif
   requestUpdate();
 }
 

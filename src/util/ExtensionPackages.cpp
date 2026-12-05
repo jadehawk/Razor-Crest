@@ -6,7 +6,13 @@
 #include <JsonListParser.h>
 #include <Logging.h>
 #include <ZipFile.h>
+#if __has_include(<mbedtls/sha256.h>)
 #include <mbedtls/sha256.h>
+#else
+// mbedTLS 4 (ESP-IDF 6) exposes the SHA-256 API through its private header.
+#define MBEDTLS_DECLARE_PRIVATE_IDENTIFIERS
+#include <mbedtls/private/sha256.h>
+#endif
 
 #include <algorithm>
 #include <cctype>

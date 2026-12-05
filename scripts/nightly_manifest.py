@@ -8,7 +8,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-DEVICES = ("x3-x4", "sticky", "x4pro", "x4c", "papermono", "metalio-eink4", "eego-a4", "picco")
+DEVICES = ("x3-x4", "sticky", "x4pro", "x4c", "papermono", "metalio-eink4", "metalio-eink4-plus", "eego-a4", "picco")
 MAX_FIRMWARE_BYTES = 32 * 1024 * 1024
 VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+n-[0-9a-f]{7}$")
 COMMIT_PATTERN = re.compile(r"^[0-9a-f]{40}$")
@@ -34,6 +34,8 @@ def make_manifest(directory: Path, repo: str, tag: str, version: str, commit: st
         data = (directory / filename).read_bytes()
         if not (64 * 1024 <= len(data) <= MAX_FIRMWARE_BYTES) or data[0] != 0xE9:
             raise ValueError(f"Invalid ESP application firmware image: {filename}")
+        if device == "metalio-eink4-plus" and (len(data) > 0x780000 or int.from_bytes(data[12:14], "little") != 0x0020):
+            raise ValueError(f"Invalid S31 firmware or exceeds 7.5 MiB OTA slot: {filename}")
         assets.append({
             "name": filename,
             "size": len(data),

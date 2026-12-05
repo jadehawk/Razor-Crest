@@ -287,3 +287,15 @@ TEST(OtaVersion, BuildsNightlyAssetsWithExistingBoardNaming) {
   ASSERT_TRUE(otaversion::buildAssetName("razor-crest-", "rn-v2.0.0-n20261108.123", suffix, asset, sizeof(asset)));
   EXPECT_STREQ(asset, "razor-crest-2.0.0-n20261108.123-metalio-eink4.bin");
 }
+
+TEST(OtaVersion, MetalioPlusBetaCanAdvanceToNightly) {
+  using otaversion::Channel;
+  EXPECT_TRUE(otaversion::isNewerForChannel("rn-v2.1.0n-abcdef0", "2.1.0-beta-metalio_eink4_plus", Channel::Nightly));
+  EXPECT_FALSE(otaversion::isNewerForChannel("rn-v2.1.0n-abcdef0", "2.1.0n-abcdef0", Channel::Nightly));
+  EXPECT_TRUE(otaversion::isNewerForChannel("rn-v2.1.0n-abcdef1", "2.1.0n-abcdef0", Channel::Nightly));
+  char suffix[24] = {};
+  char asset[96] = {};
+  ASSERT_TRUE(otaversion::buildBoardAssetSuffix("metalio_eink4_plus", 18, true, suffix, sizeof(suffix)));
+  ASSERT_TRUE(otaversion::buildAssetName("razor-crest-", "rn-v2.1.0n-abcdef0", suffix, asset, sizeof(asset)));
+  EXPECT_STREQ(asset, "razor-crest-2.1.0n-abcdef0-metalio-eink4-plus.bin");
+}

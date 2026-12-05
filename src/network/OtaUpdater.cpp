@@ -5,6 +5,7 @@
 // ip4_addr.h unless seen first. Pin this order; clang-format would otherwise sort
 // the local header last and break the build.
 #include "HttpDownloader.h"
+#include <BoardConfig.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <ReleaseJsonParser.h>
@@ -43,6 +44,18 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate(const otaversion::Channel
   latestVersion.clear();
   otaUrl.clear();
   otaSize = 0;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Only Razor-Crest Nightly images use this device's expanded OTA layout.
+  if (channel != otaversion::Channel::Nightly) return NO_UPDATE;
+  const auto* running = esp_ota_get_running_partition();
+  const auto* next = esp_ota_get_next_update_partition(nullptr);
+  if (!running || !next || running->size != 0x780000 || next->size != 0x780000 ||
+      !((running->address == 0x10000 && next->address == 0x790000) ||
+        (running->address == 0x790000 && next->address == 0x10000))) {
+    LOG_ERR("OTA", "Unexpected Plus partition layout; install using the web flasher");
+    return INTERNAL_UPDATE_ERROR;
+  }
+#endif
   LOG_DBG("OTA", "Checking for %s update (current: %s)", channel == otaversion::Channel::Nightly ? "nightly" : "stable",
           CROSSPOINT_VERSION);
 
@@ -140,6 +153,16 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
     LOG_ERR("OTA", "No OTA partition available");
     return INTERNAL_UPDATE_ERROR;
   }
+
+  if (otaSize > updatePartition->size) {
+    LOG_ERR("OTA", "Firmware size does not fit the inactive OTA slot");
+    return INTERNAL_UPDATE_ERROR;
+  }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (selectedChannel != otaversion::Channel::Nightly || otaSize == 0 || updatePartition->size != 0x780000) {
+    return INTERNAL_UPDATE_ERROR;
+  }
+#endif
 
   esp_ota_handle_t otaHandle = 0;
   esp_err_t esp_err = esp_ota_begin(updatePartition, OTA_SIZE_UNKNOWN, &otaHandle);

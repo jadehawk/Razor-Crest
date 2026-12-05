@@ -86,7 +86,10 @@ def changes(previous, source, repo, max_entries=MAX_ENTRIES):
 
 def build_notes(channel, version, tag, source, repo, base, firmware_files,
                 previous="", notice=""):
-    expected = {f"razor-crest-{version}-{device}.bin" for device in DEVICE_LABELS}
+    labels = dict(DEVICE_LABELS)
+    if channel == "nightly":
+        labels["metalio-eink4-plus"] = "Metalio E-Ink 4 Plus"
+    expected = {f"razor-crest-{version}-{device}.bin" for device in labels}
     assets = {path.name: path for path in firmware_files}
     if assets.keys() != expected:
         raise ValueError(f"Expected {len(expected)} matching firmware images: missing={expected - assets.keys()}, "
@@ -110,7 +113,7 @@ def build_notes(channel, version, tag, source, repo, base, firmware_files,
         lines += [f"**Release update:** {notice}", ""]
     lines += ["### Firmware downloads", "",
               "| Device | Firmware asset | Size |", "| --- | --- | ---: |"]
-    for device, label in DEVICE_LABELS.items():
+    for device, label in labels.items():
         filename = f"razor-crest-{version}-{device}.bin"
         size = assets[filename].stat().st_size / (1024 * 1024)
         lines.append(f"| {label} | `{filename}` | {size:.2f} MiB |")

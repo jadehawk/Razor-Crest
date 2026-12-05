@@ -1,6 +1,6 @@
 name: Razor-Crest Shared Firmware Build
 
-# Reused by stable and nightly releases to build the same firmware assets.
+# Shared build pipeline; Metalio Plus is Nightly-only.
 on:
   workflow_call:
     inputs:
@@ -140,7 +140,7 @@ jobs:
           echo "base_version=$base_version" >> "$GITHUB_OUTPUT"
           echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
 
-          # Publish the same eight board images for Stable and Nightly. OnePage is CrossPoint-only.
+          # Stable has eight images; Nightly adds Metalio Plus. OnePage is CrossPoint-only.
           # Picco uses USB app-only flashing; its stock layout cannot self-update.
           build_matrix='[
             {"pio_env":"gh_release","device":"x3-x4","label":"X3 / X4"},
@@ -152,6 +152,9 @@ jobs:
             {"pio_env":"eego_a4-gh_release","device":"eego-a4","label":"EEGO A4"},
             {"pio_env":"picco-gh_release","device":"picco","label":"BOOX Picco"}
           ]'
+          if [ "$channel" = 'nightly' ]; then
+            build_matrix="$(jq -c '. + [{"pio_env":"metalio_eink4_plus-gh_nightly","device":"metalio-eink4-plus","label":"Metalio E-Ink 4 Plus"}]' <<< "$build_matrix")"
+          fi
           echo "build_matrix=$(jq -c . <<< "$build_matrix")" >> "$GITHUB_OUTPUT"
 
           {
@@ -222,7 +225,9 @@ jobs:
 
       - name: Install PlatformIO Core
         run: |
-          uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip
+          core=6.1.19
+          if [ "${{ matrix.device }}" = 'metalio-eink4-plus' ]; then core=6.2.0; fi
+          uv pip install --system -U "https://github.com/pioarduino/platformio-core/archive/refs/tags/v${core}.zip"
           uv pip install --system -U "littlefs-python>=0.16.0" "fatfs-ng>=0.1.14" "pyyaml>=6.0.2" \
             "rich-click>=1.8.6" "zopfli>=0.2.2" "intelhex>=2.3.0" "rich>=14.0.0" "urllib3<2" \
             "cryptography>=45.0.3" "certifi>=2025.8.3" "ecdsa>=0.19.1" "bitstring>=4.3.1" \
@@ -249,7 +254,9 @@ jobs:
         run: |
           set -euo pipefail
           pio pkg install -e "${{ matrix.pio_env }}"
-          uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.1.19"
+          core=6.1.19
+          if [ "${{ matrix.device }}" = 'metalio-eink4-plus' ]; then core=6.2.0; fi
+          uv pip install --python ~/.platformio/penv/bin/python "pioarduino==${core}"
           ~/.platformio/penv/bin/pio --version
 
       - name: Build firmware

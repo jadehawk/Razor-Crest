@@ -1,0 +1,8 @@
+# Razor-Crest Metalio E-Ink 4 Plus: 16 MiB flash, dual 7.5 MiB OTA slots.
+# Name,   Type, SubType, Offset,   Size, Flags
+nvs,      data, nvs,     0x9000,   0x5000,
+otadata,  data, ota,     0xe000,   0x2000,
+app0,     app,  ota_0,   0x10000,  0x780000,
+app1,     app,  ota_1,   0x790000, 0x780000,
+spiffs,   data, spiffs,  0xf10000, 0xe0000,
+coredump, data, coredump,0xff0000, 0x10000,

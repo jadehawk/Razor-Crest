@@ -1,5 +1,5 @@
 name: Razor-Crest Metalio Plus Beta
-# Deliberately not part of the regular stable or nightly release matrix.
+# Optional device-only beta; separate from regular Nightly publication.
 on:
   workflow_dispatch:
     inputs:
