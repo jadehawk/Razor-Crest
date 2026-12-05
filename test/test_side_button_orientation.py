@@ -42,6 +42,7 @@ harness = r"""
 #include <FreeInkUICore.h>
 namespace fui = freeink::ui;
 namespace BoardConfig {
+  bool isMetalioEInk4Plus() { return false; }
   bool onePage = false;
   bool isOnePage() { return onePage; }
 }
@@ -214,6 +215,7 @@ int main() {
 with tempfile.TemporaryDirectory() as directory:
     tmp = Path(directory)
     (tmp / "HalGPIO.h").write_text(stub)
+    (tmp / "HalDisplay.h").write_text("#pragma once\n#define CROSSPOINT_GRAY_UI 0\n")
     (tmp / "orientation.cpp").write_text(harness)
     subprocess.run(["c++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I" + directory,
                     "-I" + str(ROOT / "src"), "-I" + str(ROOT / "freeink-sdk/libs/ui/FreeInkUI/include"), str(tmp / "orientation.cpp"), "-o", str(tmp / "orientation")], check=True)
