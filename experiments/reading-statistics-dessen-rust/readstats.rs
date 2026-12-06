@@ -25,6 +25,12 @@ macro_rules! label {
 }
 
 include!("build/dessen_compact.rs");
+#[cfg(not(universal))]
+include!("metalio_fonts.rs");
+#[cfg(universal)]
+use {native_dsn_text_box as dsn_text_box, native_dsn_measure_text as dsn_measure_text, native_dsn_line_height as dsn_line_height};
+#[cfg(universal)]
+fn metalio_fonts_active() -> bool { false }
 include!("wide_math.rs");
 include!("dashboard.rs"); // Device Statistics + Current Book.
 include!("preview.rs"); // Local preview of the future server-wide Overall Statistics.
@@ -61,6 +67,9 @@ const SMALL: i32 = 3; // DSN_FONT_NOTOSANS_12 (labels, captions)
 const BODY: i32 = 3;  // DSN_FONT_NOTOSANS_12 (body text)
 const TITLE: i32 = 4; // DSN_FONT_NOTOSANS_14 (metric values)
 const LARGE: i32 = 6; // DSN_FONT_NOTOSANS_18 (monthly total)
+// App-private font roles, never passed to the Dessen host.
+const COMPACT: i32 = 7; // 17 pt Metalio
+const COMPACT_SMALL: i32 = 8; // 16 pt Metalio
 // Older Dessen hosts clamp unsupported font IDs to Small. Use semantic fonts
 // when the large fixed slot has exactly the same metrics as Small.
 static mut SEMANTIC_FONTS:bool=false;
@@ -294,6 +303,12 @@ fn text(x: i32, y: i32, w: i32, h: i32, s: &[u8], font: i32, align: i32, flags: 
     dsn_text_box(x, y, w, h, s, font, align, 1, flags);
 }
 
+// Use one measured compact face for all related Metalio captions.
+fn compact_group_font(labels: &[&[u8]], width: i32, flags: i32) -> i32 {
+    if !metalio_fonts_active() { return SMALL; }
+    if labels.iter().all(|s| (dsn_measure_text(s, COMPACT, flags) >> 16) as i32 <= width) { COMPACT } else { COMPACT_SMALL }
+}
+
 // Same 14->12 fallback as the native dashboard when a metric is too wide.
 // The ABI returns packed text width (high 16) and line height (low 16).
 #[inline(never)]
@@ -438,6 +453,8 @@ pub extern "C" fn main() -> i32 {
     let scr = dsn_screen();
     let mut device = [0u8; 24];
     let device_n = dsn_device(&mut device);
+    #[cfg(not(universal))]
+    init_metalio_fonts(&device, device_n);
     let touch = device_n >= 20 && device[18] != 0;
     let buttons = device_n >= 20 && device[19] != 0;
     let mut ui = Ui {

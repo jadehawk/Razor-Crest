@@ -12,7 +12,7 @@ Install the `reading-statistics` directory at:
 /.crosspoint/plugins/reading-statistics/
 ```
 
-Keep app.bin, manifest.json and device.json together. Native aggregation requires
+Keep app.bin, manifest.json and device.json together. The Full Metalio Plus test build reserves 448 KiB of guest memory and uses metalio-fonts.bin (generated with python generate_metalio_fonts.py build/metalio-fonts.bin) on the Metalio Plus panel (684 × 1216 physical or 456 × 810/811 logical, either orientation). Bitmap destination sizes and text measurements use logical coordinates on scaled hosts. Copy the generated pack and its Noto Sans OFL license into the Full package. All other panels retain the native font path. Verify the pack with rustc --edition=2021 --test test_metalio_fonts.rs and python3 test_metalio_host.py after building the Full app and desktop host. Native aggregation requires
 the matching firmware changes. Use the same package on both firmware families.
 The top-level optional_permissions.device_identity grant is ignored by older
 hosts. Supporting hosts attach hardware identity only to authorized HTTPS

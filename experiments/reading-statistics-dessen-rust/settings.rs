@@ -123,6 +123,14 @@ impl Ui {
         text(G+10,action_top+4,w-20,self.ls,b"Sync Actions",SMALL,LEFT,BOLD);
         self.panel(G,pref_top,w,head+prefs*rh);
         text(G+10,pref_top+4,w-20,self.ls,b"Preferences",SMALL,LEFT,BOLD);
+        // All buttons share one size, including their On/Off values.
+        let button_font = if metalio_fonts_active() {
+            let caption_w = self.w - 2*G - 16 - 16;
+            let needed = (dsn_measure_text(b"Auto-fetch server statistics",COMPACT,BOLD)>>16) as i32
+                + (dsn_measure_text(b"Off",COMPACT,BOLD)>>16) as i32 + 8;
+            if needed <= caption_w { COMPACT } else { COMPACT_SMALL }
+        } else { SMALL };
+        let button_lh = dsn_line_height(button_font);
         for row in SETTINGS_ORDER{
             if !settings_visible(row,sleep,upload,mode,manage,self.import_available){continue;}
             let (x,y,bw,bh)=self.settings_bounds(row,sleep,upload,mode,manage);
@@ -141,10 +149,10 @@ impl Ui {
             if row<2{
                 let on=if row==0{settings.auto_fetch}else{settings.sleep_page!=0};
                                 let status=if on{b"On".as_slice()}else{b"Off"};
-                let sw=((dsn_measure_text(status,SMALL,BOLD)>>16) as i32)+8;
-                dsn_text_box(x+6,y+(bh-self.ls)/2,bw-sw-16,self.ls,caption,SMALL,LEFT,1,BOLD);
-                text(x+bw-sw-6,y+(bh-self.ls)/2,sw,self.ls,status,SMALL,RIGHT,BOLD);
-            }else{text(x+6,y+(bh-self.ls)/2,bw-12,self.ls,caption,SMALL,CENTER,BOLD);}
+                let sw=((dsn_measure_text(status,button_font,BOLD)>>16) as i32)+8;
+                dsn_text_box(x+6,y+(bh-button_lh)/2,bw-sw-16,button_lh,caption,button_font,LEFT,1,BOLD);
+                text(x+bw-sw-6,y+(bh-button_lh)/2,sw,button_lh,status,button_font,RIGHT,BOLD);
+            }else{text(x+6,y+(bh-button_lh)/2,bw-12,button_lh,caption,button_font,CENTER,BOLD);}
         }
         if settings.save_failed || !message.is_empty(){
             let status_top=self.content_bottom()-3*self.ls-24;

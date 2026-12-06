@@ -116,8 +116,9 @@ impl Ui {
             dsn_text_box(tx, series_y, tw, line_h * 2, series, metadata_font, LEFT, 2, 0);
         }
         if percent >= 0 {
+            let max_pct_w = if metalio_fonts_active() { (tw / 2).max(78) } else { 78 };
             let pct_w = ((dsn_measure_text(b"100%", TITLE, BOLD) >> 16) as i32 + 8)
-                .clamp(48, 78);
+                .clamp(48, max_pct_w);
             let pct_x = x + w - pct_w - 11;
             let divider_x = pct_x - 8;
             let bar_w = (divider_x - tx - 9).max(1);

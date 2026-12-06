@@ -4,7 +4,7 @@ RISCV ?= $(HOME)/.platformio/tools/toolchain-riscv32-esp/bin/riscv32-esp-elf-
 # Experimental native overlay guest; hardware memory validation required.
 # Keep the 1 KiB stack guard.
 APP_VARIANT ?= full
-APP_MEM ?= $(if $(filter universal,$(APP_VARIANT)),103424,135168)
+APP_MEM ?= $(if $(filter universal,$(APP_VARIANT)),103424,458752)
 VARIANT_FLAGS := $(if $(filter universal,$(APP_VARIANT)),--cfg universal,)
 .PHONY: all test test-clean
 all: build/app.bin
@@ -15,7 +15,7 @@ build/memory-$(APP_VARIANT)-$(APP_MEM):
 	mkdir -p build
 	rm -f build/memory-*
 	touch $@
-build/app.bin: build/memory-$(APP_VARIANT)-$(APP_MEM) Makefile save_restore.S build/dessen_compact.rs readstats.rs wide_math.rs dashboard.rs preview.rs bookhero.rs cached_cover.rs pages.rs calendar.rs sync.rs qr.rs server.rs crosspoint_sync.rs session_history.rs session_history_universal.rs book_cache.rs history_checkpoint.rs native_history.rs history_upload.rs settings.rs sleep.rs overlay.rs overlay_png.rs book_filters.rs $(DESSEN)/sdk/dessen.rs $(DESSEN)/sdk/crt0.S $(DESSEN)/sdk/rt.c $(DESSEN)/sdk/app.ld
+build/app.bin: build/memory-$(APP_VARIANT)-$(APP_MEM) Makefile save_restore.S build/dessen_compact.rs readstats.rs metalio_fonts.rs wide_math.rs dashboard.rs preview.rs bookhero.rs cached_cover.rs pages.rs calendar.rs sync.rs qr.rs server.rs crosspoint_sync.rs session_history.rs session_history_universal.rs book_cache.rs history_checkpoint.rs native_history.rs history_upload.rs settings.rs sleep.rs overlay.rs overlay_png.rs book_filters.rs $(DESSEN)/sdk/dessen.rs $(DESSEN)/sdk/crt0.S $(DESSEN)/sdk/rt.c $(DESSEN)/sdk/app.ld
 	mkdir -p build
 	RUSTC_BOOTSTRAP=1 rustc $(VARIANT_FLAGS) -Z location-detail=none -C target-feature=+relax,+save-restore -C llvm-args=-enable-machine-outliner=always --target riscv32im-unknown-none-elf --crate-type staticlib -C panic=abort -C opt-level=z -C codegen-units=1 -C lto=fat -C embed-bitcode=yes -o build/libreadstats.a readstats.rs
 	$(RISCV)gcc -march=rv32im -mabi=ilp32 -nostdlib -Os -ffreestanding -fno-tree-loop-distribute-patterns -mrelax -ffunction-sections -T $(DESSEN)/sdk/app.ld -Wl,--defsym,APP_MEM=$(APP_MEM) $(DESSEN)/sdk/crt0.S $(DESSEN)/sdk/rt.c save_restore.S build/libreadstats.a -o build/app.elf -Wl,--gc-sections,--no-warn-rwx-segments,--no-relax-gp

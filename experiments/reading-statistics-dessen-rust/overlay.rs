@@ -185,6 +185,11 @@ impl Ui{
   let help=dedicated&&(!server.available||server.day!=0);
   let(_,my,_,_)=self.overlay_bounds(2,annual,help);
   text(G,my-self.ls-4,self.w-2*G,self.ls,b"Sleep Overlay Stats",SMALL,LEFT,BOLD);
+  // Match all controls to the longest two-column checkbox caption.
+  // The annual checkbox has a full-width row and shares the same face.
+  let (_,_,grid_w,_)=self.overlay_bounds(2,annual,help);
+  let button_font=compact_group_font(&OVERLAY_LABELS[..6],grid_w-34,BOLD);
+  let button_lh=dsn_line_height(button_font);
   for i in 0..15u8{
    if i==13&&!annual{continue;}
    let(x,y,w,h)=self.overlay_bounds(i,annual,dedicated&&(!server.available||server.day!=0));
@@ -194,7 +199,7 @@ impl Ui{
     let id=if i==13{6}else{i-2};let b=(p.mask&(1<<id))!=0;let cy=y+(h-16)/2;
     dsn_stroke(x+7,cy,16,16,BLACK,1,2,15);
     if b{dsn_line(x+10,cy+8,x+14,cy+12,2,BLACK);dsn_line(x+14,cy+12,x+20,cy+3,2,BLACK);}
-    text(x+29,y+(h-self.ls)/2,w-34,self.ls,OVERLAY_LABELS[id as usize],SMALL,LEFT,BOLD);continue;
+    text(x+29,y+(h-button_lh)/2,w-34,button_lh,OVERLAY_LABELS[id as usize],button_font,LEFT,BOLD);continue;
    }
    let (label,value)=match i{
     0=>(b"Enable overlay".as_slice(),S::literal(if p.enabled{b"On"}else{b"Off"})),
@@ -206,11 +211,11 @@ impl Ui{
     11=>(b"Decorator".as_slice(),S::literal(OVERLAY_DECORS[p.decor as usize])),
     _=>(b"Save & Refresh Overlay".as_slice(),S::new())
    };
-   if i==12{text(x+4,y+(h-self.ls)/2,w-8,self.ls,label,SMALL,CENTER,BOLD);}
+   if i==12{text(x+4,y+(h-button_lh)/2,w-8,button_lh,label,button_font,CENTER,BOLD);}
    else{
-    let vw=((dsn_measure_text(value.get(),SMALL,BOLD)>>16) as i32+12).min(w/2);
-    text(x+8,y+(h-self.ls)/2,w-vw-16,self.ls,label,SMALL,LEFT,BOLD);
-    text(x+w-vw-7,y+(h-self.ls)/2,vw,self.ls,value.get(),SMALL,RIGHT,BOLD);
+    let vw=((dsn_measure_text(value.get(),button_font,BOLD)>>16) as i32+12).min(w/2);
+    text(x+8,y+(h-button_lh)/2,w-vw-16,button_lh,label,button_font,LEFT,BOLD);
+    text(x+w-vw-7,y+(h-button_lh)/2,vw,button_lh,value.get(),button_font,RIGHT,BOLD);
    }
   }
   let(_,y,_,h)=self.overlay_bounds(12,annual,help);

@@ -26,8 +26,10 @@ impl Ui {
     fn metric(&self, x: i32, y: i32, w: i32, h: i32, label: &[u8], value: &[u8], icon: i32) {
         self.panel(x, y, w, h);
         // Keep the normal icon column unless measured text needs more room.
-        let label_width = (dsn_measure_text(label, SMALL, BOLD) >> 16) as i32;
-        let normal_iconw = (w / 4).clamp(38, 54);
+        let base_label_font = if metalio_fonts_active() { COMPACT } else { SMALL };
+        let label_width = (dsn_measure_text(label, base_label_font, BOLD) >> 16) as i32;
+        // Give all Metalio metric cards the same compact icon column and label face.
+        let normal_iconw = if metalio_fonts_active() { 38 } else { (w / 4).clamp(38, 54) };
         let iconw = normal_iconw.min((w - label_width - 8).max(38));
         let cy = y + h / 2;
         let ix = x + iconw / 2;
@@ -64,18 +66,18 @@ impl Ui {
         let mut value_h = dsn_line_height(font);
         // The fixed small slot is already Noto Sans 12. Only use a firmware
         // semantic font if its actual bold width is smaller and fits.
-        let mut label_font = SMALL;
-        let mut label_h = self.ls;
+        let mut label_font = base_label_font;
+        let mut label_h = dsn_line_height(label_font);
         let mut lines = 1;
         if label_width > tw {
             let compact = (dsn_measure_text(label, 0, BOLD) >> 16) as i32;
             let compact_h = dsn_line_height(0);
-            if compact <= tw && compact_h <= label_h {
+            if !metalio_fonts_active() && compact <= tw && compact_h <= label_h {
                 label_font = 0;
                 label_h = compact_h;
             } else {
                 lines = 2;
-                label_h = self.ls * 2;
+                label_h *= 2;
             }
         }
         if h < label_h + value_h + 7 {
@@ -234,8 +236,10 @@ impl Ui {
             for i in 1..3 { dsn_line(x + w * i / 3, line + 6, x + w * i / 3, top + hero - 8, 1, DARK); }
             let vals = [st.streak, active, st.book_count];
             let labels: [&[u8]; 3] = [b"Day Streak", b"Active Days", b"Books"];
-            let bottom_space = (top + hero - 8 - line).max(self.lt + self.ls);
-            let values_top = line + ((bottom_space - self.lt - self.ls) / 2).max(4);
+            let caption_font = compact_group_font(&labels, w / 3 - 2, 0);
+            let caption_h = dsn_line_height(caption_font);
+            let bottom_space = (top + hero - 8 - line).max(self.lt + caption_h);
+            let values_top = line + ((bottom_space - self.lt - caption_h) / 2).max(4);
             for i in 0..3 {
                 let left = x + w * i / 3;
                 let right = x + w * (i + 1) / 3;
@@ -245,7 +249,8 @@ impl Ui {
                 let v = value.get();
                 let font = metric_font(v, TITLE, BODY, ww - 4);
                 text(left, values_top, ww, dsn_line_height(font), v, font, CENTER, BOLD);
-                text(left, values_top + self.lt, ww, self.ls, labels[i as usize], SMALL, CENTER, 0);
+                let pad = i32::from(metalio_fonts_active());
+                text(left + pad, values_top + self.lt, ww - 2*pad, caption_h, labels[i as usize], caption_font, CENTER, 0);
             }
             let my = top + hero + gap;
             let mw = (w - gap) / 2;

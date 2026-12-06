@@ -189,16 +189,19 @@ impl Ui {
         dsn_line(x + 8, line_y, x + w - 8, line_y, 1, DARK);
         let values = [server.current_streak,server.month_active_days,server.books];
         let labels: [&[u8]; 3] = [b"Day Streak", b"Active Days", if server.standard{b"Finished"}else{b"Books"}];
+        // Keep all three captions at one size, based on the longest caption.
+        let cw = w / 3 - if metalio_fonts_active() { 2 } else { 6 };
+        let caption_font = compact_group_font(&labels, cw, 0);
+        let caption_h = dsn_line_height(caption_font);
         for i in 0..3 {
             let cx = x + (w * (2 * i + 1)) / 6;
             if i > 0 { dsn_line(x + w * i / 3, line_y + 5, x + w * i / 3, y + hero_h - 7, 1, DARK); }
-            let cw = w / 3 - 6;
             let value=metric(label!(n(values[i as usize])));
             let font = metric_font(value.get(), TITLE, BODY, cw);
             text(cx - cw / 2, line_y + 7, cw, dsn_line_height(font),
                 value.get(), font, CENTER, BOLD);
-            text(cx - cw / 2, line_y + 9 + self.lt, cw, self.ls,
-                labels[i as usize], SMALL, CENTER, 0);
+            text(cx - cw / 2, line_y + 9 + self.lt, cw, caption_h,
+                labels[i as usize], caption_font, CENTER, 0);
         }
         let mw = (w - gap) / 2;
         let mh = (metrics_h - gap) / 2;
