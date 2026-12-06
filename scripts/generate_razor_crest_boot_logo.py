@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate Razor-Crest's boot-only 1bpp helmet art from its PNG master.
+"""Generate Razor-Crest's boot/sleep 1bpp helmet art from its PNG master.
 
 The source PNG is grayscale-converted offline (including its blue accents).
 The reader's drawImage() accepts only one-bit pixels; dithered flash-resident
@@ -18,7 +18,13 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "src/images/HelmetSource.png"
 OUTPUT = ROOT / "src/images/RazorCrestBootLogo.h"
 PREVIEWS = ROOT / "src/images/helmet-previews"
-SIZES = (500, 460)
+PREVIEW_LAYOUTS = {
+    500: ("X3", 528, 792, 1.0),
+    460: ("X4Pro", 480, 800, 1.0),
+    200: ("MurphyM3", 240, 416, 1.0),
+    648: ("MetalioPlus", 684, 1216, 1.5),
+}
+SIZES = tuple(PREVIEW_LAYOUTS)
 
 
 def grayscale_helmet(source: Image.Image, size: int) -> Image.Image:
@@ -73,9 +79,9 @@ def eink_helmet(gray: Image.Image) -> Image.Image:
 
 def boot_screen_preview(e_ink: Image.Image, size: int) -> Image.Image:
     """Approximate the built-in boot layout for review on the desktop."""
-    width, height = (528, 792) if size == 500 else (480, 800)
+    _, width, height, scale = PREVIEW_LAYOUTS[size]
     canvas = Image.new("RGB", (width, height), "white")
-    top = 56 if size == 500 else 82
+    top = {500: 56, 460: 82}.get(size, max(8, (height - size - round(161 * scale)) // 2))
     canvas.paste(e_ink.convert("RGB"), ((width - size) // 2, top))
     draw = ImageDraw.Draw(canvas)
 
@@ -85,19 +91,20 @@ def boot_screen_preview(e_ink: Image.Image, size: int) -> Image.Image:
         bounds = draw.textbbox((0, 0), message, font=font)
         draw.text(((width - (bounds[2] - bounds[0])) // 2, y), message, fill="black", font=font)
 
-    draw_label("This Is the Way", top + size + 16, 25)
-    draw_label("RAZOR-CREST", top + size + 78, 17)
-    draw_label("Booting...", top + size + 110, 15)
+    draw_label("This Is the Way", top + size + round(16 * scale), round(25 * scale))
+    draw_label("RAZOR-CREST", top + size + round(78 * scale), round(17 * scale))
+    draw_label("Booting...", top + size + round(110 * scale), round(15 * scale))
     return canvas
 
 
 def sleep_screen_preview(e_ink: Image.Image, size: int, dark: bool) -> Image.Image:
     """Approximate both native built-in sleep screen modes for device review."""
-    width, height = (528, 792) if size == 500 else (480, 800)
+    _, width, height, scale = PREVIEW_LAYOUTS[size]
     canvas = Image.new("RGB", (width, height), "white")
-    tagline_height, brand_height, sleep_height = 25, 17, 15
-    block_height = size + 16 + tagline_height + 28 + brand_height + 6 + sleep_height
-    top = max(8, (height - block_height) // 2)
+    tagline_height, brand_height, sleep_height = (round(n * scale) for n in (25, 17, 15))
+    art_gap, brand_gap, sleep_gap = (round(n * scale) for n in (16, 28, 6))
+    block_height = size + art_gap + tagline_height + brand_gap + brand_height + sleep_gap + sleep_height
+    top = max(round(8 * scale), (height - block_height) // 2)
     canvas.paste(e_ink.convert("RGB"), ((width - size) // 2, top))
     draw = ImageDraw.Draw(canvas)
     font_path = Path("C:/Windows/Fonts/arialbd.ttf")
@@ -107,11 +114,11 @@ def sleep_screen_preview(e_ink: Image.Image, size: int, dark: bool) -> Image.Ima
         bounds = draw.textbbox((0, 0), message, font=font)
         draw.text(((width - (bounds[2] - bounds[0])) // 2, y), message, fill="black", font=font)
 
-    tagline_y = top + size + 16
+    tagline_y = top + size + art_gap
     draw_label("This Is the Way", tagline_y, tagline_height)
-    brand_y = tagline_y + tagline_height + 28
+    brand_y = tagline_y + tagline_height + brand_gap
     draw_label("RAZOR-CREST", brand_y, brand_height)
-    draw_label("Sleeping...", brand_y + brand_height + 6, sleep_height)
+    draw_label("Sleeping...", brand_y + brand_height + sleep_gap, sleep_height)
     return ImageOps.invert(canvas) if dark else canvas
 
 
@@ -134,13 +141,14 @@ def build_assets() -> tuple[str, dict[str, bytes]]:
         # The framebuffer is monochrome. Keep high-contrast outlines solid and
         # represent metallic gradients with a repeatable ordered halftone.
         e_ink = eink_helmet(gray)
+        device = PREVIEW_LAYOUTS[size][0]
         for filename, img in (
             (f"Helmet-Grayscale-{size}.png", gray),
             (f"Helmet-Eink-{size}.png", e_ink),
-            ("Boot-Preview-X3.png" if size == 500 else "Boot-Preview-X4Pro.png", boot_screen_preview(e_ink, size)),
-            ("Sleep-Preview-X3-Light.png" if size == 500 else "Sleep-Preview-X4Pro-Light.png",
+            (f"Boot-Preview-{device}.png", boot_screen_preview(e_ink, size)),
+            (f"Sleep-Preview-{device}-Light.png",
              sleep_screen_preview(e_ink, size, False)),
-            ("Sleep-Preview-X3-Dark.png" if size == 500 else "Sleep-Preview-X4Pro-Dark.png",
+            (f"Sleep-Preview-{device}-Dark.png",
              sleep_screen_preview(e_ink, size, True)),
         ):
             data = BytesIO()
@@ -173,14 +181,14 @@ def main() -> int:
         if not (correct_header and correct_images):
             print("Razor-Crest helmet assets are out of date; rerun the generator")
             return 1
-        print("Verified grayscale previews and 500/460px boot bitmaps")
+        print("Verified grayscale previews and 200/460/500/648px boot/sleep bitmaps")
         return 0
 
     PREVIEWS.mkdir(parents=True, exist_ok=True)
     OUTPUT.write_text(expected_header, encoding="utf-8", newline="\n")
     for name, content in expected_images.items():
         (PREVIEWS / name).write_bytes(content)
-    print("Generated 500/460px grayscale previews and flash-resident 1bpp boot bitmaps")
+    print("Generated 200/460/500/648px grayscale previews and flash-resident 1bpp boot bitmaps")
     return 0
 
 

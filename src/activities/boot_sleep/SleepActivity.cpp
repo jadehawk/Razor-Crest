@@ -954,17 +954,22 @@ void SleepActivity::renderDefaultSleepScreen() const {
     renderer.displayBuffer(kSleepClean);
     return;
   }
-  const auto logo = selectRazorCrestLogoImage(pageWidth, pageHeight);
+  // Native artwork must not be resampled by the logical UI scaler.
+  const GfxRenderer::PhysicalScope physical(renderer);
+  const auto physicalWidth = renderer.getScreenWidth();
+  const auto physicalHeight = renderer.getScreenHeight();
+  const auto logo = selectRazorCrestLogoImage(physicalWidth, physicalHeight);
   const int taglineHeight = renderer.getLineHeight(UI_12_FONT_ID);
   const int brandHeight = renderer.getLineHeight(UI_10_FONT_ID);
   const int sleepHeight = renderer.getLineHeight(SMALL_FONT_ID);
-  constexpr int artGap = 16;
-  constexpr int brandGap = 28;
-  constexpr int sleepGap = 6;
+  const float scale = renderer.uiScale();
+  const int artGap = std::lround(16 * scale);
+  const int brandGap = std::lround(28 * scale);
+  const int sleepGap = std::lround(6 * scale);
   const int blockHeight = logo.size + artGap + taglineHeight + brandGap + brandHeight + sleepGap + sleepHeight;
-  const int top = std::max(8, (pageHeight - blockHeight) / 2);
+  const int top = std::max(static_cast<int>(std::lround(8 * scale)), (physicalHeight - blockHeight) / 2);
 
-  renderer.drawImage(logo.pixels, (pageWidth - logo.size) / 2, top, logo.size, logo.size);
+  renderer.drawImage(logo.pixels, (physicalWidth - logo.size) / 2, top, logo.size, logo.size);
   const int taglineY = top + logo.size + artGap;
   renderer.drawCenteredText(UI_12_FONT_ID, taglineY, "This Is the Way", true, EpdFontFamily::BOLD);
   const int brandY = taglineY + taglineHeight + brandGap;

@@ -83,6 +83,15 @@ add_subdirectory(home_button)
 add_subdirectory(button_press_navigation)
 add_subdirectory(wakeup_classify)
 add_subdirectory(sleep_screen_source)
+
+# Verify asset selection with and without the dedicated high-resolution logo.
+foreach(target RazorCrestLogoTest RazorCrestLogoPlusTest)
+  add_executable(${target} RazorCrestLogoTest.cpp)
+  target_include_directories(${target} PRIVATE ${REPO_ROOT}/src)
+  target_link_libraries(${target} PRIVATE crosspoint_test_common)
+  add_test(NAME ${target} COMMAND ${target})
+endforeach()
+target_compile_definitions(RazorCrestLogoPlusTest PRIVATE FREEINK_DEVICE_METALIO_EINK4_PLUS=1)
 add_subdirectory(ota_version)
 
 add_subdirectory(inflate_stream)
