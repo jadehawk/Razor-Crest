@@ -16,12 +16,25 @@ DEVICE_LABELS = {
     "eego-a4": "EEGO A4",
     "picco": "BOOX Picco",
 }
-GROUPS = ("Features", "Fixes", "Performance", "Other changes")
+COMMIT_GROUPS = {
+    "feat": "✨ New Features",
+    "fix": "🐛 Bug Fixes",
+    "bugfix": "🐛 Bug Fixes",
+    "perf": "⚡ Performance Improvements",
+    "refactor": "🔧 Code Improvements",
+    "docs": "📚 Documentation",
+    "build": "🏗️ Build & Infrastructure",
+    "ci": "🏗️ Build & Infrastructure",
+    "test": "🧪 Testing",
+    "chore": "🛠️ Maintenance",
+}
+GROUPS = (*dict.fromkeys(COMMIT_GROUPS.values()), "Other Changes")
 MAX_ENTRIES = 60
+STABLE_VERSION = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)-r([1-9][0-9]*)")
 
 
 def git(*args):
-    result = subprocess.run(["git", *args], text=True, capture_output=True, check=True)
+    result = subprocess.run(["git", *args], encoding="utf-8", capture_output=True, check=True)
     return result.stdout.strip()
 
 
@@ -34,15 +47,18 @@ def ancestor(ref, source):
 
 
 def previous_stable(version, source):
-    match = re.fullmatch(r"(.+)-r([1-9][0-9]*)", version)
+    match = STABLE_VERSION.fullmatch(version)
     if not match:
         return ""
-    base, revision = match.groups()
+    current = tuple(map(int, match.groups()))
     candidates = []
-    for tag in git("tag", "--list", f"razor-crest-v{base}-r*").splitlines():
-        found = re.fullmatch(rf"razor-crest-v{re.escape(base)}-r([1-9][0-9]*)", tag)
-        if found and int(found.group(1)) < int(revision):
-            candidates.append((int(found.group(1)), tag))
+    for tag in git("tag", "--list", "razor-crest-v*").splitlines():
+        found = STABLE_VERSION.fullmatch(tag.removeprefix("razor-crest-v"))
+        if not found or not tag.startswith("razor-crest-v"):
+            continue
+        candidate = tuple(map(int, found.groups()))
+        if candidate < current:
+            candidates.append((candidate, tag))
     for _, tag in sorted(candidates, reverse=True):
         if ancestor(tag, source):
             return tag
@@ -51,7 +67,7 @@ def previous_stable(version, source):
 
 def changes(previous, source, repo, max_entries=MAX_ENTRIES):
     if not previous or not ancestor(previous, source):
-        return "First available release in this series; no prior comparable source revision."
+        return "No prior comparable release source revision is available."
     rows = git("log", "--no-merges", "--format=%h%x09%s",
                f"{previous}..{source}").splitlines()
     if not rows:
@@ -62,19 +78,13 @@ def changes(previous, source, repo, max_entries=MAX_ENTRIES):
         if not sep:
             continue
         subject = subject.replace("|", "/").replace("`", "'").strip()
-        if re.match(r"(?i)^feat(?:\([^)]*\))?:", subject):
-            group = "Features"
-        elif re.match(r"(?i)^(fix|bugfix)(?:\([^)]*\))?:", subject):
-            group = "Fixes"
-        elif re.match(r"(?i)^perf(?:\([^)]*\))?:", subject):
-            group = "Performance"
-        else:
-            group = "Other changes"
+        prefix = re.match(r"^([a-z]+)(?:\([^)]*\))?!?:", subject, re.IGNORECASE)
+        group = COMMIT_GROUPS.get(prefix.group(1).lower() if prefix else "", "Other Changes")
         groups[group].append(f"- {subject} ([{sha}](https://github.com/{repo}/commit/{sha}))")
-    lines = []
+    lines = [f"Comparison baseline: `{previous}` — {len(rows)} non-merge commits.", ""]
     count = 0
     for group in GROUPS:
-        selected = groups[group][:max(0, max_entries - count)]
+        selected = groups[group] if max_entries is None else groups[group][:max(0, max_entries - count)]
         if selected:
             lines += [f"**{group}**", "", *selected, ""]
             count += len(selected)
@@ -124,7 +134,7 @@ def build_notes(channel, version, tag, source, repo, base, firmware_files,
               "",
               "### Changes since " + ("previous Stable" if channel == "stable" else "previous Nightly"),
               "",
-              changes(previous, source, repo),
+              changes(previous, source, repo, max_entries=None if channel == "stable" else MAX_ENTRIES),
               "",
               "SHA256SUMS.txt contains checksums for the firmware assets. "
               + ("release-manifest.json documents the Stable release."
