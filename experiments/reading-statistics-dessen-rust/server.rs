@@ -123,7 +123,7 @@ impl ServerOverall {
     #[inline(never)]
     fn stale(&self, now: u32) -> bool {
         !self.available || (now >= 946_684_800 &&
-            (self.last_synced < 946_684_800 || now.saturating_sub(self.last_synced) >= 86_400))
+            (self.last_synced < 946_684_800 || now.saturating_sub(self.last_synced) >= 43_200))
     }
     #[inline(never)]
     fn load_cached(&mut self, pairing:&Pairing, response: &mut [u8]) {
@@ -213,7 +213,7 @@ impl ServerOverall {
     }
 
     #[inline(never)]
-    fn accept_overview(&mut self, payload: &mut [u8], size: usize) -> bool {
+    fn accept_overview(&mut self, pairing:&Pairing, payload: &mut [u8], size: usize) -> bool {
         self.attempted = true;
         // Both the standalone overview and the batch receipt contain the
         // same fixed overview fields. Retain a good cache on invalid input.
@@ -223,8 +223,11 @@ impl ServerOverall {
         if !self.available { self.available = previous; return refresh_stage(b"overview invalid"); }
         let now = dsn_time();
         if now >= 946_684_800 { self.last_synced = now; }
-        let _=refresh_stage(if self.save_cache(payload){b"overview cached"}else{b"overview cache write failed"});
-        true
+        // Credential migration must precede the cache write (host invalidation).
+        bind_legacy_reader_token(&pairing.access_token);
+        let saved=self.save_cache(payload);
+        let _=refresh_stage(if saved{b"overview cached"}else{b"overview cache write failed"});
+        saved
     }
 
     #[inline(never)]
@@ -258,7 +261,7 @@ impl ServerOverall {
         let calendar_ok=calendar_record_ok(second,scratch);
         scratch.copy_within(first.start..first.end,0);
         if calendar_ok{scratch.copy_within(second.start..second.end,HOME_REC_BYTES);}
-        let ok=self.accept_overview(&mut home.rec,first.code as usize);
+        let ok=self.accept_overview(pairing,&mut home.rec,first.code as usize);
         if !ok && !pairing.rejected.get(){return self.fetch_separately(pairing,&mut home.cover,progress);}
         if ok && calendar_ok{self.store_calendar(pairing,&mut home.cover);}
         if ok && second.code==BATCH_NO_SPACE{self.fetch_calendar(pairing,&mut home.cover);}
@@ -276,7 +279,7 @@ impl ServerOverall {
         self.attempts = self.attempts.saturating_add(1);
         if pairing.phase != PairPhase::Paired { return false; }
         if let Ok(n) = pairing.authorized(OVERVIEW_HEAD, response, Some(progress)) {
-            let ok=self.accept_overview(response,n);
+            let ok=self.accept_overview(pairing,response,n);
             // Calendar is refreshed once by the caller.
             return ok;
         }

@@ -495,7 +495,7 @@ fn upload_history(pairing:&Pairing,server:&mut ServerOverall,home:&mut Home,
                     if !commit_history_transfer(&cursor){return HISTORY_IO;}
                 }else if !candidate.save(){return HISTORY_ERROR;}
                 cursor=candidate;
-                *refreshed=Some(server.accept_overview(receipt,size));
+                *refreshed=Some(server.accept_overview(pairing,receipt,size));
                 if *refreshed==Some(true) && calendar_ok{server.store_calendar(pairing,&mut home.cover);}
                 *calendar_attempted=attempted;
             }else{
@@ -505,7 +505,7 @@ fn upload_history(pairing:&Pairing,server:&mut ServerOverall,home:&mut Home,
                     if !commit_history_transfer(&cursor){return HISTORY_IO;}
                 }else if !candidate.save(){return HISTORY_ERROR;}
                 cursor=candidate;
-                *refreshed=Some(server.accept_overview(body,size));
+                *refreshed=Some(server.accept_overview(pairing,body,size));
             }
         } else if count!=0 {return HISTORY_ERROR;}
         if final_request{

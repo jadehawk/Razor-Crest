@@ -22,7 +22,7 @@ def main(host, app):
         cache=directory/"server-overview.json"
         preference=directory/"stats-settings"
         now=int(time.time())
-        stale=overview(3600,now-86401)
+        stale=overview(3600,now-43230)
         network=root/"network"
         fixture(network,"overview",overview(7200,now))
         fixture(network,"login-code",dict(user_code=PAIR_CODE,expires_in=86400))
@@ -79,6 +79,20 @@ def main(host, app):
         assert json.loads(cache.read_text())["month_seconds"]==7200
         assert json.loads(cache.read_text())["fetched_at"]>=now
         fresh=cache.read_bytes()
+        # Firmware invalidates the overview whenever the credential is written.
+        # Legacy migration must precede caching; a bound credential must never
+        # be rewritten by a refresh, even when its contents would be identical.
+        assert json.loads(token.read_text()).get("reader")
+        assert token.stat().st_mtime_ns <= cache.stat().st_mtime_ns
+        os.utime(token, (now-1000, now-1000))
+        bound=token.stat().st_mtime_ns
+        for age, should_fetch in ((43140,False),(43230,True),(0,False)):
+            cache.write_text(json.dumps(overview(7200,int(time.time())-age)))
+            trace=run(host,app,root,network,keys=b"b",installed=True)
+            assert ("Refreshing server statistics..." in trace)==should_fetch
+            assert token.stat().st_mtime_ns==bound, "Refresh rewrote the bound credential"
+            assert cache.exists()
+        cache.write_bytes(fresh)
         preference.write_bytes(b"\0")
         fixture(network,"overview",overview(9999,now))
         enabled=run(host,app,root,network,keys=b"uccdd",installed=True)

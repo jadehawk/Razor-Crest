@@ -87,7 +87,7 @@ impl Ui {
     }
 
     // Sync icon stays hidden after a fresh successful sync until the user
-    // touches This Month, or the last success ages beyond 24 hours.
+    // touches This Month, or the last success ages beyond 12 hours.
     fn overall_refresh_bounds(&self) -> (i32, i32, i32, i32) {
         let top = 13 + self.ls + self.lt;
         (self.w - G - 42, top + 1, 38, 34)

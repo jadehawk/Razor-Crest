@@ -21,6 +21,21 @@ fn save_reader_token(token:&[u8])->bool{
     w.quoted(b"reader",&id[..64]);w.raw(b"}\n");
     match w.finish(){Some(n)=>dsn_fs_write(TOKEN_PATH,&file[..n])==0,None=>false}
 }
+// A successful legacy-account refresh may bind an old token to this reader.
+// Never rewrite an already bound token: the host invalidates account caches
+// on every credential write, even if the bytes are unchanged.
+#[inline(never)]
+fn bind_legacy_reader_token(token:&[u8]){
+    let mut file=[0u8;192];
+    let n=dsn_fs_read(TOKEN_PATH,&mut file);
+    if n>0 && n as usize<=file.len(){
+        let raw=&file[..n as usize];
+        if json_string(raw,b"token").or_else(||json_string(raw,b"access_token"))==Some(token)
+            && json_string(raw,b"reader").is_none(){
+            let _=save_reader_token(token);
+        }
+    }
+}
 const CODE_HEAD: &[u8] = b"POST https://sync.techy-notes.com/api/device/code\nContent-Type: application/json\n";
 const TOKEN_HEAD: &[u8] = b"POST https://sync.techy-notes.com/api/device/token\nContent-Type: application/json\n";
 const LOGIN_HEAD: &[u8] = b"POST https://sync.techy-notes.com/api/device/login-code\nAuthorization: Bearer ";

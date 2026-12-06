@@ -806,7 +806,6 @@ pub extern "C" fn main() -> i32 {
             carousel.select(carousel.selected,&mut home.rec);
             carousel_record=true;
             if !refreshed && history_message.is_empty(){history_message=b"Server refresh failed. Retry.";}
-            if refreshed && !pairing.standard(){let _=save_reader_token(&pairing.access_token);}
             // Network handoff discards the host reading-history provider. Rebuild on demand before calendar/books.
             book_filter.ready=false;
             if show_server_after_refresh {

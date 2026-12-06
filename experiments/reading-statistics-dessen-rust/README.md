@@ -57,7 +57,7 @@ Pairing-code generation and enabling Auto Sync require a Wi-Fi notice and
 confirmation. A newly paired reader fetches its initial account statistics once,
 regardless of the Auto Sync preference. Automatic refresh checks at launch and
 when Auto Sync is enabled; it runs only if the cache is missing or at least
-24 hours old. Navigation never refreshes it. Without a reliable clock, existing
+12 hours old. Navigation never refreshes it. Without a reliable clock, existing
 cached totals are retained. Disconnect works offline.
 Touch gestures use the
 same coordinate and event contract on both firmwares. The app opts into the
