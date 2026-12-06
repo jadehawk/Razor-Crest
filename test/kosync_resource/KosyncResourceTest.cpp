@@ -26,6 +26,7 @@ int main(){
  const std::string path="/api/v1/stats/overview?tz=0";
  assert(KOReaderSyncClient::readResource(path,sink)==200);
  assert(fake::headers==nativeHeaders && fake::redirects==0);
+ assert(fake::headerTimeout==15000 && fake::timeout==60000);
  assert(fake::url=="https://sync.example/kosync"+path && fake::method=="GET");
  assert(received=="{}");
  account.setServerUrl("http://192.168.1.2:8080");

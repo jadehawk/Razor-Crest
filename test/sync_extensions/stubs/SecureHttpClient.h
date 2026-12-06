@@ -12,6 +12,7 @@ class SecureHttpClient {
  public:
   void setInsecure() {}
   void setTimeout(uint32_t) {}
+  void setHeaderTimeout(uint32_t) {}
   bool begin(const std::string& url) {
     url_ = url;
     return true;

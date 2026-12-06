@@ -73,10 +73,9 @@ int KOReaderSyncClient::readResource(const std::string& path,
   freeink::SecureHttpClient http;
   if (!beginSyncRequest(http, KOREADER_STORE.getBaseUrl() + path)) return 0;
   http.setFollowRedirects(0);
-  const auto started = millis();
-  const int status = http.GET(onData, [&] {
-    return (shouldAbort && shouldAbort()) || millis() - started >= 60000;
-  });
+  http.setTimeout(60000);
+  http.setHeaderTimeout(15000);
+  const int status = http.GET(onData, shouldAbort);
   return status > 0 && http.responseComplete() ? status : 0;
 }
 

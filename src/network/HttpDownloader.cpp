@@ -238,8 +238,9 @@ int HttpDownloader::request(const char* method, const std::string& url, const st
   }
   http.setFollowRedirects(0);  // destination grants never authorize a redirect
   const auto started = millis();
-  const int status = http.sendRequest(method, body, bodySize, onData, [cancelFlag, started] {
-    return (cancelFlag && cancelFlag->load(std::memory_order_relaxed)) || millis() - started >= 60000;
+  http.setHeaderTimeout(15000);
+  const int status = http.sendRequest(method, body, bodySize, onData, [cancelFlag] {
+    return cancelFlag && cancelFlag->load(std::memory_order_relaxed);
   });
   if (status <= 0 || !http.responseComplete()) {
     LOG_ERR("HTTP", "App request failed: method=%s body=%zu result=%d http_status=%d complete=%d "

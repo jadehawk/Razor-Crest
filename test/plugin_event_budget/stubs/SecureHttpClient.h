@@ -31,6 +31,7 @@ class SecureHttpClient {
   void setFollowRedirects(int) {}
   void setProgressCallback(const std::function<bool(size_t,size_t)>&) {}
   void setTimeout(uint32_t) {}
+  void setHeaderTimeout(uint32_t) {}
   bool begin(const std::string& value) {
     url = value;
     fakeNow += beginDelayMs;
