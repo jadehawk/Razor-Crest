@@ -24,6 +24,25 @@ def build_cache_request(requested, memory_fingerprint, component_options):
     return requested.strip() + memory_fingerprint + components
 
 
+# Publish the cache key only after the hybrid build has copied its IDF libraries.
+# A framework reinstall can remove any marker written before that point.
+SDK_COPY_ANCHOR = '        print("*** Copied compiled %s IDF libraries to Arduino framework ***" % idf_variant)\n'
+SDK_COPY_HOOK = (
+    '        crosspoint_request = env.get("CROSSPOINT_SDK_CACHE_REQUEST", "")\n'
+    '        if crosspoint_request:\n'
+    '            request_path = Path(arduino_libs) / chip_variant / "sdkconfig.crosspoint"\n'
+    '            request_path.write_text(crosspoint_request + "\\n", encoding="utf-8")\n'
+)
+
+
+def patch_sdk_copy(source):
+    if SDK_COPY_ANCHOR + SDK_COPY_HOOK in source:
+        return source
+    if source.count(SDK_COPY_ANCHOR) != 1:
+        raise RuntimeError("Unsupported pioarduino SDK copy hook")
+    return source.replace(SDK_COPY_ANCHOR, SDK_COPY_ANCHOR + SDK_COPY_HOOK, 1)
+
+
 if "--self-test" in sys.argv:
     assert cache_matches("CONFIG_A=y\nCONFIG_B=n", "CONFIG_A=y\nCONFIG_B=n")
     assert not cache_matches("CONFIG_A=y", "CONFIG_A=y\nCONFIG_B=n")
@@ -35,6 +54,26 @@ if "--self-test" in sys.argv:
     assert removing("\n  a/b\n") == removing("a/b")
     assert removing("a/b") != removing("a/b\nc/d")
     assert removing("a/b\nc/d") != removing("a/b c/d")
+
+    # The callback runs after the framework directory exists, before the child build.
+    import tempfile
+    import textwrap
+
+    fixture = SDK_COPY_ANCHOR + '        child_rc = env.Execute(child_run_cmd)\n'
+    patched = patch_sdk_copy(fixture)
+    assert patch_sdk_copy(patched) == patched
+    assert patched.index(SDK_COPY_HOOK) < patched.index("child_rc")
+    with tempfile.TemporaryDirectory() as tmp:
+        chip = Path(tmp) / "esp32c61"
+        chip.mkdir()
+        request_path = chip / "sdkconfig.crosspoint"
+        scope = {"env": {}, "Path": Path, "arduino_libs": tmp, "chip_variant": chip.name}
+        exec(textwrap.dedent(SDK_COPY_HOOK), scope)
+        assert not request_path.exists()
+        scope["env"]["CROSSPOINT_SDK_CACHE_REQUEST"] = removing("a/b")
+        exec(textwrap.dedent(SDK_COPY_HOOK), scope)
+        assert cache_matches(removing("a/b"), request_path.read_text(encoding="utf-8"))
+        assert not cache_matches(removing("c/d"), request_path.read_text(encoding="utf-8"))
     raise SystemExit(0)
 
 
@@ -76,6 +115,14 @@ cache_request = build_cache_request(
     memory_fingerprint,
     [(name, env.GetProjectOption(name, "")) for name in COMPONENT_OPTIONS],
 )
+if cache_request:
+    idf_builder = builder.with_name("espidf.py")
+    idf_source = idf_builder.read_text(encoding="utf-8")
+    patched = patch_sdk_copy(idf_source)
+    if patched != idf_source:
+        idf_builder.write_text(patched, encoding="utf-8")
+    env["CROSSPOINT_SDK_CACHE_REQUEST"] = cache_request
+
 framework_libs = Path(platform.get_package_dir("framework-arduinoespressif32-libs"))
 target_sdkconfig = framework_libs / chip_variant / "sdkconfig"
 original_sdkconfig = framework_libs / chip_variant / "sdkconfig.orig"
@@ -117,6 +164,7 @@ if rebuild and not board.get("build.esp-idf.sdkconfig_path", ""):
         resolved.unlink()
         print(f"Reset generated SDK configuration: {resolved.name}")
 
-# Skeleton-only targets install their framework directory during the core build.
-if request_file.parent.is_dir():
-    request_file.write_text(cache_request + "\n", encoding="utf-8")
+# Do not mark an interrupted or not-yet-built custom framework as reusable.
+# The IDF copy hook publishes the marker before launching the Arduino child build.
+if rebuild:
+    request_file.unlink(missing_ok=True)
