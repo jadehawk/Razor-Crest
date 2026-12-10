@@ -200,6 +200,8 @@ class GfxRenderer {
   // appears at the same point size as the surrounding UI text. Populated by the
   // app-level SD font setup when an SD family is loaded. See resolveTextFontId().
   std::map<int, int> fallbackFontMap_;
+  std::map<int, int> glyphFallbackIds_;  // see setGlyphFallbackFont
+  void relinkGlyphFallbacks();
   FontVariantProvider fontVariantProvider_;
 
   // If `text` contains a CJK codepoint that `fontId` cannot render and `fontId`
@@ -252,7 +254,14 @@ class GfxRenderer {
     fontMap.erase(fontId);
     sdCardFonts_.erase(fontId);
     directSdUiFontIds_.erase(fontId);
+    glyphFallbackIds_.erase(fontId);
+    relinkGlyphFallbacks();
   }
+  // fontId draws the glyphs it lacks from fallbackFontId, one glyph at a time.
+  // Held by id: the link is remade whenever either font is inserted or removed,
+  // so an SD font that is unloaded and reloaded never leaves a dangling pointer.
+  // Removing fontId itself drops its registration; register again after reinserting it.
+  void setGlyphFallbackFont(int fontId, int fallbackFontId);
   void setFontCacheManager(FontCacheManager* m) { fontCacheManager_ = m; }
   FontCacheManager* getFontCacheManager() const { return fontCacheManager_; }
   // Batch-prewarm CJK fallback glyphs for a screenful of static strings in ONE
@@ -301,6 +310,9 @@ class GfxRenderer {
                ? fontVariantProvider_.resolveFamily(fontVariantProvider_.ctx, family, scale)
                : 0;
   }
+  // The smaller reader font that small caps draw their lowercase letters from, or 0
+  // when there is none and they are scaled down from the full-size capitals.
+  int smallCapsFontId(int fontId) const;
   // True when fontId is registered, loading it through the variant provider if needed.
   bool ensureFontLoaded(const int fontId) const {
     if (fontMap.count(fontId) != 0) return true;
@@ -525,7 +537,8 @@ class GfxRenderer {
                 EpdFontFamily::Style style = EpdFontFamily::REGULAR,
                 BidiUtils::BidiBaseDir baseDir = BidiUtils::BidiBaseDir::AUTO, int8_t tracking = 0) const;
   // Draws one glyph at scale256/256 of its size with its baseline at baselineY (drop caps).
-  // Outlines are bilinearly resampled from the font bitmap, so no larger font is loaded.
+  // Outlines are bilinearly resampled from the font bitmap, so no larger font is loaded,
+  // and drawn as gray levels so the gray passes anti-alias them.
   // Returns the scaled advance in pixels.
   int drawScaledCodepoint(int fontId, uint32_t cp, EpdFontFamily::Style style, int x, int baselineY,
                           int scale256) const;

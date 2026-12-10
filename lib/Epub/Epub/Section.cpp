@@ -82,8 +82,18 @@ namespace {
 // v71: Focus split offsets follow the visual run order for RTL words.
 // v72: Make ruby rendering closer to how Chromium renders ruby by default.
 // v73: TrueType vector fonts load and advance .notdef for missing glyphs.
-// v79: Combine Razor-Crest visibility and layout with upstream publisher fonts.
-constexpr uint8_t SECTION_FILE_VERSION = 79;
+// v74: TrueType advances defer rounding until pixel placement.
+// v75: Headings are not hyphenated.
+// v76: Indic text is measured as shaped glyphs (OpenType conjuncts, reph, positioned
+//      marks, in the book's language; reordered vowel signs for fonts without shaping
+//      data), and TextBlocks store each complex-script word's drawn form so page turns
+//      never shape.
+// v77: Book-embedded @font-face fonts (publisherFonts joins the header).
+// v78: text-transform changes the stored text.
+// v79: Keep closing punctuation attached after explicit hyphens and em dashes.
+// v80: Small caps measure with a smaller font size when one exists.
+// v81: Combine Razor-Crest visibility and upstream first-line small caps and text transform.
+constexpr uint8_t SECTION_FILE_VERSION = 81;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects

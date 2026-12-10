@@ -3,8 +3,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 class GfxRenderer;
+namespace PluginLocations {
+struct Entry;
+}
 
 // Firmware event hooks for SD plugins.
 //
@@ -82,6 +86,10 @@ struct Var {
 // SD reads); call at boot and whenever plugins may have changed (plugin list
 // opened, web-server session ended).
 void refreshSubscriptions();
+
+// Same, reusing a scan the caller already made (the plugin picker's discovery
+// pass) so the SD plugin roots are walked once per screen entry.
+void refreshSubscriptions(const std::vector<PluginLocations::Entry>& discovered);
 
 // True when at least one plugin subscribes to `e` (a few string compares).
 bool anySubscriber(Event e);

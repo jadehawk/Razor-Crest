@@ -90,6 +90,10 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 81
+
+Combines Razor-Crest visibility and publisher fonts with upstream text-transform, first-line small caps, and punctuation wrapping. CSS cache version 23 stores text-transform along with visibility, background, and font-family. Older caches rebuild without changing saved reading progress.
+
 ### Version 79
 
 Combines Razor-Crest layout and visibility flags with upstream embedded publisher fonts.

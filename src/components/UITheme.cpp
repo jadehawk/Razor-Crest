@@ -199,20 +199,17 @@ void UITheme::setTheme(CrossPointSettings::UI_THEME type) {
 }
 
 const ThemeMetrics& UITheme::getMetrics() const {
-  // hasTouch() can flip once touch init completes after static construction, so the
-  // cached copy is refreshed when the flag differs instead of copying the struct per call.
   const bool touch = gpio.hasTouch();
+  const bool hintsHidden = BaseTheme::buttonHintsHidden();
   int visibleTop = 0;
   if (touch && externalActive) {
-    // X4Pro's visible panel begins 9px below the framebuffer top. Reserve
-    // the oriented top inset for standard navigation headers, including Home.
     extern GfxRenderer renderer;
     int right = 0, bottom = 0, left = 0;
     renderer.getOrientedViewableTRBL(&visibleTop, &right, &bottom, &left);
   }
-  if (!metricsValid || touch != metricsForTouch || visibleTop != metricsVisibleTop) {
+  if (!metricsValid || hintsHidden != metricsForHiddenHints || visibleTop != metricsVisibleTop) {
     adjustedMetrics = *currentMetrics;
-    if (touch) {
+    if (hintsHidden) {
       adjustedMetrics.buttonHintsHeight = 0;
       // A custom Home header on touch boards must reach at least the same
       // bottom edge as standard headers (top inset + band); otherwise they sit
@@ -223,7 +220,7 @@ const ThemeMetrics& UITheme::getMetrics() const {
             std::max(adjustedMetrics.homeTopPadding, adjustedMetrics.topPadding + adjustedMetrics.headerHeight);
       }
     }
-    metricsForTouch = touch;
+    metricsForHiddenHints = hintsHidden;
     metricsVisibleTop = visibleTop;
     metricsValid = true;
   }

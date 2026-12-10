@@ -387,14 +387,15 @@ void readPluginMetadata(const std::string& path, PluginRef& ref, const bool clas
   JsonDocument doc;
   if (deserializeJson(doc, raw, DeserializationOption::Filter(filter)) != DeserializationError::Ok) return;
   if (doc["title"].is<const char*>()) ref.title = doc["title"].as<const char*>();
-  if (doc["version"].is<const char*>()) {
-    const char* version = doc["version"].as<const char*>();
-    if (version && *version) {
-      ref.version = version;
-      if (ref.version.front() != 'v' && ref.version.front() != 'V') ref.version.insert(ref.version.begin(), 'v');
-    }
-  }
   if (doc["description"].is<const char*>()) ref.description = doc["description"].as<const char*>();
+  if (ref.pickerValue.empty()) {
+    const char* version = doc["version"] | "";
+    const std::string_view value(version);
+    const auto numeric = value.starts_with('v') || value.starts_with('V') ? value.substr(1) : value;
+    uint32_t parts[3];
+    if (numeric.size() <= 32 && PluginLocations::parseVersion(std::string(numeric), parts))
+      ref.pickerValue = "v" + std::string(numeric);
+  }
   if (classifyDevice) {
     const char* browseUrl = doc["browse"]["url"] | "";
     const bool hasEvents = !doc["events"].as<JsonObjectConst>().isNull() && doc["events"].size() > 0;
@@ -418,8 +419,7 @@ bool catalogItemHasUpdate(const std::string& id, const std::string& version) {
 }
 }  // namespace
 
-std::vector<PluginRef> discoverPlugins() {
-  const auto entries = PluginLocations::scanPlugins();
+std::vector<PluginRef> discoverPlugins(const std::vector<PluginLocations::Entry>& entries) {
   std::vector<PluginRef> plugins;
   plugins.reserve(entries.size());
   for (const auto& e : entries) {
@@ -439,6 +439,14 @@ std::vector<PluginRef> discoverPlugins() {
     // manifest.json first, then device.json overrides (on-device authority).
     if (e.hasManifest) readPluginMetadata(e.dir + "/manifest.json", ref);
     if (e.hasDevice) readPluginMetadata(ref.manifestPath, ref, true);
+    // Reserve the chevron for device-launchable catalogs, not README-only rows.
+    bool launchable = ref.deviceKind == PluginLocations::DeviceKind::Catalog;
+#if CROSSPOINT_DESSEN_APPS
+    launchable = launchable || !ref.appPath.empty();
+#endif
+    if (launchable) {
+      ref.pickerValue += ref.pickerValue.empty() ? ">" : " >";
+    }
     plugins.push_back(std::move(ref));
   }
   std::sort(plugins.begin(), plugins.end(), [](const PluginRef& lhs, const PluginRef& rhs) {
@@ -1157,14 +1165,15 @@ void PluginCatalogActivity::confirmUninstallInstalledExtension(const int pickerI
 
 void PluginCatalogActivity::enterPluginPicker() {
   Storage.remove(BROWSE_TMP_PATH);
-  installedPlugins = discoverPlugins();
+  const auto entries = PluginLocations::scanPlugins();
+  installedPlugins = discoverPlugins(entries);
   discoverInstalledExtensions();
   pluginHubAvailable = PluginHubInstallActivity::isAvailable();
   showPluginHubInstallRow = !pluginHubAvailable && !SETTINGS.pluginHubPromptHidden;
   // Discovery just re-read the plugin folders; keep the event subscription
   // table in step so a plugin installed since boot starts receiving events
   // (and a removed one stops) without a restart.
-  pluginevents::refreshSubscriptions();
+  pluginevents::refreshSubscriptions(entries);
   // Disclose which device events each plugin receives (and so what reading
   // activity it can send off the device). Events precede the optional summary.
   static constexpr StrId EVENT_LABELS[] = {StrId::STR_EVENT_BOOK_OPEN,       StrId::STR_EVENT_BOOK_CLOSE,
@@ -5728,7 +5737,7 @@ void PluginCatalogActivity::rebuildRowItems() {
     const auto addPluginRow = [&](const PluginRef& plugin) {
       // Keep Plugin Hub pinned above the Plugins divider.
       const char* subtitle = plugin.description.empty() ? nullptr : plugin.description.c_str();
-      const char* version = plugin.version.empty() ? nullptr : plugin.version.c_str();
+      const char* version = plugin.pickerValue.empty() ? nullptr : plugin.pickerValue.c_str();
 #if CROSSPOINT_DESSEN_APPS
       // An on-device app is launchable whatever else the plugin ships, so it
       // is never labelled web-only.
@@ -5740,13 +5749,13 @@ void PluginCatalogActivity::rebuildRowItems() {
       switch (plugin.deviceKind) {
         case PluginLocations::DeviceKind::None:
           addRow(plugin.title.c_str(), subtitle ? subtitle : tr(STR_PLUGIN_WEB_ONLY),
-                 version ? version : (plugin.readmePath.empty() ? nullptr : ">"));
+                 version);
           break;
         case PluginLocations::DeviceKind::Catalog:
           addRow(plugin.title.c_str(), subtitle, version ? version : ">");
           break;
         case PluginLocations::DeviceKind::Background:
-          addRow(plugin.title.c_str(), subtitle, version ? version : (plugin.readmePath.empty() ? nullptr : ">"));
+          addRow(plugin.title.c_str(), subtitle, version);
           break;
       }
     };

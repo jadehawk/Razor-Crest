@@ -217,9 +217,11 @@ void BaseTheme::drawHintLabel(const GfxRenderer& renderer, const int fontId, con
     renderer.drawText(textFont, x + (boxWidth - shortenedWidth) / 2, textY, shortened.c_str());
 }
 
+bool BaseTheme::buttonHintsHidden() { return gpio.hasTouch() || !BoardConfig::hasHorizontalKeys(); }
+
 void BaseTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                                 const char* btn4) const {
-  if (gpio.hasTouch()) {
+  if (buttonHintsHidden()) {
     return;
   }
 
