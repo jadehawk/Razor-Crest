@@ -772,6 +772,11 @@ void setupDisplayAndFonts(bool seamless = false) {
 #endif
 
   display.begin(seamless);
+  {
+    uint8_t levels[4];
+    display.imageGrayLevels(levels);
+    setPanelGrayLevels(levels);
+  }
   renderer.begin();
   activityManager.begin();
   LOG_DBG("MAIN", "Display initialized");
@@ -920,10 +925,11 @@ void setup() {
   // boot — but defer the sleep-or-boot decision until SETTINGS is loaded below:
   // click-to-wake is a setting, and an X4 battery power-off cuts all power, so
   // only SD state survives to the next boot.
+  constexpr unsigned long WAKE_HOLD_MS = PowerButtonInput::LONG_PRESS_MS;
   // The Metalio boots after the button is released, so it skips the check.
   const bool wakeHoldVerified = resumedTimerPower == HalGPIO::PowerWakeRequest::Verified ||
                                 wakeupReason != HalGPIO::WakeupReason::PowerButton || BoardConfig::isMetalioEInk4() ||
-                                BoardConfig::isMetalioEInk4Plus() || gpio.verifyPowerButtonWakeup();
+                                BoardConfig::isMetalioEInk4Plus() || gpio.verifyPowerButtonWakeup(WAKE_HOLD_MS);
   // EEGO A4: a power-button wake needs the button held until 400 ms after boot
   // unless a click is set to wake. Sampled here, at the deadline; the decision
   // waits for SETTINGS like the one above. A released button ends the wait.
@@ -1052,7 +1058,7 @@ void setup() {
     }
     case HalGPIO::WakeupReason::PowerButton:
       // With Short Power Button Press = Sleep, a single click wakes on any
-      // device; otherwise the button must still be held (ghost-wake debounce).
+      // device; otherwise the button must remain held for a long press.
       // Picco: plugging in USB pulses the wake line; power on, as stock does.
       if (!wakeHoldVerified && SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::SLEEP &&
           !(FREEINK_DEVICE_PICCO && gpio.isUsbConnected())) {
@@ -1640,13 +1646,14 @@ void loop() {
     if (millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS && !pageturner::holdsCpu.load()) {
       // If we've been inactive for a while, increase the delay to save power
       powerManager.setPowerSaving(true);  // Lower CPU frequency after extended inactivity
-      // Sleep in short slices and wake the poll as soon as a button contact closes.
+      // Sleep in short slices and wake the poll as soon as a button contact closes
+      // or the touch controller reports a contact.
       // InputManager commits a press only when two consecutive polls agree, so a
       // press shorter than one 50 ms sleep could land in a single sample and be lost.
       const unsigned long idleStart = millis();
       while (millis() - idleStart < 50) {
         delay(10);
-        if (gpio.rawInputActive()) break;
+        if (gpio.rawInputActive() || gpio.consumeTouchEdge()) break;
       }
     } else {
       // Short delay to prevent tight loop while still being responsive

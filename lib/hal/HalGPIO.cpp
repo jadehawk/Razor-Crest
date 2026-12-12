@@ -14,6 +14,8 @@
 #include "PaperMonoTimer.h"
 #endif
 
+#include <atomic>
+
 #if FREEINK_DEVICE_LILYGO
 #include <BoardT5S3.h>
 #endif
@@ -92,6 +94,27 @@ HalGPIO::DeviceType detectDeviceTypeWithFingerprint() {
 
 }  // namespace
 
+// Touch controllers whose INT pulses while a report is pending: GT911 (unless the
+// INT-wake build owns the pin as a level wake source) and the Picco TMA525C.
+#define CROSSPOINT_TOUCH_EDGE_LATCH ((FREEINK_TOUCH_GT911 && !FREEINK_GT911_INT_WAKE) || FREEINK_TOUCH_TMA525C)
+
+#if CROSSPOINT_TOUCH_EDGE_LATCH
+namespace {
+// Set by the ISR, cleared by consumeTouchEdge() in one atomic exchange so an
+// edge arriving between the read and the clear is never lost.
+std::atomic<bool> s_touchEdge{false};
+void IRAM_ATTR onTouchEdge() { s_touchEdge.store(true, std::memory_order_relaxed); }
+}  // namespace
+#endif
+
+bool HalGPIO::consumeTouchEdge() {
+#if CROSSPOINT_TOUCH_EDGE_LATCH
+  return s_touchEdge.exchange(false, std::memory_order_relaxed);
+#else
+  return false;
+#endif
+}
+
 void HalGPIO::begin() {
 #if FREEINK_MCU_C3
   _deviceType = detectDeviceTypeWithFingerprint();
@@ -121,6 +144,23 @@ void HalGPIO::begin() {
   inputMgr.begin();
 #if FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_METALIO_EINK4_PLUS
   if (!inputMgr.beginBufferedTouch()) LOG_ERR("GPIO", "Touch sampler unavailable; using main-loop polling");
+#endif
+#if CROSSPOINT_TOUCH_EDGE_LATCH
+  // Latch the touch INT edge so the idle loop can end its sleep slice on a
+  // touch (consumeTouchEdge), as it does on a button.
+  {
+    const auto controller = BoardConfig::ACTIVE.touch.controller;
+    bool latch = false;
+#if FREEINK_TOUCH_GT911 && !FREEINK_GT911_INT_WAKE
+    latch |= controller == BoardConfig::TouchController::Gt911;
+#endif
+#if FREEINK_TOUCH_TMA525C
+    latch |= controller == BoardConfig::TouchController::Tma525c;
+#endif
+    if (latch && inputMgr.hasTouch() && BoardConfig::ACTIVE.touch.irq >= 0) {
+      attachInterrupt(digitalPinToInterrupt(BoardConfig::ACTIVE.touch.irq), onTouchEdge, CHANGE);
+    }
+  }
 #endif
 #if FREEINK_DEVICE_LILYGO
   // T5S3 IO48 key sits behind the PCA9535 expander. Mirrors BoardT5S3::begin(), which also
@@ -425,12 +465,13 @@ void HalGPIO::endPowerWakeCapture() {
   portEXIT_CRITICAL(&powerCaptureMux);
 }
 
-bool HalGPIO::verifyPowerButtonWakeup() {
+bool HalGPIO::verifyPowerButtonWakeup(const unsigned long minimumHoldMs) {
   // M5Paper v1.1: the classic ESP32's reset-to-setup() latency exceeds a normal
   // wheel click, so a click wake is always released before this samples and
   // verification would re-sleep on every wake. Its wheel has hard external
   // pull-ups, so the ghost-wake debounce this implements is not needed.
-  if (BoardConfig::isPaperMono() || BoardConfig::isM5PaperV11() || BoardConfig::ACTIVE.input.power < 0) {
+  if (BoardConfig::isPaperMono() || BoardConfig::isM5PaperV11() || BoardConfig::isMetalioEInk4() ||
+      BoardConfig::ACTIVE.input.power < 0) {
     return true;
   }
 
@@ -441,7 +482,10 @@ bool HalGPIO::verifyPowerButtonWakeup() {
     delay(1);
     inputMgr.update();
   }
-  return heldAtFirstSample && inputMgr.isPowerButtonPhysicallyPressed();
+  if (!heldAtFirstSample || !inputMgr.isPowerButtonPhysicallyPressed()) return false;
+
+  while (millis() < minimumHoldMs && inputMgr.isPowerButtonPhysicallyPressed()) delay(5);
+  return inputMgr.isPowerButtonPhysicallyPressed();
 }
 
 bool HalGPIO::isUsbConnected() const {

@@ -6,7 +6,6 @@
 #include <KOReaderCredentialStore.h>
 #include <KOReaderDocumentId.h>
 #include <Memory.h>
-#include <TrustedTime.h>
 
 #include <algorithm>
 #include <cctype>
@@ -178,14 +177,15 @@ void ReaderActivity::flushReaderSession() {
         readerSession.trackedSeconds(), readerSession.qualifiedTurns(), getBookAuthor(), {}, {}};
     getBookSeries(local.series, local.seriesIndex);
     if (!readingSessionLog::append(syncId, bookPath, getBookTitle(), dated ? readerSession.startTime() : 0,
+                                   dated && readerSession.startFromChip(),
                                    dated ? readerSession.durationSeconds() : readerSession.trackedSeconds(),
                                    dated ? readerSession.startProgressBp() : readerSession.localStartProgressBp(),
                                    dated ? readerSession.endProgressBp() : readerSession.localEndProgressBp(), &local))
       LOG_ERR("RSL", "Local reading session write failed");
   } else if (dated) {
     readingSessionLog::append(syncId, bookPath, getBookTitle(), readerSession.startTime(),
-                              readerSession.durationSeconds(), readerSession.startProgressBp(),
-                              readerSession.endProgressBp());
+                              readerSession.startFromChip(), readerSession.durationSeconds(),
+                              readerSession.startProgressBp(), readerSession.endProgressBp());
   }
 
   const bool validDocument =
@@ -344,12 +344,16 @@ void ReaderActivity::render(RenderLock&&) {
     renderer.displayBuffer();
     onEndOfBookRendered();
     markPageRendered();
-    readerSession.onRenderComplete(millis(), trustedtime::trustedNow(), getProgressBasisPoints());
+    bool fromChip = false;
+    const int64_t epoch = readingSessionLog::clockNow(&fromChip);
+    readerSession.onRenderComplete(millis(), epoch, fromChip, getProgressBasisPoints());
     return;
   }
 
   renderBook();
-  readerSession.onRenderComplete(millis(), trustedtime::trustedNow(), getProgressBasisPoints());
+  bool fromChip = false;
+  const int64_t epoch = readingSessionLog::clockNow(&fromChip);
+  readerSession.onRenderComplete(millis(), epoch, fromChip, getProgressBasisPoints());
 }
 
 bool ReaderActivity::handleForcedRefresh() {

@@ -47,7 +47,7 @@ if args.baseline:
 capture = (root / "lib/hal/HalGPIO.cpp").read_text()
 start = capture.find("void IRAM_ATTR HalGPIO::recordPowerWake(")
 if start >= 0 and not args.expect_regression:
-    end = capture.index("bool HalGPIO::verifyPowerButtonWakeup()", start)
+    end = capture.index("bool HalGPIO::verifyPowerButtonWakeup(", start)
     with tempfile.TemporaryDirectory(prefix="timed-power-capture-") as temporary:
         temp = Path(temporary)
         (temp / "CaptureSource.inc").write_text(capture[start:end])

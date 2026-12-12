@@ -4,14 +4,14 @@
 
 int main() {
   ReaderSession session;
-  session.onRenderComplete(1000, 0, 100);
+  session.onRenderComplete(1000, 0, false, 100);
   session.noteTurn(true, true);
-  session.onRenderComplete(6200, 0, 200);
+  session.onRenderComplete(6200, 0, false, 200);
   assert(!session.isEmitWorthy());
   assert(!session.isTrackWorthy());  // Only 5 counted seconds.
 
   session.noteTurn(true, true);
-  session.onRenderComplete(12200, 1710000000, 300);
+  session.onRenderComplete(12200, 1710000000, false, 300);
   assert(session.trackedSeconds() == 11);
   assert(session.qualifiedTurns() == 2);
   assert(session.localStartProgressBp() == 100);
@@ -19,7 +19,7 @@ int main() {
   assert(!session.isEmitWorthy());  // The earlier unknown-clock time is not exported.
 
   session.noteTurn(true, true);
-  session.onRenderComplete(24200, 1710000012, 400);
+  session.onRenderComplete(24200, 1710000012, false, 400);
   assert(session.trackedSeconds() == 23);
   assert(session.durationSeconds() == 12);
   assert(session.isEmitWorthy());
@@ -30,10 +30,10 @@ int main() {
   assert(session.qualifiedTurns() == 3);
 
   session.noteTurn(false, true);
-  session.onRenderComplete(30000, 1710000020, 350);
+  session.onRenderComplete(30000, 1710000020, false, 350);
   assert(session.trackedSeconds() == 23);
   session.noteTurn(true, false);
-  session.onRenderComplete(35000, 1710000025, 350);
+  session.onRenderComplete(35000, 1710000025, false, 350);
   assert(session.qualifiedTurns() == 3);
   session.reset();
   assert(!session.isTrackWorthy());

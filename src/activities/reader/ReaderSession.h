@@ -7,7 +7,8 @@
 class ReaderSession {
  public:
   void noteTurn(bool forward, bool succeeded);
-  void onRenderComplete(uint32_t monotonicMs, int64_t trustedEpoch, int progressBp);
+  // epochFromChip: sessionEpoch came from the clock chip rather than the trusted clock.
+  void onRenderComplete(uint32_t monotonicMs, int64_t sessionEpoch, bool epochFromChip, int progressBp);
   void reset();
 
   bool isTrackWorthy() const { return duration >= 10; }
@@ -16,6 +17,7 @@ class ReaderSession {
   uint32_t forwardPages() const { return forwardTurns; }
   uint32_t trackedSeconds() const { return duration; }
   int64_t startTime() const { return startEpoch; }
+  bool startFromChip() const { return startChip; }
   int64_t endTime() const { return startEpoch > 0 ? startEpoch + eventDuration : 0; }
   uint32_t durationSeconds() const { return eventDuration; }
   uint16_t startProgressBp() const { return startProgress; }
@@ -38,6 +40,8 @@ class ReaderSession {
   uint16_t endProgress = 0;
   uint16_t localStartProgress = 0;
   uint16_t localEndProgress = 0;
-  bool hasAnchor = false;
-  bool pendingForward = false;
+  bool anchorChip : 1 = false;
+  bool startChip : 1 = false;
+  bool hasAnchor : 1 = false;
+  bool pendingForward : 1 = false;
 };

@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory(prefix="papermono-timer-") as tmp:
     subprocess.run([str(exe)], check=True)
     capture = (root / "lib/hal/HalGPIO.cpp").read_text()
     start = capture.index("void IRAM_ATTR HalGPIO::recordPowerWake(")
-    end = capture.index("bool HalGPIO::verifyPowerButtonWakeup()", start)
+    end = capture.index("bool HalGPIO::verifyPowerButtonWakeup(", start)
     (temp / "CaptureSource.inc").write_text(capture[start:end])
     exe = temp / "capture"
     subprocess.run(["c++", "-std=c++20", "-O0", "-Wall", "-Wextra", "-fsanitize=address,undefined",
