@@ -81,6 +81,8 @@ class Xtc {
    * @return Number of bytes read
    */
   size_t loadPage(uint32_t pageIndex, uint8_t* buffer, size_t bufferSize) const;
+  bool getPageInfo(uint32_t pageIndex, xtc::PageInfo& info) const;
+  xtc::XtcError loadPageStreaming(uint32_t pageIndex, void* context, xtc::XtcParser::PageChunkCallback callback) const;
 
   // Progress calculation
   uint8_t calculateProgress(uint32_t currentPage) const;

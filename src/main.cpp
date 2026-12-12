@@ -180,7 +180,8 @@ constexpr uint32_t SILENT_REBOOT_TARGET_READER = 1;
 constexpr uint32_t SILENT_REBOOT_TARGET_SETTINGS = 2;
 constexpr uint32_t SILENT_REBOOT_TARGET_JOIN_NETWORK = 3;
 constexpr uint32_t SILENT_REBOOT_TARGET_DESSEN = 4;
-constexpr uint32_t SILENT_REBOOT_TARGET_MAX = SILENT_REBOOT_TARGET_DESSEN;
+constexpr uint32_t SILENT_REBOOT_TARGET_XTC_RECOVERY = 5;
+constexpr uint32_t SILENT_REBOOT_TARGET_MAX = SILENT_REBOOT_TARGET_XTC_RECOVERY;
 constexpr uint32_t SILENT_REBOOT_LIGHT_ON = 1U << 0;
 constexpr uint32_t SILENT_REBOOT_READER_ORIENTATION_VALID = 1U << 1;
 constexpr uint32_t SILENT_REBOOT_READER_ORIENTATION_SHIFT = 2;
@@ -260,6 +261,8 @@ static void silentRestartTo(const uint32_t target, const char* targetName) {
 void silentRestart() { silentRestartTo(SILENT_REBOOT_TARGET_HOME, "home"); }
 
 void silentRestartToReader() { silentRestartTo(SILENT_REBOOT_TARGET_READER, "reader"); }
+
+void silentRestartToXtcReader() { silentRestartTo(SILENT_REBOOT_TARGET_XTC_RECOVERY, "xtc-recovery"); }
 
 void silentRestartToSettings() { silentRestartTo(SILENT_REBOOT_TARGET_SETTINGS, "settings"); }
 
@@ -1199,6 +1202,12 @@ void setup() {
   } else if (rebootedFromPanic) {
     // If we rebooted from a panic, go to crash report screen to show the panic info
     activityManager.goToCrashReport();
+  } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_XTC_RECOVERY &&
+             !APP_STATE.openEpubPath.empty()) {
+    if (!activityManager.goToReader(APP_STATE.openEpubPath, /*fastRefresh=*/false, /*autoSync=*/false,
+                                    {}, /*xtcRecoveryRetry=*/true)) {
+      activityManager.goHome();
+    }
   } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_READER &&
              !APP_STATE.openEpubPath.empty()) {
     activityManager.goToReader(APP_STATE.openEpubPath, /*fastRefresh=*/false, /*autoSync=*/false);

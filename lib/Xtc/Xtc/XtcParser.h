@@ -9,7 +9,7 @@
 
 #include <HalStorage.h>
 
-#include <functional>
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <vector>
@@ -55,18 +55,11 @@ class XtcParser {
    */
   size_t loadPage(uint32_t pageIndex, uint8_t* buffer, size_t bufferSize);
 
-  /**
-   * Streaming page load
-   * Memory-efficient method that reads page data in chunks.
-   *
-   * @param pageIndex Page index
-   * @param callback Callback function to receive data chunks
-   * @param chunkSize Chunk size (default: 1024 bytes)
-   * @return Error code
-   */
-  XtcError loadPageStreaming(uint32_t pageIndex,
-                             std::function<void(const uint8_t* data, size_t size, size_t offset)> callback,
-                             size_t chunkSize = 1024);
+  // Paired chunks for XTH; second is null for XTG. Offset is within one plane.
+  // The callback must consume the data before returning. Scratch is bounded to 1024 bytes.
+  using PageChunkCallback = void (*)(void* context, const uint8_t* first, const uint8_t* second, size_t size,
+                                     size_t offset);
+  XtcError loadPageStreaming(uint32_t pageIndex, void* context, PageChunkCallback callback, size_t chunkSize = 512);
 
   // Get title/author from metadata
   const std::string& getTitle() const { return m_title; }
@@ -100,6 +93,7 @@ class XtcParser {
   XtcError readAuthor();
   XtcError readChapters();
   bool readPageTableEntry(uint32_t pageIndex, PageInfo& info);
+  XtcError preparePage(uint32_t pageIndex, uint64_t& payloadOffset, size_t& bitmapSize);
 
   // File handle management — reopen on demand, close after use
   bool ensureFileOpen();

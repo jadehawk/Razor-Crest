@@ -8,7 +8,8 @@
 // preference.
 
 void silentRestart();            // home screen
-void silentRestartToReader();    // currently-open EPUB (APP_STATE.openEpubPath)
+void silentRestartToReader();    // currently-open book (APP_STATE.openEpubPath)
+void silentRestartToXtcReader(); // one-shot XTC/XTCH allocation recovery
 void silentRestartToSettings();  // settings screen
 // Reboot into the File Transfer > Join Network flow on a pristine heap, so the
 // WiFi + TLS working set has the contiguous RAM it needs on tight boards. A

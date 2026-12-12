@@ -98,7 +98,7 @@ class ActivityManager {
   void goToPlugins();
   void goToPluginDashboard(std::string deviceManifest);
   bool goToReader(std::string path, bool allowFastInitialRefresh = false, bool allowAutoSyncOnOpen = true,
-                  std::string acquiredLcplPath = {});
+                  std::string acquiredLcplPath = {}, bool xtcRecoveryRetry = false);
   void goToSleep(bool fromTimeout = false);
   void goToBoot();
   void goToFullScreenMessage(std::string message, EpdFontFamily::Style style = EpdFontFamily::REGULAR);

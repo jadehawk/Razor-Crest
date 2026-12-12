@@ -91,7 +91,7 @@ class ReaderActivity : public Activity {
   void setAcquiredLcplPath(std::string path) { acquiredLcplPath = std::move(path); }
 
   static std::unique_ptr<ReaderActivity> create(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                                                std::string path, bool allowFastInitialRefresh);
+                                                std::string path, bool allowFastInitialRefresh, bool xtcRecoveryRetry = false);
 
   void onEnter() override;
   void onExit() override;

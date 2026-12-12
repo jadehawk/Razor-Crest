@@ -2,17 +2,22 @@
 
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
 #include <I18n.h>
 #include <Memory.h>
+#include <Xtc/XtcPageRaster.h>
 
 #include <algorithm>
 
 #include "CrossPointSettings.h"
+#include "CrossPointState.h"
 #include "ProgressFile.h"
 #include "ReaderActivity.h"
 #include "ReaderUtils.h"
+#include "SilentRestart.h"
 #include "XtcReaderChapterSelectionActivity.h"
+#include "activities/RenderLock.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 
@@ -67,7 +72,39 @@ void XtcReaderActivity::renderBook() {
   }
 
   renderPage();
+  // Keep the current page durable even if sleep or navigation supersedes recovery.
   saveProgress();
+}
+
+void XtcReaderActivity::loop() {
+  if (!memoryRecovery.pending()) {
+    ReaderActivity::loop();
+    return;
+  }
+
+  // The display task must not restart or wait for its own render lock.
+  // Persist the requested page and destination on the main activity task.
+  bool saved = false;
+  {
+    RenderLock lock(*this);
+    if (saveProgress()) {
+      auto previousPath = std::move(APP_STATE.openEpubPath);
+      APP_STATE.openEpubPath = bookPath;
+      saved = APP_STATE.saveToFile();
+      if (!saved) APP_STATE.openEpubPath = std::move(previousPath);
+      if (saved) flushReaderSession();
+    }
+    if (saved) {
+      LOG_INF("XTR", "Page memory recovery: restarting once at page %lu", currentPage + 1);
+      silentRestartToXtcReader();
+    } else {
+      LOG_ERR("XTR", "Cannot persist reader recovery; using streaming fallback");
+    }
+
+    // A failed save or sleep superseding the restart must not retry again.
+    memoryRecovery.finish();
+  }
+  requestUpdate();
 }
 
 void XtcReaderActivity::renderStatusBarOverlay(GfxRenderer& renderer) const {
@@ -134,74 +171,81 @@ void XtcReaderActivity::renderStatusBarOverlay(GfxRenderer& renderer) const {
   GUI.drawReaderStatusBar(renderer, config, data, UITheme::getContentArea(renderer), true, true);
 }
 void XtcReaderActivity::renderPage() {
+  if (memoryRecovery.pending()) return;
   const ReaderUtils::ReaderRefreshScope readerRefresh;
-  const uint16_t pageWidth = xtc->getPageWidth();
-  const uint16_t pageHeight = xtc->getPageHeight();
-  const uint8_t bitDepth = xtc->getBitDepth();
-
-  size_t pageBufferSize;
-  if (bitDepth == 2) {
-    pageBufferSize = static_cast<size_t>(pageWidth) * ((static_cast<size_t>(pageHeight) + 7) / 8) * 2;
-  } else {
-    pageBufferSize = ((pageWidth + 7) / 8) * pageHeight;
-  }
-
-  uint8_t* pageBuffer = static_cast<uint8_t*>(malloc(pageBufferSize));
-  if (!pageBuffer) {
-    LOG_ERR("XTR", "Failed to allocate page buffer (%lu bytes)", pageBufferSize);
-    renderer.clearScreen();
-    renderer.drawCenteredText(UI_12_FONT_ID, 300, tr(STR_MEMORY_ERROR), true, EpdFontFamily::BOLD);
-    renderer.displayBuffer();
-    return;
-  }
-
-  size_t bytesRead = xtc->loadPage(currentPage, pageBuffer, pageBufferSize);
-  if (bytesRead == 0) {
-    LOG_ERR("XTR", "Failed to load page %lu: bufferSize=%lu bitDepth=%u error=%s", currentPage, pageBufferSize,
-            bitDepth, xtc::errorToString(xtc->getLastError()));
-    free(pageBuffer);
+  const auto showError = [&](bool grayStarted) {
+    if (grayStarted) renderer.abortGrayscale();
     renderer.clearScreen();
     renderer.drawCenteredText(UI_12_FONT_ID, 300, tr(STR_PAGE_LOAD_ERROR), true, EpdFontFamily::BOLD);
-    renderer.displayBuffer();
+    renderer.displayBuffer(HalDisplay::FULL_REFRESH);
+  };
+
+  xtc::PageInfo page{};
+  if (!xtc->getPageInfo(currentPage, page) || !page.width || !page.height) {
+    LOG_ERR("XTR", "Invalid page info for page %lu", currentPage);
+    showError(false);
     return;
   }
 
-  renderer.clearScreen();
-
-  const uint16_t maxSrcY = pageHeight;
-
-  if (bitDepth == 2) {
-    // XTC pages are rendered for the panel: draw them in physical pixels.
-    const GfxRenderer::PhysicalScope physical(renderer);
-    const size_t planeSize = static_cast<size_t>(pageWidth) * ((static_cast<size_t>(pageHeight) + 7) / 8);
-    const uint8_t* plane1 = pageBuffer;
-    const uint8_t* plane2 = pageBuffer + planeSize;
-    const size_t colBytes = (pageHeight + 7) / 8;
-
-    auto getPixelValue = [&](uint16_t x, uint16_t y) -> uint8_t {
-      const size_t colIndex = pageWidth - 1 - x;
-      const size_t byteInCol = y / 8;
-      const size_t bitInByte = 7 - (y % 8);
-      const size_t byteOffset = colIndex * colBytes + byteInCol;
-      const uint8_t bit1 = (plane1[byteOffset] >> bitInByte) & 1;
-      const uint8_t bit2 = (plane2[byteOffset] >> bitInByte) & 1;
-      return (bit1 << 1) | bit2;
-    };
-
-    for (uint16_t y = 0; y < pageHeight; y++) {
-      for (uint16_t x = 0; x < pageWidth; x++) {
-        if (getPixelValue(x, y) >= 1) {
-          renderer.drawPixel(x, y, true);
-        }
-      }
+  const bool gray = page.bitDepth == 2;
+  const size_t planeSize = gray ? static_cast<size_t>(page.width) * ((static_cast<size_t>(page.height) + 7) / 8)
+                                : ((static_cast<size_t>(page.width) + 7) / 8) * page.height;
+  const size_t pageBufferSize = gray ? planeSize * 2 : planeSize;
+  auto pageBuffer = makeUniqueNoThrow<uint8_t[]>(pageBufferSize);
+  if (pageBuffer) {
+    if (xtc->loadPage(currentPage, pageBuffer.get(), pageBufferSize) != pageBufferSize) {
+      LOG_ERR("XTR", "Failed to load page %lu: %s", currentPage, xtc::errorToString(xtc->getLastError()));
+      pageBuffer.reset();
+      showError(false);
+      return;
     }
+  } else if (memoryRecovery.request(HalMemory::getPsramHeap().totalBytes > 0)) {
+    LOG_INF("XTR", "Page buffer allocation failed (%lu bytes); requesting memory recovery",
+            static_cast<unsigned long>(pageBufferSize));
+    return;
+  } else {
+    LOG_INF("XTR", "Using streaming page fallback (%lu bytes)", static_cast<unsigned long>(pageBufferSize));
+  }
 
+  struct PaintContext {
+    GfxRenderer& renderer;
+    uint16_t width;
+    uint16_t height;
+    xtc::PageMask mask;
+  };
+  const auto paintChunk = [](void* context, const uint8_t* first, const uint8_t* second, size_t count, size_t offset) {
+    auto& ctx = *static_cast<PaintContext*>(context);
+    xtc::paintPageChunk(ctx.width, ctx.height, first, second, count, offset, ctx.mask,
+                        [&](uint16_t x, uint16_t y) { ctx.renderer.drawPixel(x, y, ctx.mask == xtc::PageMask::Base); });
+  };
+
+  const auto paint = [&](xtc::PageMask mask) {
+    const GfxRenderer::PhysicalScope physical(renderer);
+    if (mask == xtc::PageMask::Base) {
+      renderer.clearScreen();
+    } else {
+      renderer.clearScreen(0x00);
+    }
+    PaintContext context{renderer, page.width, page.height, mask};
+    if (pageBuffer) {
+      paintChunk(&context, pageBuffer.get(), gray ? pageBuffer.get() + planeSize : nullptr, planeSize, 0);
+      return true;
+    }
+    const auto result = xtc->loadPageStreaming(currentPage, &context, paintChunk);
+    if (result != xtc::XtcError::OK) {
+      LOG_ERR("XTR", "Streaming page %lu failed: %s", currentPage, xtc::errorToString(result));
+      return false;
+    }
+    return true;
+  };
+
+  if (!paint(xtc::PageMask::Base)) {
+    showError(false);
+    return;
+  }
+  if (gray) {
+    // Preserve the same refresh sequence for buffered and streamed grayscale.
     if (pagesUntilFullRefresh <= 1) {
-      // Periodic ghost cleanup: scrub via the normal path, then run the
-      // settle flavor of the grayscale base pass (DTM planes are equal after
-      // the display sync, so only the gentle reinforcement cells fire).
-      // Combined-base panels (Paper Mono) instead defer the base so the gray
-      // planes below join it in one waveform.
       if (renderer.grayscaleCapabilities().base == HalDisplay::GrayscaleBase::Combined) {
         renderer.displayGrayscaleBase(HalDisplay::HALF_REFRESH);
       } else {
@@ -214,71 +258,31 @@ void XtcReaderActivity::renderPage() {
       pagesUntilFullRefresh--;
     }
 
-    renderer.clearScreen(0x00);
-    for (uint16_t y = 0; y < pageHeight; y++) {
-      for (uint16_t x = 0; x < pageWidth; x++) {
-        if (getPixelValue(x, y) == 1) {
-          renderer.drawPixel(x, y, false);
-        }
-      }
+    if (!paint(xtc::PageMask::Lsb)) {
+      showError(true);
+      return;
     }
     renderer.copyGrayscaleLsbBuffers();
-
-    renderer.clearScreen(0x00);
-    for (uint16_t y = 0; y < pageHeight; y++) {
-      for (uint16_t x = 0; x < pageWidth; x++) {
-        const uint8_t pv = getPixelValue(x, y);
-        if (pv == 1 || pv == 2) {
-          renderer.drawPixel(x, y, false);
-        }
-      }
+    if (!paint(xtc::PageMask::Msb)) {
+      showError(true);
+      return;
     }
     renderer.copyGrayscaleMsbBuffers();
-
     renderer.displayGrayBuffer();
 
-    renderer.clearScreen();
-    for (uint16_t y = 0; y < pageHeight; y++) {
-      for (uint16_t x = 0; x < pageWidth; x++) {
-        if (getPixelValue(x, y) >= 1) {
-          renderer.drawPixel(x, y, true);
-        }
-      }
+    if (!paint(xtc::PageMask::Base)) {
+      showError(true);
+      return;
     }
-
     renderer.cleanupGrayscaleWithFrameBuffer();
-
-    free(pageBuffer);
-
-    LOG_DBG("XTR", "Rendered page %lu/%lu (2-bit grayscale)", currentPage + 1, xtc->getPageCount());
-    markPageRendered();
-    return;
+    pageBuffer.reset();
   } else {
-    const GfxRenderer::PhysicalScope physical(renderer);
-    const size_t srcRowBytes = (pageWidth + 7) / 8;
-
-    for (uint16_t srcY = 0; srcY < maxSrcY; srcY++) {
-      const size_t srcRowStart = srcY * srcRowBytes;
-
-      for (uint16_t srcX = 0; srcX < pageWidth; srcX++) {
-        const size_t srcByte = srcRowStart + srcX / 8;
-        const size_t srcBit = 7 - (srcX % 8);
-        const bool isBlack = !((pageBuffer[srcByte] >> srcBit) & 1);
-
-        if (isBlack) {
-          renderer.drawPixel(srcX, srcY, true);
-        }
-      }
-    }
+    pageBuffer.reset();
+    renderStatusBarOverlay(renderer);
+    ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
   }
 
-  free(pageBuffer);
-
-  renderStatusBarOverlay(renderer);
-
-  ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
-
-  LOG_DBG("XTR", "Rendered page %lu/%lu (%u-bit)", currentPage + 1, xtc->getPageCount(), bitDepth);
+  LOG_DBG("XTR", "Rendered page %lu/%lu (%u-bit)", currentPage + 1, xtc->getPageCount(), page.bitDepth);
   markPageRendered();
 }
 
@@ -320,8 +324,8 @@ void XtcReaderActivity::onReturnFromEndOfBook() {
   }
 }
 
-void XtcReaderActivity::saveProgress() const {
-  if (!xtc) return;
+bool XtcReaderActivity::saveProgress() const {
+  if (!xtc) return false;
   uint8_t data[4];
   data[0] = currentPage & 0xFF;
   data[1] = (currentPage >> 8) & 0xFF;
@@ -329,7 +333,9 @@ void XtcReaderActivity::saveProgress() const {
   data[3] = (currentPage >> 24) & 0xFF;
   if (!ProgressFile::writeAtomic(xtc->getCachePath(), data, sizeof(data))) {
     LOG_ERR("XTC", "Failed to save progress: page %lu", currentPage);
+    return false;
   }
+  return true;
 }
 
 void XtcReaderActivity::loadProgress() {

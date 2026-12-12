@@ -6,15 +6,17 @@
 #include <string>
 
 #include "ReaderActivity.h"
+#include "XtcMemoryRecovery.h"
 
 class XtcReaderActivity final : public ReaderActivity {
   std::shared_ptr<Xtc> xtc;
   uint32_t currentPage = 0;
+  xtc::MemoryRecovery memoryRecovery;
 
   void renderPage();
   void openChapterSelection();
   void renderStatusBarOverlay(GfxRenderer& renderer) const;
-  void saveProgress() const;
+  bool saveProgress() const;
   void loadProgress();
 
   bool loadBook() override;
@@ -27,10 +29,12 @@ class XtcReaderActivity final : public ReaderActivity {
 
  public:
   explicit XtcReaderActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string bookPath,
-                             bool allowFastInitialRefresh)
-      : ReaderActivity("XtcReader", renderer, mappedInput, std::move(bookPath), allowFastInitialRefresh) {}
+                             bool allowFastInitialRefresh, bool recoveryRetry = false)
+      : ReaderActivity("XtcReader", renderer, mappedInput, std::move(bookPath), allowFastInitialRefresh),
+        memoryRecovery(recoveryRetry) {}
   ~XtcReaderActivity() override = default;
 
+  void loop() override;
   bool pageTurn(bool isForward) override;
   bool skipPages(int amount) override;
   bool isAtEndOfBook() const override;

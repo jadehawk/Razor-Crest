@@ -587,6 +587,16 @@ size_t Xtc::loadPage(uint32_t pageIndex, uint8_t* buffer, size_t bufferSize) con
   return const_cast<xtc::XtcParser*>(parser.get())->loadPage(pageIndex, buffer, bufferSize);
 }
 
+bool Xtc::getPageInfo(uint32_t pageIndex, xtc::PageInfo& info) const {
+  return loaded && parser && parser->getPageInfo(pageIndex, info);
+}
+
+xtc::XtcError Xtc::loadPageStreaming(uint32_t pageIndex, void* context,
+                                     xtc::XtcParser::PageChunkCallback callback) const {
+  if (!loaded || !parser) return xtc::XtcError::FILE_NOT_FOUND;
+  return parser->loadPageStreaming(pageIndex, context, callback);
+}
+
 uint8_t Xtc::calculateProgress(uint32_t currentPage) const {
   if (!loaded || !parser || parser->getPageCount() == 0) {
     return 0;

@@ -671,6 +671,7 @@ class GfxRenderer {
   // Free a stored buffer without restoring it (the page under it changed).
   void discardStoredBwBuffer() { freeBwBufferChunks(); }
   void cleanupGrayscaleWithFrameBuffer() const;
+  void abortGrayscale() const;
 
   // Font helpers
   const uint8_t* getGlyphBitmap(const GlyphBitmapSource& source, const EpdGlyph* glyph) const;

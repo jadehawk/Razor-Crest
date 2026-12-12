@@ -443,7 +443,11 @@ void ActivityManager::goToPluginDashboard(std::string deviceManifest) {
 }
 
 bool ActivityManager::goToReader(std::string path, const bool allowFastInitialRefresh, const bool allowAutoSyncOnOpen,
-                                 std::string acquiredLcplPath) {
+                                 std::string acquiredLcplPath, const bool xtcRecoveryRetry) {
+  if (xtcRecoveryRetry && !FsHelpers::hasXtcExtension(path)) {
+    LOG_ERR("ACT", "Invalid XTC recovery destination");
+    return false;
+  }
   if (path.empty()) {
     goToFileBrowser("/");
     return true;
@@ -459,7 +463,7 @@ bool ActivityManager::goToReader(std::string path, const bool allowFastInitialRe
     return true;
   }
 
-  auto activity = ReaderActivity::create(renderer, mappedInput, std::move(path), allowFastInitialRefresh);
+  auto activity = ReaderActivity::create(renderer, mappedInput, std::move(path), allowFastInitialRefresh, xtcRecoveryRetry);
   if (!activity) return false;
   activity->syncOnOpenPending = allowAutoSyncOnOpen;
   if (!acquiredLcplPath.empty()) activity->setAcquiredLcplPath(std::move(acquiredLcplPath));

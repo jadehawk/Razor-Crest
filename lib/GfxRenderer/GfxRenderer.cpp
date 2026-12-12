@@ -3834,6 +3834,11 @@ void GfxRenderer::cleanupGrayscaleWithFrameBuffer() const {
   }
 }
 
+void GfxRenderer::abortGrayscale() const {
+  display.cleanupGrayscaleBuffers(nullptr);
+  absoluteGrayPlanes = false;
+}
+
 void GfxRenderer::getOrientedViewableTRBL(int* outTop, int* outRight, int* outBottom, int* outLeft) const {
   if (uiScaleActive_) {
     const PhysicalScope off(*this);
