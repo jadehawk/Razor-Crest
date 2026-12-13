@@ -352,6 +352,7 @@ bool EpubReaderActivity::loadBook() {
     uint8_t data[10];
     int dataSize = f.read(data, sizeof(data));
     if (dataSize == 4 || dataSize == 6 || dataSize == 10) {
+      progressCheckpoint.seed(ProgressCheckpoint::Record::fromBytes(data, dataSize));
       progressLoaded = true;
       currentSpineIndex = data[0] + (data[1] << 8);
       nextPageNumber = data[2] + (data[3] << 8);
@@ -870,7 +871,10 @@ void EpubReaderActivity::loop() {
   // The remote linked, or failed to, after the status bar showed its note: paint the page again.
   {
     RenderLock lock(RenderLock::Mode::Try);
-    if (lock.ownsLock() && linkNoteTitle.repaint(bleturner::linkNote())) requestUpdate();
+    if (lock.ownsLock()) {
+      flushProgressCheckpoint(false);
+      if (linkNoteTitle.repaint(bleturner::linkNote())) requestUpdate();
+    }
   }
 
   // Someone else turned the screen while this reader was stacked (the control
@@ -1546,6 +1550,7 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
           section.reset();
           epub->clearCache();
           epub->setupCacheDir();
+          progressCheckpoint.seed({});
           if (!saveProgress(backupSpine, backupPage, backupPageCount)) {
             LOG_ERR("ERS", "Failed to save progress before cache clear");
           }
@@ -2414,13 +2419,9 @@ void EpubReaderActivity::renderBook() {
   }
 
   const int estimatedTotalPages = section->estimatedTotalPages();
-  if (currentSpineIndex != lastSavedSpineIndex || section->currentPage != lastSavedPage ||
-      estimatedTotalPages != lastSavedPageCount) {
-    if (saveProgress(currentSpineIndex, section->currentPage, estimatedTotalPages)) {
-      lastSavedSpineIndex = currentSpineIndex;
-      lastSavedPage = section->currentPage;
-      lastSavedPageCount = estimatedTotalPages;
-    }
+  if (currentSpineIndex != lastObservedSpineIndex || section->currentPage != lastObservedPage ||
+      estimatedTotalPages != lastObservedPageCount) {
+    saveProgress(currentSpineIndex, section->currentPage, estimatedTotalPages, false);
   }
 
   showPendingSyncSaveError();
@@ -2515,14 +2516,23 @@ void EpubReaderActivity::clearDeferredReposition() {
   cachedVisibleTextOffset.reset();
 }
 
-bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageCount) {
+bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageCount, bool force) {
   std::optional<uint32_t> offset;
   if (section && spineIndex == currentSpineIndex && currentPage >= 0 && currentPage < section->pageCount) {
     offset = (currentPage == section->currentPage && currentPageVisibleOffset.has_value())
                  ? currentPageVisibleOffset
                  : section->getVisibleTextOffsetForPage(static_cast<uint16_t>(currentPage));
   }
-  return EpubReaderUtils::saveProgress(*epub, spineIndex, currentPage, pageCount, offset);
+  const auto record = EpubReaderUtils::progressRecord(spineIndex, currentPage, pageCount, offset);
+  if (!record.valid()) return false;
+  const bool urgent =
+      lastObservedSpineIndex >= 0 && (spineIndex != lastObservedSpineIndex || currentPage > lastObservedPage + 1 ||
+                                      currentPage < lastObservedPage - 1);
+  observeProgress(record, urgent);
+  lastObservedSpineIndex = spineIndex;
+  lastObservedPage = currentPage;
+  lastObservedPageCount = pageCount;
+  return flushProgressCheckpoint(force);
 }
 
 void EpubReaderActivity::rememberCurrentContentOffset() {

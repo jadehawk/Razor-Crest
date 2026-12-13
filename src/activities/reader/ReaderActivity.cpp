@@ -14,6 +14,7 @@
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "EpubReaderActivity.h"
+#include "ProgressFile.h"
 #include "ReaderUtils.h"
 #include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
@@ -117,6 +118,10 @@ void ReaderActivity::rememberBookOnceRendered() {
 void ReaderActivity::onExit() {
   Activity::onExit();
 
+  // ActivityManager already holds the render lock during exit.
+  flushProgressCheckpoint(true);
+  logProgressCheckpointSummary("exit");
+
   // The first page can finish rendering after the last reader loop.
   rememberBookOnceRendered();
 
@@ -149,7 +154,48 @@ void ReaderActivity::onExit() {
   endOfBookOptionsReady.store(false, std::memory_order_release);
 }
 
-void ReaderActivity::prepareForSleep() { flushReaderSession(); }
+void ReaderActivity::prepareForSleep() {
+  // ActivityManager holds the render lock, including for stacked readers.
+  flushProgressCheckpoint(true);
+  logProgressCheckpointSummary("sleep");
+  flushReaderSession();
+}
+
+void ReaderActivity::observeProgress(const ProgressCheckpoint::Record& record, bool urgent) {
+  if (!record.valid()) return;
+  ++progressSaveRequests;
+  if (progressCheckpoint.observe(record, millis(), urgent)) ++progressPositionChanges;
+}
+
+void ReaderActivity::logProgressCheckpointSummary(const char* reason) const {
+  const uint32_t avoided =
+      progressSaveRequests > progressWriteAttempts ? progressSaveRequests - progressWriteAttempts : 0;
+  const unsigned reduction = progressSaveRequests ? static_cast<unsigned>(100ULL * avoided / progressSaveRequests) : 0;
+  LOG_INF("PRG",
+          "Checkpoint summary (%s, cumulative): requests=%lu changes=%lu attempts=%lu saved=%lu failed=%lu "
+          "avoided=%lu (%u%%) pending=%u",
+          reason, static_cast<unsigned long>(progressSaveRequests), static_cast<unsigned long>(progressPositionChanges),
+          static_cast<unsigned long>(progressWriteAttempts), static_cast<unsigned long>(progressWrites),
+          static_cast<unsigned long>(progressWriteAttempts - progressWrites), static_cast<unsigned long>(avoided),
+          reduction, static_cast<unsigned>(progressCheckpoint.dirty()));
+}
+
+bool ReaderActivity::flushProgressCheckpoint(bool force) {
+  return progressCheckpoint.flush(millis(), force, [this](const ProgressCheckpoint::Record& record) {
+    const auto* path = progressCachePath();
+    if (!path) return false;
+    ++progressWriteAttempts;
+    if (!ProgressFile::writeAtomic(*path, record.bytes.data(), record.size)) return false;
+    ++progressWrites;
+    LOG_DBG("PRG", "Progress checkpoint saved (%u bytes)", static_cast<unsigned>(record.size));
+    return true;
+  });
+}
+
+void ReaderActivity::tickProgressCheckpoint() {
+  RenderLock lock(RenderLock::Mode::Try);
+  if (lock.ownsLock()) flushProgressCheckpoint(false);
+}
 
 void ReaderActivity::flushReaderSession() {
   const bool tracked = readerSession.isTrackWorthy();
@@ -303,6 +349,7 @@ bool ReaderActivity::handleEndOfBookPageTurn(const bool prevTriggered, const boo
 }
 
 void ReaderActivity::loop() {
+  tickProgressCheckpoint();
   rememberBookOnceRendered();
   clearEndOfBookOptionsIfNeeded();
   if (handleEndOfBookReached()) return;
@@ -330,6 +377,7 @@ void ReaderActivity::loop() {
 
 void ReaderActivity::render(RenderLock&&) {
   if (isAtEndOfBook()) {
+    flushProgressCheckpoint(true);
     if (!endOfBookOptions) {
       endOfBookOptions = makeUniqueNoThrow<EndOfBookOptions>(renderer);
       if (!endOfBookOptions) LOG_ERR("READER", "OOM: EndOfBookOptions");

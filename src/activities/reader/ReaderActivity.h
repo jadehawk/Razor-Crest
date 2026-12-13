@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "EndOfBookOptions.h"
+#include "ProgressCheckpoint.h"
 #include "ReaderSession.h"
 #include "activities/Activity.h"
 
@@ -84,6 +85,19 @@ class ReaderActivity : public Activity {
   void disableFastInitialRefresh();
   void notePageTurn(bool forward, bool succeeded);
   void flushReaderSession();
+
+  // The render lock protects the pending snapshot and all checkpoint writes.
+  ProgressCheckpoint progressCheckpoint;
+  // Temporary device-test instrumentation; cumulative for this reader visit.
+  uint32_t progressSaveRequests = 0;
+  uint32_t progressPositionChanges = 0;
+  uint32_t progressWriteAttempts = 0;
+  uint32_t progressWrites = 0;
+  void observeProgress(const ProgressCheckpoint::Record& record, bool urgent);
+  void logProgressCheckpointSummary(const char* reason) const;
+  virtual const std::string* progressCachePath() const = 0;
+  bool flushProgressCheckpoint(bool force);
+  void tickProgressCheckpoint();
 
  public:
   ~ReaderActivity() override = default;
