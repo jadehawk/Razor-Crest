@@ -99,6 +99,17 @@ class DessenNativeSleepCacheTests(unittest.TestCase):
         self.assertIn("dsn_fs_rename(SLEEP_ROOT,SLEEP_BACKUP)",app)
         self.assertIn("dsn_fs_rename(SLEEP_BACKUP,SLEEP_ROOT)",app)
 
+    def test_screenshot_captures_physical_framebuffer_with_ui_scaling(self):
+        source = self.text("src/util/ScreenshotUtil.cpp")
+        capture = source.split("bool ScreenshotUtil::saveFramebufferAsBmp(", 1)[1]
+        scope = capture.index("const GfxRenderer::PhysicalScope physical(renderer);")
+        self.assertLess(scope, capture.index("renderer.getScreenWidth()"))
+        self.assertLess(scope, capture.index("renderer.getScreenHeight()"))
+        self.assertIn("createBmpHeader(&header, width, height, BmpRowOrder::BottomUp)", capture)
+        self.assertIn("outY < height", capture)
+        self.assertIn("outX < width", capture)
+        self.assertIn("srcY * stride + (srcX / 8)", capture)
+
     def test_token_change_invalidates_all_cached_accounts(self):
         src = self.text("src/util/PluginHttp.cpp")
         self.assertIn("void invalidateStatsOverviewCache()", src)

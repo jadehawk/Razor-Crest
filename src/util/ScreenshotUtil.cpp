@@ -103,6 +103,8 @@ void ScreenshotUtil::takeScreenshot(GfxRenderer& renderer) {
 }
 
 bool ScreenshotUtil::saveFramebufferAsBmp(const char* filename, const GfxRenderer& renderer) {
+  // Capture physical pixels, not the scaled UI coordinate space.
+  const GfxRenderer::PhysicalScope physical(renderer);
   const uint8_t* framebuffer = renderer.getFrameBuffer();
   if (!framebuffer) {
     return false;
