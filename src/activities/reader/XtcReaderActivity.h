@@ -11,12 +11,14 @@
 class XtcReaderActivity final : public ReaderActivity {
   std::shared_ptr<Xtc> xtc;
   uint32_t currentPage = 0;
+  uint32_t lastObservedPage = 0;
   xtc::MemoryRecovery memoryRecovery;
 
   void renderPage();
   void openChapterSelection();
   void renderStatusBarOverlay(GfxRenderer& renderer) const;
-  bool saveProgress() const;
+  bool saveProgress(bool force = true);
+  const std::string* progressCachePath() const override { return xtc ? &xtc->getCachePath() : nullptr; }
   void loadProgress();
 
   bool loadBook() override;
