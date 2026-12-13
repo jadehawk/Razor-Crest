@@ -158,7 +158,7 @@ void HomeActivity::resolveGridCoverPaths() {
       continue;
     }
     if (!book.coverBmpPath.empty()) continue;
-    // Constructors only derive cache paths; no metadata parsing or image generation.
+    // Constructors resolve cache paths (including legacy migration); no metadata parsing or image generation.
     // Keep these large objects off the task stack and release each before the next book.
     if (FsHelpers::hasReflowableBookExtension(book.path)) {
       auto epub = makeUniqueNoThrow<Epub>(book.path, "/.crosspoint");
@@ -288,12 +288,17 @@ bool HomeActivity::loadRecentCovers(int coverHeight) {
           GUI.fillPopupProgress(renderer, popupRect, 10 + progress * (90 / (singleCardMode ? 1 : recentBooks.size())));
           // Without a book cache (e.g. after "Delete Book Cache") there is no cached metadata,
           // so read the cover location straight from the EPUB.
-          bool success = cacheLoaded ? epub.generateThumbBmp(UITheme::coverThumbPixels(thumbHeight))
-                                     : epub.generateThumbBmpFromSource(UITheme::coverThumbPixels(thumbHeight));
-          if (!success && !hadThumb) {
-            RECENT_BOOKS.updateBook(book.path, book.title, book.author, "");
-            book.coverBmpPath = "";
+          const int pixels = UITheme::coverThumbPixels(thumbHeight);
+          const bool success = cacheLoaded ? epub.generateThumbBmp(pixels) : epub.generateThumbBmpFromSource(pixels);
+          // Migration may have moved the previous thumbnail. Keep a usable
+          // fallback if regenerating its gray copy fails.
+          const auto newPath = epub.getThumbBmpPath();
+          if (success || Storage.exists(epub.getThumbBmpPath(pixels).c_str())) {
+            book.coverBmpPath = newPath;
+          } else if (!hadThumb || !Storage.exists(coverPath.c_str())) {
+            book.coverBmpPath.clear();
           }
+          RECENT_BOOKS.updateBook(book.path, book.title, book.author, book.coverBmpPath);
           coverRendered = false;
           requestUpdate();
         } else if (FsHelpers::hasXtcExtension(book.path)) {
