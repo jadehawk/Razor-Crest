@@ -378,7 +378,7 @@ Side buttons, and Taps and gestures where supported by the device. See the
 
 - **Refresh Library** (**Settings → Library**): Rescan the SD card for books while preserving the arrival history of books already in the index.
 
-- **Check for updates**: Check for Crosspoint firmware updates over Wi-Fi. Firmware can also be updated without a USB connection by placing a `firmware.bin` file on the SD card. Neither option is available on the BOOX Picco, which is updated over USB.
+- **Check for updates**: Check for Crosspoint firmware updates over Wi-Fi. Firmware can also be updated without a USB connection by placing a `firmware.bin` file on the SD card. Neither option is available on the BOOX Picco, which is updated over USB. On the EEGO A4, installation progress updates in roughly 10% steps. The screen may flash once when the result appears.
 
 - **Plugins**: Open **Settings → Connectivity → Plugins** to enable or disable SD-card plugins.
   - Clean installs start with plugins disabled; upgrades with existing plugins remain enabled. Disabling Plugins keeps plugin files on the SD card but stops their discovery and execution until enabled again.

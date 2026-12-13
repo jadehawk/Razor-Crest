@@ -2803,6 +2803,22 @@ void GfxRenderer::displayBuffer(HalDisplay::RefreshMode refreshMode) const {
   display.displayBuffer(refreshMode, fadingFix);
 }
 
+void GfxRenderer::displayWindow(int x, int y, int width, int height) const {
+#if CROSSPOINT_GRAY_UI
+  if (grayFrameActive_) {
+    displayBuffer();
+    return;
+  }
+#endif
+  physicalRect(x, y, width, height);
+  if (promotedRefreshPending_) {
+    displayBuffer();
+    return;
+  }
+  const auto mem = screenRectToAlignedMemRect(orientation, x, y, width, height, panelWidth, panelHeight);
+  if (mem.valid) display.displayWindow(mem.x, mem.y, mem.w, mem.h, fadingFix);
+}
+
 void GfxRenderer::displayBufferAsync(HalDisplay::RefreshMode refreshMode) const {
   refreshMode = applyPromotedRefresh(refreshMode);
 #if CROSSPOINT_GRAY_UI

@@ -1,6 +1,7 @@
 #include "SdFirmwareUpdateActivity.h"
 
 #include <Arduino.h>
+#include <BoardConfig.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
 #include <I18n.h>
@@ -214,39 +215,44 @@ void SdFirmwareUpdateActivity::render(RenderLock&&) {
   const auto pageWidth = renderer.getScreenWidth();
   const auto pageHeight = renderer.getScreenHeight();
 
-  renderer.clearScreen();
-
-  const char* headerText = recoveryMode ? tr(STR_RECOVERY_MODE) : tr(STR_SD_FIRMWARE_UPDATE);
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, headerText);
-
   const auto lineHeight = renderer.getLineHeight(UI_10_FONT_ID);
   const auto top = (pageHeight - lineHeight) / 2;
+  const int barY = top + lineHeight + metrics.verticalSpacing;
+  const int detailY = barY + transferprogress::kBarHeight + lineHeight + 2 * metrics.verticalSpacing;
+  const int warningY = detailY + lineHeight + metrics.verticalSpacing;
+  const bool a4 = BoardConfig::isEegoA4();
+  const unsigned step = a4 ? 10 : 1;
+  const bool hasProgress = state == State::UPDATING && lastRenderedPercent <= 100;
+  const bool progressOnly = hasProgress && !renderer.isGrayFrame();
+  if (state == State::UPDATING) {
+    const unsigned int pct =
+        transferprogress::percent(writtenBytes, firmwareSize);
+    if (hasProgress && pct / step == lastRenderedPercent / step) return;
+    lastRenderedPercent = pct;
+  }
+
+  if (progressOnly) {
+    renderer.fillRect(0, barY, pageWidth, warningY - barY, false);
+  } else {
+    renderer.clearScreen();
+    const char* headerText = recoveryMode ? tr(STR_RECOVERY_MODE) : tr(STR_SD_FIRMWARE_UPDATE);
+    GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, headerText);
+  }
 
   if (state == State::VALIDATING) {
     renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_VALIDATING_FIRMWARE));
   } else if (state == State::UPDATING) {
-    // Throttle redraws to once per percent.
-    const unsigned int pct =
-        firmwareSize > 0 ? static_cast<unsigned int>(transferprogress::percent(writtenBytes, firmwareSize)) : 0;
-    if (pct == lastRenderedPercent) {
-      return;
-    }
-    lastRenderedPercent = pct;
-
-    renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_UPDATING), true, EpdFontFamily::BOLD);
-
-    int y = top + lineHeight + metrics.verticalSpacing;
     GUI.drawProgressBar(
         renderer,
-        Rect{metrics.contentSidePadding, y, pageWidth - metrics.contentSidePadding * 2, transferprogress::kBarHeight},
-        static_cast<int>(pct), 100);
-    y += transferprogress::kBarHeight + metrics.verticalSpacing;
-    // Percent label is drawn by BaseTheme::drawProgressBar; this slot is left intentionally empty
-    // so the do-not-power-off line below stays at the same Y as before.
-    y += lineHeight + metrics.verticalSpacing;
-    renderer.drawCenteredText(UI_10_FONT_ID, y, transferprogress::formatTransfer(writtenBytes, firmwareSize).c_str());
-    y += lineHeight + metrics.verticalSpacing;
-    renderer.drawCenteredText(UI_10_FONT_ID, y, tr(STR_FIRMWARE_UPDATE_DO_NOT_POWER_OFF));
+        Rect{metrics.contentSidePadding, barY, pageWidth - metrics.contentSidePadding * 2, transferprogress::kBarHeight},
+        lastRenderedPercent, 100);
+    renderer.drawCenteredText(UI_10_FONT_ID, detailY, transferprogress::formatTransfer(writtenBytes, firmwareSize).c_str());
+    if (progressOnly) {
+      renderer.displayWindow(0, barY, pageWidth, warningY - barY);
+      return;
+    }
+    renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_UPDATING), true, EpdFontFamily::BOLD);
+    renderer.drawCenteredText(UI_10_FONT_ID, warningY, tr(STR_FIRMWARE_UPDATE_DO_NOT_POWER_OFF));
   } else if (state == State::SUCCESS) {
     renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_UPDATE_COMPLETE), true, EpdFontFamily::BOLD);
     const int hintY = top + lineHeight + metrics.verticalSpacing;
@@ -268,5 +274,9 @@ void SdFirmwareUpdateActivity::render(RenderLock&&) {
     }
   }
 
-  renderer.displayBuffer();
+  // Clean once when the result replaces a progress bar that advanced on A4.
+  const bool clean = a4 && (state == State::SUCCESS || state == State::FAILED) && lastRenderedPercent >= step &&
+                     lastRenderedPercent <= 100;
+  if (clean) lastRenderedPercent = 101;
+  renderer.displayBuffer(clean ? HalDisplay::FULL_REFRESH : HalDisplay::FAST_REFRESH);
 }
