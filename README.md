@@ -100,22 +100,56 @@ Without Dessen, stock CrossPoint uses the Reading Statistics WebUI instead of th
 
 ## What Razor-Crest Adds to CrossPoint
 
-Razor-Crest retains the original CrossPoint reading experience while introducing additional customization, statistics, and plugin capabilities not currently included in stock CrossPoint firmware.
+Razor-Crest retains the CrossPoint reading experience while adding customization, reading tools, statistics, and plugin capabilities. The following describes the current Razor-Crest branch; availability depends on the device, installed extensions, and firmware release.
 
-- **Installable UI Themes** — Customize the reader's interface, including the home screen, headers, settings, artwork, and compatible UI fonts. Install or switch themes without reflashing firmware. Includes support for the [HALO theme](https://github.com/jadehawk/halo.crosspoint-theme), inspired by [IOSDEC's original CrossPoint HALO](https://github.com/iosdec/crosspoint-halo).
-- **Reader Decorators / Paper Guides** — Display optional Ruled Paper or Graph Paper behind EPUB text, with adjustable darkness, line thickness, spacing, and dotted styling. Configure it from Reader settings or the menu inside an open book.
-- **Standalone Wallpaper Packs** — Install and manage complete wallpaper collections directly from Plugin Hub. Select individual collections for the sleep screen, independently of the active UI theme.
-- **Timed Sleep-Screen Refresh** — Automatically rotate wallpapers while the reader is asleep, with configurable intervals ranging from 1 minute to 24 hours. Includes device-specific wake handling and battery-consumption warnings on the X3.
-- **Enhanced Reading Statistics integration** — Support the independent Reading Statistics plugin with native reading history, cached book covers, pairing, and compatible server synchronization on supported Razor-Crest firmware.
-- **Reading Statistics dashboard** — With Dessen and the compatible plugin installed, browse device and book statistics, weekly activity, reading calendars, local books and available server totals.
-- **Reading Statistics sleep customization** — Select a full-screen statistics image or configure a transparent overlay; the FULL plugin variant supports a native overlay editor on compatible PSRAM devices.
-- **Reading Statistics import** — Import supported CrossInk 2.0 and vCodex history through the native integration, preserving the original records.
-- **Enhanced Plugin Catalog Browsing** — Additional image previews, visual catalog layouts, cached content, and refresh controls for discovering and managing supported extensions.
-- **Dedicated Plugin Management Web UI** — Manage every installed plugin from a separate Plugins page, including plugins without browser-based settings. View plugin details and use Reinstall or Remove controls.
-- **Improved KOReader Sync Interface** — Compare local and remote reading positions using visual progress cards showing percentages, pages, chapters, and device information before choosing which position to keep.
-- **Automatic KOReader Progress Sync** — Optional Sync on Sleep and Sync on Book Open settings attempt to synchronize reading progress without a manual sync action when a configured sync server is reachable.
+### Reading experience
 
-These are **Razor-Crest additions**, not a claim that the underlying Plugin System, Plugin Hub, standard plugin installation, KOReader progress sync, the Dessen dashboard, or the merged static-catalog pagination fix are exclusive to this fork. Plugins such as [Wallpaper Downloader](https://github.com/jadehawk/wallpapers.crosspoint-plugin) and [Send2Ereader](https://github.com/jadehawk/send2ereader.crosspoint-plugin) remain separate, capability-based projects that can work with other compatible firmware.
+- **Customizable reader status bars** — Configure independent top and bottom text bars, book and chapter progress bars, chapter markers, font sizes, vertical offsets, separators, and title wrapping. Choose Classic, Balanced, Detailed, Minimal, Immersive, or Custom presets. Available indicators include book/chapter titles, page numbers, chapter percentage, session pages, and estimated time remaining in the chapter or book. Available metrics depend on the book format.
+- **Text weight** — Choose Normal, Medium, or Heavy text without changing the font family.
+- **Expanded vector font sizes** — Select sizes from 8 pt up to 22 pt on standard non-PSRAM readers or 48 pt on standard PSRAM readers; scaled high-resolution boards can reach 72 pt with PSRAM. Actual limits depend on the board and font type.
+- **Reader Decorators / Paper Guides** — Display optional Ruled Paper or Graph Paper behind EPUB text with adjustable darkness, thickness, spacing, and dotted styling, without changing pagination.
+- **Dictionary enhancements** — Apply reader typography to definitions and optionally use a short press for dictionary lookup. The native [Vocabulary and Highlights browser](docs/vocabulary-highlights-native.md) provides offline access, vocabulary learning status, and reversible hiding of records through a compatible plugin.
+
+### Appearance and home screen
+
+- **Installable SD-card UI themes** — Customize supported Home layouts, headers, settings, artwork, and compatible UI fonts without reflashing. Try the [HALO theme](https://github.com/jadehawk/halo.crosspoint-theme), inspired by [IOSDEC's original HALO](https://github.com/iosdec/crosspoint-halo), or the [Snoopy theme](https://github.com/jadehawk/snoopy.crosspoint-theme).
+- **Customizable Home menu** — Show, hide, and reorder shortcuts on the list-style Home screen, including compatible plugin shortcuts. Scroll to reach additional shortcuts using touch or physical buttons.
+- **Continue Reading book carousel** — On compatible SD themes, browse recently opened books within one book card, with a hardware-aware book limit.
+- **Settings navigation** — Choose List, Tabs, or Follow theme for the Settings interface.
+
+### Reading statistics and synchronization
+
+- **Native Reading Statistics integration** — Track reading sessions of at least 10 seconds and maintain unified reading history, cached book covers, and reading totals. With a compatible Reading Statistics plugin installed, browse overall and per-book statistics, weekly activity, calendars, and available server totals.
+- **Server integration** — Pair with a compatible statistics server, upload history in batches, refresh cached totals, and view supported daily and yearly goals. Optional automatic refresh checks whether the cache is at least 12 hours old.
+- **Reading history import** — Import supported CrossInk 2.0 and vCodex history while preserving original records.
+- **Enhanced KOReader Sync** — Compare local and remote positions with visual cards showing progress, pages, chapters, and device information. Optional Sync on Book Open complements the Sync on Sleep feature shared with upstream CrossPoint.
+
+### Sleep screen enhancements
+
+- **Native Reading Statistics sleep images** — Use a statistics page as a sleep image on supported Razor-Crest firmware with the compatible plugin.
+- **Statistics overlays** — Configure transparent overlays through the plugin WebUI or the native editor in the FULL variant on supported PSRAM devices. Existing owned overlays can be refreshed after successful native server updates. Stock CrossPoint supports the WebUI-generated overlay but does not provide the same native integration.
+- **Standalone wallpaper packs** — Install named wallpaper collections from Plugin Hub and select them independently of the active UI theme.
+- **Timed Sleep-Screen Refresh** — Rotate a custom sleep source from 1 minute to 24 hours on supported timer-wake hardware, including Cover + Custom when the custom source is shown. A valid book cover remains unchanged. This feature is unavailable on Metalio E-Ink4 and E-Ink4 Plus.
+
+### Plugins and connectivity
+
+- **Enhanced Plugin Hub catalog** — Image previews, visual catalog layouts, cached content, refresh controls, and hardware-aware package variant selection.
+- **Extended Dessen runtime** — Native reading-history and cover services, application permissions, configured KOSync access, and memory-aware network suspension and resumption for compatible apps.
+- **Dedicated plugin management WebUI** — View installed plugin details, reinstall, or remove plugins from a separate Plugins page, including plugins without browser-based settings.
+- **LocalSend integration** — Receive files over the local network using the compatible [LocalSend plugin](https://github.com/jadehawk/localsend.crosspoint-plugin) and native receiver.
+- **Unified transfer progress** — Consistent progress bars and readable transferred/total sizes across supported downloads and firmware updates.
+
+### Device-specific enhancements
+
+- **X3 automatic rotation** — Optional gravity-based reading orientation on supported X3 hardware.
+- **Metalio E-Ink4 Plus (beta)** — Resolution-aware typography and native-resolution sleep images and statistics overlays, configurable shortcut-button tap/double-tap/long-press actions, and [panel-specific grayscale tuning](docs/gray16-tuning.md). The Plus uses gray antialiasing for UI edges and up to 16 gray levels for suitable sleep covers; book pages retain their four-tone rendering path.
+- **Hardware-aware memory use** — PSRAM-dependent font limits and plugin package selection allow more capable devices to offer larger fonts and richer applications without imposing the same memory requirements on X3/X4.
+
+### Firmware updates
+
+- **Razor-Crest Stable and Nightly channels** — Update directly from the firmware on supported boards and choose the release channel. Metalio E-Ink4 Plus is available through Nightly and dedicated beta releases; see its [beta notes](docs/metalio-plus-beta.md) for partition-layout and switching restrictions.
+
+These are Razor-Crest enhancements, not a claim that all underlying functionality is exclusive. Stock CrossPoint already provides its own Plugin System, Plugin Hub, standard plugin management, vocabulary recording, Sync on Sleep, Cover + Custom, and Cover + Transparent. Dessen is an upstream development project as well. Independent plugins such as [Reading Statistics](https://github.com/jadehawk/reading-statistics.crosspoint-plugin), [Wallpaper Downloader](https://github.com/jadehawk/wallpapers.crosspoint-plugin), and [Send2Ereader](https://github.com/jadehawk/send2ereader.crosspoint-plugin) can also work on other firmware that supplies their required capabilities. Some Razor-Crest enhancements may later become part of upstream CrossPoint.
 
 ## See it in action
 
@@ -151,7 +185,7 @@ The native installer uses declared package contents and staged updates, with com
 
 [Reading Statistics](https://github.com/jadehawk/reading-statistics.crosspoint-plugin) is a separate plugin, not a Razor-Crest-exclusive application. Its Universal package provides the WebUI on compatible CrossPoint firmware and the on-device dashboard when Dessen is available. Local statistics do not require a server account.
 
-On supported Razor-Crest firmware, the native app also supports local reading history, book covers supplied by the firmware, server pairing, history upload and refresh, and supported CrossInk 2.0/vCodex imports. The plugin WebUI supports local statistics and compatible CrossPoint Sync or Techy-Notes Sync server totals.
+On supported Razor-Crest firmware, the native app also supports local reading history, book covers supplied by the firmware, server pairing, history upload and refresh, and supported CrossInk 2.0/vCodex imports. The plugin WebUI supports local statistics and compatible CrossPoint Sync or Techy-Notes Sync server totals. Razor-Crest records reading sessions from 10 seconds, supports batch history synchronization, and allows optional server cache refresh after 12 hours.
 
 The FULL variant adds native overlay editing and additional history and book-cache functionality on compatible devices with at least 2 MiB of PSRAM. X3/X4 use Universal. See the [plugin documentation](https://github.com/jadehawk/reading-statistics.crosspoint-plugin) for installation, capabilities, and current release notes.
 
@@ -168,7 +202,7 @@ The [photo comparison](#reading-statistics) above shows both options and the dif
 
 Custom sleep screens can use **All wallpapers** (the combined `/.sleep` and `/sleep` folders) or a named, installed wallpaper pack. The **Wallpaper Collection** selector appears when you choose Custom sleep; collections are resolution-aware, and the chosen collection stays separate from your UI theme.
 
-**Timed Sleep-Screen Refresh** can rotate locally saved wallpaper images while the reader remains asleep. The current menu offers **Off, 1 minute, 15 minutes, 30 minutes, 1 hour, 3 hours, 6 hours, 12 hours, and 24 hours**. Timer wakes perform SD/display work and return to deep sleep—not background plugin jobs or internet downloads. On X3, the firmware displays a battery-use warning; actual drain depends on the interval and hardware.
+**Timed Sleep-Screen Refresh** can rotate locally saved wallpaper images while the reader remains asleep on supported timer-wake hardware. It also applies to Cover + Custom when the custom source is shown; a valid book cover is left unchanged. Metalio E-Ink4 and E-Ink4 Plus do not offer timed refresh. The current menu offers **Off, 1 minute, 15 minutes, 30 minutes, 1 hour, 3 hours, 6 hours, 12 hours, and 24 hours**. Timer wakes perform SD/display work and return to deep sleep—not background plugin jobs or internet downloads. On X3, the firmware displays a battery-use warning; actual drain depends on the interval and hardware.
 
 The separate [Wallpapers plugin](https://github.com/jadehawk/wallpapers.crosspoint-plugin) can browse image catalogs, preview/download wallpapers, and reuse an optional SD cache. A wallpaper **plugin** downloads images; a wallpaper **pack** is an installable collection for sleep-screen selection.
 
@@ -199,7 +233,7 @@ Themes can customize supported headers, home screens, settings/library presentat
 3. Select the **correct device** and use **Custom .bin** to flash the downloaded Razor-Crest binary. Do not choose an official upstream release when intending to install this fork.
 4. After flashing, enable **Settings → Connectivity → Plugins** if you want plugins and Plugin Hub. New installations default to disabled; existing plugin setups are preserved on upgrade.
 
-The fork's release workflow covers X3/X4, X4 Pro, X4 Classic, Seeed reTerminal Sticky, Paper Mono, MetalIO EInk4, EEGO A4, and BOOX Picco. OnePage Reader is CrossPoint-only because Razor-Crest exceeds its application partition limit. **Check the individual release assets** for actual availability and device naming; a listed build target is not a claim that every extension has been hardware-validated on that model. Use the firmware file built for your board only.
+The fork's release workflow covers X3/X4, X4 Pro, X4 Classic, Seeed reTerminal Sticky, Paper Mono, Metalio E-Ink4, EEGO A4, and BOOX Picco. Metalio E-Ink4 Plus is available through Nightly and dedicated beta releases, not the stable release matrix. Use the web flasher when switching between CrossPoint and Razor-Crest on the Plus because their partition layouts differ; see the [Metalio Plus beta notes](docs/metalio-plus-beta.md). OnePage Reader is CrossPoint-only because Razor-Crest exceeds its application partition limit. **Check the individual release assets** for actual availability and device naming; a listed build target is not a claim that every extension has been hardware-validated on that model. Use the firmware file built for your board only.
 
 ### USB-locked Xteink devices
 
