@@ -1148,6 +1148,24 @@ bool SleepActivity::renderTransparentOverlayPng(const std::string& path) const {
   PngToFramebufferConverter converter;
   LOG_DBG("SLP", "Rendering transparent PNG overlay: %s (%dx%d)", path.c_str(), dimensions.width, dimensions.height);
 
+#if CROSSPOINT_GRAY_UI
+  // EPDiy's overlay-mask path cannot reconstruct the cover's 16 gray levels.
+  // Compose the PNG directly into the same packed image as Cover only, then
+  // refresh once. A failed decode must never present a partly composed image.
+  if (overlayCover && SETTINGS.sleepScreenCoverFilter == CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::NO_FILTER) {
+    const auto coverPlacement = calculateBitmapPlacement(overlayCover->getWidth(), overlayCover->getHeight(), renderer);
+    auto* image =
+        renderer.prepareGray16Bitmap(*overlayCover, coverPlacement.x, coverPlacement.y, renderer.getScreenWidth(),
+                                     renderer.getScreenHeight(), coverPlacement.cropX, coverPlacement.cropY);
+    if (image) {
+      config.gray16Target = image;
+      const bool decoded = converter.decodeToFramebuffer(path, renderer, config);
+      config.gray16Target = nullptr;
+      if (decoded && renderer.presentGray16Bitmap()) return true;
+      LOG_ERR("SLP", "16-level cover overlay failed; using legacy rendering");
+    }
+  }
+#endif
   if (!converter.decodeToFramebuffer(path, renderer, config)) return false;
   const bool absolute = renderer.grayscaleCapabilities(sleepGrayscaleMode(renderer)).supported();
   const BwFrameKeeper bwFrame(renderer, !absolute);

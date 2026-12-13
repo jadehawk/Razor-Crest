@@ -148,6 +148,23 @@ struct DirectPixelWriter {
     if (colStart > colEnd) colStart = colEnd;
   }
 
+  // Blend a PNG luminance/alpha sample into a packed 16-level still image.
+  // The B/W framebuffer and gray planes are not touched. Preserve both the
+  // neighboring nibble and all fully transparent background pixels.
+  inline void blendGray16Pixel(uint8_t* target, int width, int height, int logicalX, uint8_t gray,
+                               uint8_t alpha) const {
+    if (!target || alpha == 0 || width <= 0 || (width & 1)) return;
+    const int px = rowPhyXBase + logicalX * phyXStepX;
+    const int py = rowPhyYBase + logicalX * phyYStepX;
+    if (px < 0 || px >= width || py < 0 || py >= height) return;
+    uint8_t& byte = target[static_cast<size_t>(py) * (width / 2) + px / 2];
+    const int shift = (px & 1) ? 0 : 4;
+    const unsigned under = (byte >> shift) & 15u;
+    // Round once, after blending in luminance space, to preserve the 16 levels.
+    const unsigned ink = ((255u - gray) * 15u * alpha + under * 255u * (255u - alpha) + 32512u) / 65025u;
+    byte = static_cast<uint8_t>((byte & ~(15u << shift)) | (ink << shift));
+  }
+
   // Write a single 2-bit dithered pixel value to the framebuffer.
   // Must be called after beginRow() for the current row.
   // No bounds checking — caller guarantees coordinates are valid.

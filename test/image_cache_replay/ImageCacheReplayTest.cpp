@@ -96,6 +96,78 @@ TEST_F(ImageCacheReplayTest, PartialPngFlushesCompletedRowsAndDropsCache) {
   EXPECT_FALSE(FileTest::files.contains(config.cachePath));
 }
 
+TEST_F(ImageCacheReplayTest, IndexedPngCompositesOver16LevelCoverInEveryOrientation) {
+  constexpr int ALPHA[] = {255, 0, 64, 255};
+  constexpr uint8_t TRNS[] = {0, 0, 0, 4, 't', 'R', 'N', 'S', 255, 0, 64, 255, 0xb0, 0xed, 0xc0, 0xe3};
+  auto& input = FileTest::files["overlay.png"];
+  input.assign(std::begin(INDEXED_PNG), std::end(INDEXED_PNG));
+  input.insert(input.begin() + 57, std::begin(TRNS), std::end(TRNS));
+  PngToFramebufferConverter png;
+  const int stride = renderer.physicalWidth / 2;
+  const size_t imageBytes = stride * renderer.physicalHeight;
+  Bytes background(imageBytes + 2 * GUARD, 0xa5);
+  for (size_t i = 0; i < imageBytes; ++i) background[GUARD + i] = static_cast<uint8_t>(i * 29 + 7);
+  config.useDithering = false;
+  config.preserveAlpha = true;
+  for (const auto orientation : {GfxRenderer::Portrait, GfxRenderer::PortraitInverted, GfxRenderer::LandscapeClockwise,
+                                 GfxRenderer::LandscapeCounterClockwise}) {
+    renderer.orientation = orientation;
+    auto actual = background;
+    auto expected = background;
+    config.gray16Target = actual.data() + GUARD;
+    resetFrame();
+    for (int y = 0; y < HEIGHT; ++y) {
+      for (int x = 0; x < WIDTH; ++x) {
+        const int lx = config.x + x, ly = config.y + y;
+        int px, py;
+        switch (orientation) {
+          case GfxRenderer::Portrait:
+            px = ly;
+            py = renderer.physicalHeight - 1 - lx;
+            break;
+          case GfxRenderer::PortraitInverted:
+            px = renderer.physicalWidth - 1 - ly;
+            py = lx;
+            break;
+          case GfxRenderer::LandscapeClockwise:
+            px = renderer.physicalWidth - 1 - lx;
+            py = renderer.physicalHeight - 1 - ly;
+            break;
+          default:
+            px = lx;
+            py = ly;
+            break;
+        }
+        auto& byte = expected[GUARD + py * stride + px / 2];
+        const int shift = px % 2 ? 0 : 4;
+        const int old = (byte >> shift) & 15;
+        const int i = (x + y) % 4;
+        const double opacity = ALPHA[i] / 255.0;
+        const int ink = static_cast<int>(old * (1 - opacity) + (255 - SHADES[i]) / 17.0 * opacity + 0.5);
+        byte = static_cast<uint8_t>((byte & ~(15 << shift)) | (ink << shift));
+      }
+    }
+    ASSERT_TRUE(png.decodeToFramebuffer("overlay.png", renderer, config));
+    EXPECT_EQ(actual, expected);
+    EXPECT_EQ(frame, initialFrame());
+    EXPECT_FALSE(FileTest::files.contains(config.cachePath));
+  }
+}
+
+TEST_F(ImageCacheReplayTest, FailedGray16OverlayDoesNotModifyLegacyFramebufferOrCache) {
+  FileTest::files["overlay.png"] = {std::begin(PARTIAL_PNG), std::end(PARTIAL_PNG)};
+  const size_t imageBytes = renderer.physicalWidth * renderer.physicalHeight / 2;
+  Bytes image(imageBytes + 2 * GUARD, 0xa5);
+  config.gray16Target = image.data() + GUARD;
+  config.preserveAlpha = true;
+  PngToFramebufferConverter png;
+  ASSERT_FALSE(png.decodeToFramebuffer("overlay.png", renderer, config));
+  EXPECT_EQ(frame, initialFrame());
+  EXPECT_FALSE(FileTest::files.contains(config.cachePath));
+  EXPECT_TRUE(std::all_of(image.begin(), image.begin() + GUARD, [](uint8_t b) { return b == 0xa5; }));
+  EXPECT_TRUE(std::all_of(image.end() - GUARD, image.end(), [](uint8_t b) { return b == 0xa5; }));
+}
+
 TEST_F(ImageCacheReplayTest, JpegPixelsAndCacheSurviveRowScratchOomAndCacheWriteFailure) {
   Bytes jpegBytes(std::begin(GRAY_JPEG), std::end(GRAY_JPEG));
   // JPEGDEC rejects files shorter than 256 bytes. Add a 96-byte JPEG comment.

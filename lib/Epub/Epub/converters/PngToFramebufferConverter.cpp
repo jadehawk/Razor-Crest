@@ -80,8 +80,8 @@ struct PngContext {
 
 #if CROSSPOINT_ACCELERATED_IMAGES
 bool canBatchPortrait(const PngContext& ctx, const DirectPixelWriter& pixels) {
-  return ctx.config->useDithering && !ctx.config->preserveAlpha && !pixels.ditherBw && pixels.fb &&
-         pixels.phyXStepX == 0 && (pixels.phyYStepX == 1 || pixels.phyYStepX == -1) &&
+  return ctx.config->useDithering && !ctx.config->preserveAlpha && !ctx.config->gray16Target && !pixels.ditherBw &&
+         pixels.fb && pixels.phyXStepX == 0 && (pixels.phyYStepX == 1 || pixels.phyYStepX == -1) &&
          (pixels.phyXStepY == 1 || pixels.phyXStepY == -1) && ctx.config->x >= 0 && ctx.config->y >= 0 &&
          ctx.config->x < ctx.screenWidth && ctx.config->y < ctx.screenHeight && ctx.dstWidth > 0 && ctx.dstHeight > 0;
 }
@@ -491,7 +491,10 @@ int pngDrawCallback(PNGDRAW* pDraw) {
       int outX = outXBase + dstX;
       if (outX < screenWidth) {
         const uint8_t alpha = ctx->alphaLineBuffer ? ctx->alphaLineBuffer[srcX] : 255;
-        if (alpha >= 8 && alpha > alphaThreshold4x4(outX, outY)) {
+        if (ctx->config->gray16Target) {
+          pw.blendGray16Pixel(ctx->config->gray16Target, ctx->renderer->getDisplayWidth(),
+                              ctx->renderer->getDisplayHeight(), outX, ctx->grayLineBuffer[srcX], alpha);
+        } else if (alpha >= 8 && alpha > alphaThreshold4x4(outX, outY)) {
           uint8_t gray = ctx->grayLineBuffer[srcX];
 
           uint8_t ditheredGray;
@@ -643,7 +646,7 @@ bool PngToFramebufferConverter::decodeToFramebuffer(const std::string& imagePath
   // tRNS chunks are parsed during decode(), so hasAlpha() is not reliable yet
   // for color-key and indexed transparency. Reserve the alpha line whenever
   // the caller requests preservation; opaque pixels simply store alpha 255.
-  const bool retainAlpha = config.preserveAlpha;
+  const bool retainAlpha = config.preserveAlpha || config.gray16Target;
   const size_t lineBufferBytes = grayBufSize * (retainAlpha ? 2u : 1u);
   auto lineBuffers = makeUniqueNoThrow<uint8_t[]>(lineBufferBytes);
   if (!lineBuffers) {
@@ -659,7 +662,7 @@ bool PngToFramebufferConverter::decodeToFramebuffer(const std::string& imagePath
   // unlike the old full-image buffer it neither competes with the ~44KB decoder
   // nor forces larger images to skip caching - which previously meant a full
   // re-decode on every one of an image page's ~14 render passes.
-  ctx.caching = !config.preserveAlpha && !config.cachePath.empty();
+  ctx.caching = !retainAlpha && !config.cachePath.empty();
   if (ctx.caching) {
     if (!ctx.cache.begin(config.cachePath, ctx.dstWidth, ctx.dstHeight, config.x, config.y, 1)) {
       LOG_ERR("PNG", "Failed to start cache stream, continuing without caching");

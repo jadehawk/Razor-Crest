@@ -628,6 +628,11 @@ class GfxRenderer {
   // is then undefined (rewindToData() before drawing it another way).
   bool displayGray16Bitmap(const Bitmap& bitmap, int x, int y, int maxWidth, int maxHeight, float cropX = 0,
                            float cropY = 0) const;
+  // Prepare the existing packed physical-panel image without refreshing. The
+  // returned buffer belongs to the renderer; composite into it before presenting.
+  uint8_t* prepareGray16Bitmap(const Bitmap& bitmap, int x, int y, int maxWidth, int maxHeight, float cropX = 0,
+                               float cropY = 0) const;
+  bool presentGray16Bitmap() const;
 #else
   static bool isGrayFrame() { return false; }
 #endif

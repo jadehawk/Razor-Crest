@@ -23,6 +23,9 @@ struct RenderConfig {
   float sourceCropY = 0.0f;         // Fraction cropped equally from the top and bottom edges
   bool preserveAlpha = false;       // Skip transparent pixels instead of compositing them against white
   std::string cachePath;            // If non-empty, decoder will write pixel cache to this path
+  // PNG-only: composite over a renderer-owned packed physical 16-level image
+  // (width/2 bytes per row, 0 white .. 15 black, high nibble first).
+  uint8_t* gray16Target = nullptr;
 };
 
 class ImageToFramebufferDecoder {

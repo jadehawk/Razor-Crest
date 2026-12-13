@@ -961,16 +961,16 @@ bool GfxRenderer::displayGrayFrame(const HalDisplay::RefreshMode refreshMode) co
   return display.displayGray16Image(grayImage_, refreshMode == HalDisplay::FAST_REFRESH);
 }
 
-bool GfxRenderer::displayGray16Bitmap(const Bitmap& bitmap, int x, int y, int maxWidth, int maxHeight,
-                                      const float cropX, const float cropY) const {
+uint8_t* GfxRenderer::prepareGray16Bitmap(const Bitmap& bitmap, int x, int y, int maxWidth, int maxHeight,
+                                          const float cropX, const float cropY) const {
   if (uiScaleActive_) {
     const PhysicalScope off(*this);
     spRect(x, y, maxWidth, maxHeight);
     if (std::abs(maxWidth - bitmap.getWidth()) <= 1) maxWidth = bitmap.getWidth();
     if (std::abs(maxHeight - bitmap.getHeight()) <= 1) maxHeight = bitmap.getHeight();
-    return displayGray16Bitmap(bitmap, x, y, maxWidth, maxHeight, cropX, cropY);
+    return prepareGray16Bitmap(bitmap, x, y, maxWidth, maxHeight, cropX, cropY);
   }
-  if (!display.supportsGray16Image() || display.isInverted()) return false;
+  if (!display.supportsGray16Image() || display.isInverted()) return nullptr;
 
   // Where the luminance comes from.
   Bitmap copy(bitmap.source(), false, false, bitmap.dataEnd());
@@ -978,7 +978,7 @@ bool GfxRenderer::displayGray16Bitmap(const Bitmap& bitmap, int x, int y, int ma
   if (bitmap.getBpp() < 8) {
     if (copy.parseHeaders() != BmpReaderError::Ok || copy.getBpp() != 8 || copy.getWidth() != bitmap.getWidth() ||
         copy.getHeight() != bitmap.getHeight()) {
-      return false;
+      return nullptr;
     }
     gray = &copy;
   }
@@ -986,7 +986,7 @@ bool GfxRenderer::displayGray16Bitmap(const Bitmap& bitmap, int x, int y, int ma
   const size_t imageBytes = static_cast<size_t>(panelWidth / 2) * panelHeight;
   if (!grayImage_)
     grayImage_ = static_cast<uint8_t*>(heap_caps_malloc(imageBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  if (!grayImage_) return false;
+  if (!grayImage_) return nullptr;
   memset(grayImage_, 0, imageBytes);  // white
 
   // The placement drawBitmap() uses: crop, fit by scaling down only, offset.
@@ -1010,7 +1010,7 @@ bool GfxRenderer::displayGray16Bitmap(const Bitmap& bitmap, int x, int y, int ma
   const bool isScaled = hasTargetBounds && scale < 1.0f;
 
   auto scratch = makeUniqueNoThrow<uint8_t[]>(static_cast<size_t>(width) + gray->getRowBytes());
-  if (!scratch) return false;
+  if (!scratch) return nullptr;
   uint8_t* const lum = scratch.get();
   uint8_t* const raw = lum + width;
   // 256 gray values into 16 levels: an ordered dither between neighbouring
@@ -1025,7 +1025,7 @@ bool GfxRenderer::displayGray16Bitmap(const Bitmap& bitmap, int x, int y, int ma
     screenY += y;
     if (screenY < 0) continue;
     if (screenY >= screenHeight) break;
-    if (gray->readRowGray(row, lum, raw) != BmpReaderError::Ok) return false;
+    if (gray->readRowGray(row, lum, raw) != BmpReaderError::Ok) return nullptr;
     for (int col = cropPixX; col < width - cropPixX; ++col) {
       int screenX = col - cropPixX;
       if (isScaled) screenX = static_cast<int>(std::floor(screenX * scale));
@@ -1044,11 +1044,21 @@ bool GfxRenderer::displayGray16Bitmap(const Bitmap& bitmap, int x, int y, int ma
     }
   }
 
+  return grayImage_;
+}
+
+bool GfxRenderer::presentGray16Bitmap() const {
+  if (!grayImage_ || !display.supportsGray16Image() || display.isInverted()) return false;
   // With the panel's own table for this one frame, then back to the UI's.
   if (grayLevelsApplied_) display.setGray16Levels(nullptr);
   const bool shown = display.displayGray16Image(grayImage_, false);
   if (grayLevelsApplied_) display.setGray16Levels(kGrayUiLevels);
   return shown;
+}
+
+bool GfxRenderer::displayGray16Bitmap(const Bitmap& bitmap, int x, int y, int maxWidth, int maxHeight,
+                                      const float cropX, const float cropY) const {
+  return prepareGray16Bitmap(bitmap, x, y, maxWidth, maxHeight, cropX, cropY) && presentGray16Bitmap();
 }
 #endif
 
