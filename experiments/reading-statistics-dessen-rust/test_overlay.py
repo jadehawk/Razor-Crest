@@ -10,7 +10,7 @@ import time
 import zlib
 from pathlib import Path
 
-def check_png(data,w,h,position):
+def check_png(data,w,h,position,metrics=7):
     assert data[:8]==b"\x89PNG\r\n\x1a\n"
     chunks={};pos=8
     while pos<len(data):
@@ -26,10 +26,19 @@ def check_png(data,w,h,position):
     assert len(raw)==h*stride
     assert all(raw[i*stride]==0 for i in range(h))
     active=[i for i in range(h) if any(raw[i*stride+1:(i+1)*stride])]
-    assert active and active[0]>=40 and active[-1]<h-64
-    if position==1: assert active[0]==40
-    elif position==2: assert abs(active[0]+active[-1]-(h-1))<=1
-    else: assert active[-1]==h-65
+    metalio=(w,h)==(684,1216)
+    top_margin,bottom_margin=(60,95) if metalio else (40,64)
+    assert active and active[0]>=top_margin and active[-1]<h-bottom_margin
+    if position==1: assert active[0]==top_margin
+    elif position==2: assert abs(active[0]+active[-1]-(h-1))<=(2 if metalio else 1)
+    else: assert active[-1]==h-bottom_margin-1
+    if metalio:
+        # The card spans the physical canvas, not the centered logical UI rectangle.
+        mid=raw[active[len(active)//2]*stride:(active[len(active)//2]+1)*stride]
+        visible=[x for x in range(w) if (mid[1+x//4]>>(6-2*(x%4)))&3]
+        assert (visible[0],visible[-1])==(18,665)
+        expected=(44+metrics*30)*3//2
+        assert abs(len(active)-expected)<=1,(len(active),expected)
     assert not any(raw[:stride]) and not any(raw[-stride:])
     assert any(b==0x55 for b in raw) and any(b==0xaa for b in raw)
     return active
@@ -52,7 +61,7 @@ def main(host,app,renderer):
         for path in pngs.glob("*.png"):
             w,h,b,d,t=path.stem.split("-")
             check_png(path.read_bytes(),int(w),int(h),int(t))
-        assert len(list(pngs.glob("*.png")))==189
+        assert len(list(pngs.glob("*.png")))==252
         sd=root/"sd";folder=sd/"app";folder.mkdir(parents=True);(sd/".crosspoint").mkdir()
         history=sd/".crosspoint"/"reading_sessions.jsonl"
         history.write_text(json.dumps(dict(doc="a"*32,start=int(time.time()),secs=3900,tz=0,to=10000,title="Book"))+"\n")
@@ -165,6 +174,32 @@ def main(host,app,renderer):
         assert "Overlay refreshed" in trace
         assert "WebUI snapshot" in trace
         print("Daily/yearly goal modal: physical increment, cancel, touch + and Apply PASS")
+        data=json.loads(prefs.read_text());data.update(source="Device",device="metalio_eink4_plus",position="Bottom");prefs.write_text(json.dumps(data))
+        for screen in ("456x810","456x811","684x1216"):
+            trace=run_clean(host,app,sd,b"pcpcbb",screen=screen)
+            assert "Overlay refreshed" in trace,trace[-5000:]
+            check_png(live.read_bytes(),684,1216,0,metrics=6)
+            assert json.loads(prefs.read_text())["device"]=="metalio_eink4_plus"
+            assert live.read_bytes()==owner.read_bytes()
+        # The actual Metalio reports a 454x802 drawable area inside a 456x811
+        # logical panel. Exercise the real guest ABI with nonzero safe insets.
+        host_root=Path(host).resolve().parents[1]
+        sdk=Path(__file__).resolve().parents[2]/"freeink-sdk"
+        source=(host_root/"host/main.cpp").read_text()
+        needle='  if (const char* board = getenv("DESSEN_BOARD")) {'
+        assert source.count(needle)==1
+        fixture=root/"safe_area_host.cpp"
+        fixture.write_text(source.replace(needle,'  screen.safeArea = {1, 1, 8, 1};\n'+needle))
+        safe_host=root/"safe_area_host"
+        subprocess.run(["c++","-std=c++17","-O2","-Ivm","-Isdk","-Ifreeink","-Ihost",
+                        "-I"+str(sdk/"libs/ui/FreeInkUI/include"),str(fixture),
+                        "freeink/DessenFreeInk.cpp","host/DesktopServices.cpp","build/dessen_vm.o",
+                        "-lcrypto","-o",str(safe_host)],cwd=host_root,check=True)
+        trace=run_clean(str(safe_host),app,sd,b"pcpcbb",screen="456x811")
+        assert "Overlay refreshed" in trace,trace[-5000:]
+        check_png(live.read_bytes(),684,1216,0,metrics=6)
+        assert live.read_bytes()==owner.read_bytes()
+        print("Metalio 454x802 safe-area overlay generated at 684x1216: PASS")
     print("Native transparent PNG, shared preferences, wallpaper safety, ownership and manual update PASS")
 
 if __name__=="__main__":

@@ -1,4 +1,4 @@
-﻿// Host-only encoder stress test; same renderer source as the guest.
+// Host-only encoder stress test; same renderer source as the guest.
 #![allow(dead_code)]
 struct S(Vec<u8>);
 impl S {fn get(&self)->&[u8]{&self.0}}
@@ -16,13 +16,28 @@ fn main(){
   std::fs::write(root,&buf[..n]).unwrap();return;
  }
  let rows:Vec<(u8,S)>=[b"23h 59m".as_slice(),b"1439 / 1440 min",b"365 days",b"12345",b"123h 45m",b"12345h 59m",b"999 / 1000"].iter().enumerate().map(|(i,v)|(i as u8,S(v.to_vec()))).collect();
- for (w,h) in [(480,800),(528,792),(552,768)] {
+ assert_eq!(overlay_canvas_dimensions(456,810),(684,1216));
+ assert_eq!(overlay_canvas_dimensions(456,811),(684,1216));
+ assert_eq!(overlay_canvas_dimensions(684,1216),(684,1216));
+ // Model the actual safe area separately from the panel fields of dsn_device_info.
+ let mut device=[0u8;24];
+ for (pw,ph) in [(456u16,810u16),(456,811),(684,1216)]{
+  device[4..6].copy_from_slice(&pw.to_le_bytes());
+  device[6..8].copy_from_slice(&ph.to_le_bytes());
+  assert_eq!(overlay_device_dimensions(454,802,&device,24),(684,1216));
+ }
+ device[4..6].copy_from_slice(&480u16.to_le_bytes());
+ device[6..8].copy_from_slice(&800u16.to_le_bytes());
+ assert_eq!(overlay_device_dimensions(478,790,&device,24),(478,790));
+ assert_eq!(overlay_device_dimensions(454,802,&device,4),(454,802));
+ assert_eq!(overlay_device_dimensions(454,802,&[],24),(454,802));
+ for (w,h) in [(480,800),(528,792),(552,768),(684,1216)] {
   for border in 0..3{for decor in 0..7{for position in 0..3{
-   let mut buf=[0u8;5452];let p=OverlayPrefs{position,border,decor};
+   let mut buf=[0u8;8192];let p=OverlayPrefs{position,border,decor};
    let n=overlay_png(&mut buf,w,h,&p,&rows).unwrap_or_else(||panic!("overflow {w}x{h} {border} {decor} {position}"));
    max=max.max(n);
    std::fs::write(format!("{root}/{w}-{h}-{border}-{decor}-{position}.png"),&buf[..n]).unwrap();
   }}}
  }
- println!("All 189 native combinations rendered, largest PNG {max} bytes");
+ println!("All 252 native combinations rendered, largest PNG {max} bytes");
 }

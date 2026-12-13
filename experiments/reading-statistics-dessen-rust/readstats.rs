@@ -99,7 +99,7 @@ struct Home {
     rec: [u8; 1100],        // "path\ttitle\tauthor\t..." (DSN_SHELF_RECORD_MAX)
     cover: [u8; 2304],      // {u16 w, u16 h} + 1-bit rows, from dsn_book_cover
     #[cfg(not(universal))]
-    overlay_tail: [u8;2048], // extra bounded output storage, not used by networking
+    overlay_tail: [u8;4788], // Full-only PNG output capacity: 8192 bytes total
     f: [(usize, usize); 5], // path, title, author, progress, optional series
     percent: i32,           // 0..=100, or -1 if unknown
     cover_n: usize,
@@ -117,7 +117,7 @@ const _: () = assert!(core::mem::offset_of!(Home, overlay_tail) == HOME_REC_BYTE
 impl Home {
     #[cfg(not(universal))]
     fn overlay_scratch(&mut self) -> &mut [u8] {
-        unsafe { core::slice::from_raw_parts_mut(self as *mut Home as *mut u8, HOME_REC_BYTES+HOME_COVER_BYTES+2048) }
+        unsafe { core::slice::from_raw_parts_mut(self as *mut Home as *mut u8, HOME_REC_BYTES+HOME_COVER_BYTES+4788) }
     }
     fn network_scratch(&mut self) -> &mut [u8] {
         unsafe { core::slice::from_raw_parts_mut(self as *mut Home as *mut u8,
@@ -342,6 +342,8 @@ impl Ui {
 struct Ui {
     w: i32,
     h: i32,
+    #[cfg(not(universal))]
+    overlay_size: (usize,usize),
     ls: i32, // line heights: small, body, title. Everything is sized from these,
     lb: i32, // so the layout scales with the board's fonts.
     lt: i32,
@@ -402,7 +404,7 @@ pub extern "C" fn main() -> i32 {
         percent: 0,
         cover: [0; 2304],
         #[cfg(not(universal))]
-        overlay_tail:[0;2048],
+        overlay_tail:[0;4788],
         cover_n: 0,
         shelf_index: 0,
     };
@@ -417,7 +419,7 @@ pub extern "C" fn main() -> i32 {
     } else { None };
     #[cfg(not(universal))]
     let (latest,current_id,book_count,hash,cache,plan)=if have_sessions&&!use_native{
-        session_inventory(&home.rec[home.f[0].0..home.f[0].1],&mut home.cover,&mut home.overlay_tail)
+        session_inventory(&home.rec[home.f[0].0..home.f[0].1],&mut home.cover,&mut home.overlay_tail[..2048])
     }else{((0,0),[0;32],0,0,0,HistoryPlan::empty())};
     #[cfg(not(universal))]
     if !use_native{st.book_count=book_count;st.stock_hash=hash;st.stock_cache=cache;}
@@ -460,6 +462,8 @@ pub extern "C" fn main() -> i32 {
     let mut ui = Ui {
         w: (scr >> 16) as i32,
         h: (scr & 0xffff) as i32,
+        #[cfg(not(universal))]
+        overlay_size: overlay_device_dimensions((scr >> 16) as usize,(scr & 0xffff) as usize,&device,device_n),
         ls: dsn_line_height(SMALL),
         lb: dsn_line_height(BODY),
         lt: dsn_line_height(TITLE),

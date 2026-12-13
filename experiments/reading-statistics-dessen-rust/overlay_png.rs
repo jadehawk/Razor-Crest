@@ -91,14 +91,34 @@ fn overlay_motif_row(row:&mut [u8],decor:u8,x:usize,y:usize){
  let bits=OVERLAY_MOTIFS[decor as usize-1][y];
  for i in 0..16{if bits&(0x8000>>i)!=0{overlay_pixel(row,x+i,2);}}
 }
+// Metalio Plus exposes scaled UI coordinates on some firmware versions.
+// The sleep renderer consumes physical pixels, so always emit a native canvas.
+fn overlay_canvas_dimensions(w:usize,h:usize)->(usize,usize){
+ if w==456&&(h==810||h==811){(684,1216)}else{(w,h)}
+}
+// dsn_screen() is the safe area, whereas dsn_device() includes panel geometry.
+// Only the Metalio Plus mapping changes other than the existing drawable fallback.
+fn overlay_device_dimensions(w:usize,h:usize,device:&[u8],n:u32)->(usize,usize){
+ if n>=8&&device.len()>=8{
+  let pw=u16::from_le_bytes([device[4],device[5]]) as usize;
+  let ph=u16::from_le_bytes([device[6],device[7]]) as usize;
+  if overlay_canvas_dimensions(pw,ph)==(684,1216){return (684,1216);}
+ }
+ overlay_canvas_dimensions(w,h)
+}
 #[inline(never)]
 fn overlay_png(out:&mut [u8],w:usize,h:usize,p:&OverlayPrefs,rows:&[(u8,S)])->Option<usize>{
- if !(240..=800).contains(&w)||!(240..=1000).contains(&h)||rows.is_empty(){return None;}
+ let (w,h)=overlay_canvas_dimensions(w,h);
+ let metalio=w==684&&h==1216;
+ if !(240..=800).contains(&w)||(!(240..=1000).contains(&h)&&!metalio)||rows.is_empty(){return None;}
  let stride=1+(w+3)/4;let mut row=[0u8;201];let mut prev=[0u8;201];
+ let (layout_w,layout_h)=if metalio{(456,811)}else{(w,h)};
+ let mut logical=[0u8;115]; // 456 pixels at two bits per pixel plus filter byte
+
  let sx=2;let sy=3;let margin=12;let header=36;let rh=30;let card_h=header+rows.len()*rh+8;
  // Keep clear of bezel and the firmware's bottom USB charging strip.
- if card_h+40+64>h{return None;}
- let top=match p.position{1=>40,2=>(h-card_h)/2,_=>h-64-card_h};
+ if card_h+40+64>layout_h{return None;}
+ let top=match p.position{1=>40,2=>(layout_h-card_h)/2,_=>layout_h-64-card_h};
  out[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
  let mut hdr=[0u8;13];hdr[..4].copy_from_slice(&(w as u32).to_be_bytes());hdr[4..8].copy_from_slice(&(h as u32).to_be_bytes());hdr[8]=2;hdr[9]=3;
  let pos=png_chunk(out,8,b"IHDR",&hdr)?;
@@ -109,19 +129,26 @@ fn overlay_png(out:&mut [u8],w:usize,h:usize,p:&OverlayPrefs,rows:&[(u8,S)])->Op
  let(mut a,mut b)=(1u32,0u32);let mut repeats=0usize;
  for y in 0..h{
   row[..stride].fill(0);
-  if y>=top&&y<top+card_h{
-   let yy=y-top;
+  let ly=if metalio{y*2/3}else{y};
+  if ly>=top&&ly<top+card_h{
+   let yy=ly-top;
+   logical.fill(0);
+   let target:&mut [u8]=if metalio{&mut logical}else{&mut row};
+   let w=layout_w;
    for x in margin..w-margin{
     let edge=match p.border{1=>[1,4,0,3,2][((x-margin)/9)%5],2=>((x-margin)%16).abs_diff(8)/2,_=>0};
-    if yy>=edge&&yy<card_h-edge{overlay_pixel(&mut row,x,if x==margin||x==w-margin-1||yy==edge||yy==card_h-edge-1{2}else{1});}
+    if yy>=edge&&yy<card_h-edge{overlay_pixel(target,x,if x==margin||x==w-margin-1||yy==edge||yy==card_h-edge-1{2}else{1});}
    }
-   if (8..24).contains(&yy){overlay_motif_row(&mut row,p.decor,margin+6,yy-8);overlay_motif_row(&mut row,p.decor,w-margin-22,yy-8);}
-   let title=b"READING STATISTICS";if (7..28).contains(&yy){overlay_text_row(&mut row,title,(w-title.len()*12)/2,yy-7,sx,sy);}
-   if yy==31{for x in margin+6..w-margin-6{if p.border!=2||x%8<4{overlay_pixel(&mut row,x,2);}}}
+   if (8..24).contains(&yy){overlay_motif_row(target,p.decor,margin+6,yy-8);overlay_motif_row(target,p.decor,w-margin-22,yy-8);}
+   let title=b"READING STATISTICS";if (7..28).contains(&yy){overlay_text_row(target,title,(w-title.len()*12)/2,yy-7,sx,sy);}
+   if yy==31{for x in margin+6..w-margin-6{if p.border!=2||x%8<4{overlay_pixel(target,x,2);}}}
    if yy>=header&&yy<header+rows.len()*rh{
     let idx=(yy-header)/rh;let ry=(yy-header)%rh;let (id,value)=&rows[idx];let label=OVERLAY_LABELS[*id as usize];
-    overlay_text_row(&mut row,label,margin+6,ry,sx,sy);
-    overlay_text_row(&mut row,value.get(),(w-margin-6).saturating_sub(value.get().len()*12),ry,sx,sy);
+    overlay_text_row(target,label,margin+6,ry,sx,sy);
+    overlay_text_row(target,value.get(),(w-margin-6).saturating_sub(value.get().len()*12),ry,sx,sy);
+   }
+   if metalio{
+    for x in 0..684{let lx=x*2/3;let v=(logical[1+lx/4]>>(6-(lx%4)*2))&3;overlay_pixel(&mut row,x,v);}
    }
   }
   for &v in &row[..stride]{a=(a+v as u32)%65521;b=(b+a)%65521;}

@@ -9,7 +9,7 @@ const OVERLAY_LABELS:[&[u8];7]=[b"Today",b"Daily goal",b"Streak",b"Books finishe
 const OVERLAY_POSITIONS:[&[u8];3]=[b"Bottom",b"Top",b"Middle"];
 const OVERLAY_BORDERS:[&[u8];3]=[b"Plain",b"Ripped paper",b"Receipt"];
 const OVERLAY_DECORS:[&[u8];7]=[b"None",b"Tiny books",b"Flowers",b"Cats",b"Dogs",b"Birds",b"Airplanes"];
-const OVERLAY_DEVICES:[&[u8];11]=[b"xteink_x3",b"xteink_x4",b"xteink_x4_classic",b"xteink_x4_pro",b"picco",b"eego_a4",b"sticky",b"m5stack_paper_mono",b"metalio_eink4",b"onepage",b"other"];
+const OVERLAY_DEVICES:[&[u8];12]=[b"xteink_x3",b"xteink_x4",b"xteink_x4_classic",b"xteink_x4_pro",b"picco",b"eego_a4",b"sticky",b"m5stack_paper_mono",b"metalio_eink4",b"onepage",b"other",b"metalio_eink4_plus"];
 struct OverlayPrefs{enabled:bool,server:bool,position:u8,border:u8,decor:u8,mask:u8,goal:u32,year_goal:u32,device:u8}
 fn overlay_option(value:Option<&[u8]>,choices:&[&[u8]])->u8{choices.iter().position(|&v|Some(v)==value).unwrap_or(0) as u8}
 // Select the other ownership slot before replacing the live overlay.
@@ -70,7 +70,7 @@ impl OverlayPrefs{
   writer.field(b"goal",self.goal as u64);
   writer.field(b"yearGoal",self.year_goal as u64);
   writer.field(b"mask",self.mask as u64);
-  if self.device<11{writer.quoted(b"device",OVERLAY_DEVICES[self.device as usize]);}
+  if let Some(device)=OVERLAY_DEVICES.get(self.device as usize){writer.quoted(b"device",device);}
   writer.raw(b"}");
   let Some(n)=writer.finish()else{return false;};
   app_write(OVERLAY_SETTINGS,&scratch[..n])
@@ -165,7 +165,7 @@ impl Ui{
   let p=OverlayPrefs::load(scratch);
   if !p.enabled{return;}
   let metrics=OverlayMetrics::load(st,server,true,false,scratch);
-  let _=overlay_publish(&p,st,&metrics,month_day,self.w as usize,self.h as usize,scratch,false);
+  let _=overlay_publish(&p,st,&metrics,month_day,self.overlay_size.0,self.overlay_size.1,scratch,false);
  }
  // Single compact page; metrics are a 2-column group, every control uses the
  // same geometry for drawing, touch hit-testing and physical focus.
@@ -313,7 +313,7 @@ impl Ui{
      text(G,y,self.w-2*G,self.lt,if p.enabled{b"Generating Sleep Overlay"}else{b"Removing Sleep Overlay"},TITLE,CENTER,BOLD);
      text(G,y+self.lt+10,self.w-2*G,self.lb,b"Please wait...",BODY,CENTER,0);
      dsn_refresh();
-     status=overlay_publish(&p,st,server,month_day,self.w as usize,self.h as usize,scratch,true);
+     status=overlay_publish(&p,st,server,month_day,self.overlay_size.0,self.overlay_size.1,scratch,true);
     }
    }
   }
