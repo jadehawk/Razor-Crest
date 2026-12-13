@@ -14,6 +14,7 @@
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "EpubReaderActivity.h"
+#include "ProgressFile.h"
 #include "ReaderUtils.h"
 #include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
@@ -102,6 +103,9 @@ void ReaderActivity::rememberBookOnceRendered() {
 void ReaderActivity::onExit() {
   Activity::onExit();
 
+  // ActivityManager already holds the render lock during exit.
+  flushProgressCheckpoint(true);
+
   // The first page can finish rendering after the last reader loop.
   rememberBookOnceRendered();
 
@@ -134,7 +138,25 @@ void ReaderActivity::onExit() {
   endOfBookOptionsReady.store(false, std::memory_order_release);
 }
 
-void ReaderActivity::prepareForSleep() { flushReaderSession(); }
+void ReaderActivity::prepareForSleep() {
+  // ActivityManager holds the render lock, including for stacked readers.
+  flushProgressCheckpoint(true);
+  flushReaderSession();
+}
+
+bool ReaderActivity::flushProgressCheckpoint(bool force) {
+  return progressCheckpoint.flush(millis(), force, [this](const ProgressCheckpoint::Record& record) {
+    const auto* path = progressCachePath();
+    if (!path || !ProgressFile::writeAtomic(*path, record.bytes.data(), record.size)) return false;
+    LOG_DBG("PRG", "Progress checkpoint saved (%u bytes)", static_cast<unsigned>(record.size));
+    return true;
+  });
+}
+
+void ReaderActivity::tickProgressCheckpoint() {
+  RenderLock lock(RenderLock::Mode::Try);
+  if (lock.ownsLock()) flushProgressCheckpoint(false);
+}
 
 void ReaderActivity::flushReaderSession() {
   if (!readerSession.isEmitWorthy()) {
@@ -236,6 +258,7 @@ bool ReaderActivity::handleEndOfBookPageTurn(const bool prevTriggered, const boo
 }
 
 void ReaderActivity::loop() {
+  tickProgressCheckpoint();
   rememberBookOnceRendered();
   clearEndOfBookOptionsIfNeeded();
   if (handleEndOfBookMenu()) return;
@@ -262,6 +285,7 @@ void ReaderActivity::loop() {
 
 void ReaderActivity::render(RenderLock&&) {
   if (isAtEndOfBook()) {
+    flushProgressCheckpoint(true);
     if (!endOfBookOptions) {
       endOfBookOptions = makeUniqueNoThrow<EndOfBookOptions>(renderer);
       if (!endOfBookOptions) LOG_ERR("READER", "OOM: EndOfBookOptions");

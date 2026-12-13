@@ -139,9 +139,9 @@ class EpubReaderActivity final : public ReaderActivity {
   uint16_t buildViewportHeight = 0;
   bool partialRebuildStartFailed = false;
 
-  int lastSavedSpineIndex = -1;
-  int lastSavedPage = -1;
-  int lastSavedPageCount = -1;
+  int lastObservedSpineIndex = -1;
+  int lastObservedPage = -1;
+  int lastObservedPageCount = -1;
   // Chapter title shown in the status bar, cached per spine item.
   mutable int statusTitleSpine = -1;
   mutable std::string statusTitle;
@@ -184,7 +184,8 @@ class EpubReaderActivity final : public ReaderActivity {
   void clearDeferredReposition();
   bool pageTurnLocked(bool isForward);  // Caller holds RenderLock.
   void rememberCurrentContentOffset();
-  bool saveProgress(int spineIndex, int currentPage, int pageCount);
+  bool saveProgress(int spineIndex, int currentPage, int pageCount, bool force = true);
+  const std::string* progressCachePath() const override { return epub ? &epub->getCachePath() : nullptr; }
   void jumpToPercent(int percent);
   void onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction action);
   int currentTocIndex() const;

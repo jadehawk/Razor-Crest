@@ -9,7 +9,6 @@
 #include <algorithm>
 
 #include "CrossPointSettings.h"
-#include "ProgressFile.h"
 #include "ReaderActivity.h"
 #include "ReaderUtils.h"
 #include "XtcReaderChapterSelectionActivity.h"
@@ -329,16 +328,18 @@ void XtcReaderActivity::onReturnFromEndOfBook() {
   }
 }
 
-void XtcReaderActivity::saveProgress() const {
+void XtcReaderActivity::saveProgress() {
   if (!xtc) return;
   uint8_t data[4];
   data[0] = currentPage & 0xFF;
   data[1] = (currentPage >> 8) & 0xFF;
   data[2] = (currentPage >> 16) & 0xFF;
   data[3] = (currentPage >> 24) & 0xFF;
-  if (!ProgressFile::writeAtomic(xtc->getCachePath(), data, sizeof(data))) {
-    LOG_ERR("XTC", "Failed to save progress: page %lu", currentPage);
-  }
+  const uint32_t distance =
+      currentPage >= lastObservedPage ? currentPage - lastObservedPage : lastObservedPage - currentPage;
+  progressCheckpoint.observe(ProgressCheckpoint::Record::fromBytes(data, sizeof(data)), millis(), distance > 1);
+  lastObservedPage = currentPage;
+  flushProgressCheckpoint(false);
 }
 
 void XtcReaderActivity::loadProgress() {
@@ -347,7 +348,10 @@ void XtcReaderActivity::loadProgress() {
   if (Storage.openFileForRead("XTC", xtc->getCachePath() + "/progress.bin", f)) {
     uint8_t data[4];
     if (f.read(data, 4) == 4) {
-      currentPage = data[0] | (data[1] << 8) | (data[2] << 16) | (data[3] << 24);
+      progressCheckpoint.seed(ProgressCheckpoint::Record::fromBytes(data, sizeof(data)));
+      currentPage =
+          uint32_t(data[0]) | (uint32_t(data[1]) << 8) | (uint32_t(data[2]) << 16) | (uint32_t(data[3]) << 24);
+      lastObservedPage = currentPage;
       if (currentPage >= xtc->getPageCount() && xtc->getPageCount() > 0) {
         currentPage = xtc->getPageCount() - 1;
       }
