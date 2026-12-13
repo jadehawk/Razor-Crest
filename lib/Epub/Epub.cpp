@@ -77,10 +77,6 @@ Epub::Epub(std::string filepath, const std::string& cacheDir) : filepath(std::mo
   cachePath = findCachePath(this->filepath, cacheDir);
 }
 
-std::string Epub::cachePathFor(const std::string& filepath, const std::string& cacheDir) {
-  return makeCachePath(filepath, cacheDir, filepath);
-}
-
 bool Epub::findContentOpfFile(std::string* contentOpfFile, ZipFile* sharedZip) const {
   const auto containerPath = "META-INF/container.xml";
   size_t containerSize;
