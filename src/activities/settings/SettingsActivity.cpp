@@ -43,6 +43,7 @@
 #include "StatusBarSettingsActivity.h"
 #include "TextSettingsActivity.h"
 #include "WallpaperCollectionActivity.h"
+#include "VcomCalibrationActivity.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "activities/util/IntervalSelectionActivity.h"
@@ -442,7 +443,7 @@ void SettingsActivity::rebuildRowItems() {
       rowLabels_[i] = std::string("  ") + I18N.get(settings[i].nameId);
       item.label = rowLabels_[i].c_str();
     } else {
-      item.label = action == SettingAction::VcomDiagnostic ? "VCOM Diagnostic (Experimental)" :
+      item.label = action == SettingAction::VcomDiagnostic ? "VCOM Calibration (Experimental)" :
                    action == SettingAction::WallpaperCollection ? "Wallpaper Collection" : I18N.get(settings[i].nameId);
     }
     item.actionValue = static_cast<int16_t>(i);
@@ -607,24 +608,10 @@ void SettingsActivity::toggleSelectedSetting() {
 
     switch (setting.action) {
       case SettingAction::VcomDiagnostic: {
-        RenderLock lock;
-        if (!gpio.isUsbConnected()) {
-          GUI.drawPopup(renderer, "Connect USB power first");
-          delay(1500);
-          requestUpdate();
-          return;
-        }
-        GUI.drawPopup(renderer, "Measuring VCOM kickback...");
-        const int median = display.measureVcomKickback();
-        char message[64];
-        if (median > 0) {
-          snprintf(message, sizeof(message), "Raw median: %d mV (not applied)", median);
-        } else {
-          snprintf(message, sizeof(message), "VCOM diagnostic failed; default retained");
-        }
-        GUI.drawPopup(renderer, message);
-        delay(2000);
-        requestUpdate();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+        auto calibration = makeUniqueNoThrow<VcomCalibrationActivity>(renderer, mappedInput);
+        if (calibration) startActivityForResult(std::move(calibration), [this](const ActivityResult&) { requestUpdate(); });
+#endif
         return;
       }
       case SettingAction::WallpaperCollection: {

@@ -132,6 +132,10 @@ class HalDisplay {
   // several seconds and disturbs the image on screen: redraw afterwards.
   void refreshVcom() { einkDisplay.refreshVcom(); }
   int measureVcomKickback() { return einkDisplay.measureVcomKickback(); }
+  int measuredVcomMv() const { return einkDisplay.measuredVcomMv(); }
+  int activeVcomMv() const { return einkDisplay.activeVcomMv(); }
+  bool canApplyMeasuredVcom() const { return einkDisplay.canApplyMeasuredVcom(); }
+  bool setExperimentalVcom(bool apply) { return einkDisplay.setExperimentalVcom(apply); }
   // Power the panel down between frames, keeping its image; the next paint wakes it.
   void controllerIdle();
 
