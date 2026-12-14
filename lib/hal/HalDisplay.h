@@ -136,6 +136,11 @@ class HalDisplay {
   int activeVcomMv() const { return einkDisplay.activeVcomMv(); }
   bool canApplyMeasuredVcom() const { return einkDisplay.canApplyMeasuredVcom(); }
   bool setExperimentalVcom(bool apply) { return einkDisplay.setExperimentalVcom(apply); }
+  void configureVcomTrialStorage(bool (*load)(int&, int&, int&, uint32_t&),
+                                 bool (*save)(int, int, int, uint32_t)) {
+    einkDisplay.configureVcomTrialStorage(load, save);
+  }
+  bool vcomTrialSaved() const { return einkDisplay.vcomTrialSaved(); }
   // Power the panel down between frames, keeping its image; the next paint wakes it.
   void controllerIdle();
 
