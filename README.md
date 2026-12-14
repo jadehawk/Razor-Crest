@@ -151,6 +151,19 @@ Razor-Crest retains the CrossPoint reading experience while adding customization
 
 These are Razor-Crest enhancements, not a claim that all underlying functionality is exclusive. Stock CrossPoint already provides its own Plugin System, Plugin Hub, standard plugin management, vocabulary recording, Sync on Sleep, Cover + Custom, and Cover + Transparent. Dessen is an upstream development project as well. Independent plugins such as [Reading Statistics](https://github.com/jadehawk/reading-statistics.crosspoint-plugin), [Wallpaper Downloader](https://github.com/jadehawk/wallpapers.crosspoint-plugin), and [Send2Ereader](https://github.com/jadehawk/send2ereader.crosspoint-plugin) can also work on other firmware that supplies their required capabilities. Some Razor-Crest enhancements may later become part of upstream CrossPoint.
 
+## Display calibration and troubleshooting
+
+Automatic VCOM (E-Ink common-electrode voltage) calibration is inherited from CrossPoint/FreeInk SDK and is available in Razor-Crest on the **EEGO A4, Xteink X4 Pro and X4 Classic**. It may help with panel-specific ghosting or uneven grayscale, but is not a universal fix for display problems.
+
+1. Connect the reader to USB power and keep it connected.
+2. Select a regular sleep-screen mode, such as Cover, Custom or Blank (not Quick Resume).
+3. Put the reader to sleep and wait until the sleep screen has finished drawing. Measurement can add about 9–10 seconds before the redraw.
+4. Wake the reader and repeat until at least three successful sleep cycles have been completed. Additional cycles can replace earlier readings if necessary.
+
+The panel measures VCOM before drawing the sleep image; a book cover is not required. The firmware rejects out-of-range or incorrectly timed readings, stores the last three valid measurements in internal nonvolatile storage (not on the SD card), and uses their median. Until three valid readings are available, the stock value is used. Calibration is automatic on eligible USB-powered sleep transitions, with no separate settings switch.
+
+This procedure does **not** currently calibrate the regular X3/X4, BOOX Picco/Tiles, Metalio E-Ink4/E-Ink4 Plus, Seeed Sticky or OnePage Reader. Their display hardware uses different driver paths. Metalio E-Ink4 Plus uses a configured VCOM voltage and has separate [grayscale tuning](docs/gray16-tuning.md); that tuning is not automatic VCOM measurement.
+
 ## See it in action
 
 The [Razor-Crest YouTube playlist](https://www.youtube.com/playlist?list=PLEZP8Igz2ssw) is deliberately arranged as a walkthrough: **install first, explore the results next**. Each image is a clickable YouTube preview. Playing a video with its playlist link preserves the sequence. The older Reading Statistics videos have been omitted from this table; the current plugin is shown in the photo comparison above.
