@@ -5,6 +5,7 @@
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <HalDisplay.h>
+#include <HalGPIO.h>
 #include <LibraryBuilder.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -231,6 +232,9 @@ void SettingsActivity::rebuildSettings() {
   addAction(SettingsSection::Reader, StrId::STR_DECORATORS, SettingAction::Decorators);
   addAction(SettingsSection::Reader, StrId::STR_MANAGE_FONTS, SettingAction::DownloadFonts);
   addAction(SettingsSection::Display, StrId::STR_HOME_MENU_BUTTONS, SettingAction::HomeMenuButtons);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  addAction(SettingsSection::Display, StrId::STR_NONE_OPT, SettingAction::VcomDiagnostic);
+#endif
   if (const auto* scene = UITheme::getInstance().activeExternalScene(); scene && scene->supportsBookCarousel())
     addAction(SettingsSection::Display, StrId::STR_BOOK_CAROUSEL, SettingAction::ContinueReading);
   if (section == SettingsSection::Controls) {
@@ -438,7 +442,8 @@ void SettingsActivity::rebuildRowItems() {
       rowLabels_[i] = std::string("  ") + I18N.get(settings[i].nameId);
       item.label = rowLabels_[i].c_str();
     } else {
-      item.label = action == SettingAction::WallpaperCollection ? "Wallpaper Collection" : I18N.get(settings[i].nameId);
+      item.label = action == SettingAction::VcomDiagnostic ? "VCOM Diagnostic (Experimental)" :
+                   action == SettingAction::WallpaperCollection ? "Wallpaper Collection" : I18N.get(settings[i].nameId);
     }
     item.actionValue = static_cast<int16_t>(i);
     rowItems_.push_back(item);
@@ -601,6 +606,27 @@ void SettingsActivity::toggleSelectedSetting() {
     auto resultHandler = [this](const ActivityResult&) { SETTINGS.saveToFile(); };
 
     switch (setting.action) {
+      case SettingAction::VcomDiagnostic: {
+        RenderLock lock;
+        if (!gpio.isUsbConnected()) {
+          GUI.drawPopup(renderer, "Connect USB power first");
+          delay(1500);
+          requestUpdate();
+          return;
+        }
+        GUI.drawPopup(renderer, "Measuring VCOM kickback...");
+        const int median = display.measureVcomKickback();
+        char message[64];
+        if (median > 0) {
+          snprintf(message, sizeof(message), "Raw median: %d mV (not applied)", median);
+        } else {
+          snprintf(message, sizeof(message), "VCOM diagnostic failed; default retained");
+        }
+        GUI.drawPopup(renderer, message);
+        delay(2000);
+        requestUpdate();
+        return;
+      }
       case SettingAction::WallpaperCollection: {
         auto picker = makeUniqueNoThrow<WallpaperCollectionActivity>(renderer, mappedInput);
         if (!picker) {

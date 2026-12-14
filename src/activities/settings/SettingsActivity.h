@@ -49,6 +49,7 @@ enum class SettingAction {
   ExpandLibrary,
   ExpandConnectivity,
   WallpaperCollection,
+  VcomDiagnostic,
 };
 
 struct SettingInfo {

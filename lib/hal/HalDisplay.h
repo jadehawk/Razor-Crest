@@ -131,6 +131,7 @@ class HalDisplay {
   // Measures and records VCOM_DC where the panel supports it (EEGO A4). Takes
   // several seconds and disturbs the image on screen: redraw afterwards.
   void refreshVcom() { einkDisplay.refreshVcom(); }
+  int measureVcomKickback() { return einkDisplay.measureVcomKickback(); }
   // Power the panel down between frames, keeping its image; the next paint wakes it.
   void controllerIdle();
 
