@@ -9,8 +9,8 @@
 
 class FileBrowserActivity final : public UiListActivity {
  public:
-  // Books = standard reader browser; PickFirmware = filter to .bin only and return path via ActivityResult.
-  enum class Mode { Books, PickFirmware };
+  // Books = standard reader browser. Pick modes return the filtered path via ActivityResult.
+  enum class Mode { Books, PickFirmware, PickAudio };
 
  private:
   // File actions

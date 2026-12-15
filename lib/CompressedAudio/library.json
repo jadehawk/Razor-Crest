@@ -1,0 +1,1 @@
+{"name":"CompressedAudio","version":"0.1.0","build":{"flags":["-DUSE_DEFAULT_STDLIB"]}}

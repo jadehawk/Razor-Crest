@@ -50,6 +50,10 @@ enum class SettingAction {
   ExpandConnectivity,
   WallpaperCollection,
   VcomDiagnostic,
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  AudioTest,
+  AudiobookPlayer,
+#endif
 };
 
 struct SettingInfo {
