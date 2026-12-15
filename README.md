@@ -39,6 +39,10 @@ Ruled Paper and Graph Paper add optional guides behind EPUB text. Adjust the lin
 | :---: | :---: |
 | <a href="docs/images/razor-crest/decorators-paper-guides-reading.jpg"><img src="docs/images/razor-crest/decorators-paper-guides-reading.jpg" alt="Two e-readers displaying Ruled Paper and Graph Paper behind book text" width="330"></a> | <a href="docs/images/razor-crest/decorators-paper-guides-settings.jpg"><img src="docs/images/razor-crest/decorators-paper-guides-settings.jpg" alt="Two e-readers displaying Ruled Paper and Graph Paper settings" width="330"></a> |
 
+### EEGO A4 display calibration
+
+Open **Settings > Display > Calibrate Display** to see the active and saved VCOM register values and run three fresh measurements. Calibration takes about 35 seconds; keep the reader on. The median is saved in NVS and applied immediately if all three readings and the save succeed. On failure, the previous calibration is kept.
+
 ### Automatic progress sync
 
 Enable **Sync on Sleep** and **Sync on Book Open** independently under **Settings → Connectivity → KOReader Sync**. With an account configured, Razor-Crest can automatically attempt progress synchronization when the reader goes to sleep or opens a book, subject to network availability and sufficient battery.

@@ -294,6 +294,12 @@ void SettingsActivity::rebuildSettings() {
     }
   }
 
+#if FREEINK_DEVICE_EEGO_A4
+  if (BoardConfig::isEegoA4()) {
+    addAction(SettingsSection::Display, StrId::STR_EEGO_A4_CALIBRATE_DISPLAY, SettingAction::CalibrateDisplay);
+  }
+#endif
+
   // Clock configuration only exists where the RTC probe found hardware.
   if (halClock.isAvailable()) {
     addAction(SettingsSection::General, StrId::STR_CLOCK, SettingAction::ClockSettings);
@@ -821,6 +827,13 @@ void SettingsActivity::toggleSelectedSetting() {
         return;
       }
 #endif
+#if FREEINK_DEVICE_EEGO_A4
+      case SettingAction::CalibrateDisplay: {
+        auto calibration = makeUniqueNoThrow<EegoA4CalibrationActivity>(renderer, mappedInput);
+        if (calibration) startActivityForResult(std::move(calibration), [this](const ActivityResult&) { requestUpdate(); });
+        break;
+      }
+#endif
       case SettingAction::UiFont: {
         const auto& families = sdFontSystem.registry().getFamilies();
         std::vector<std::string> options;
@@ -847,7 +860,7 @@ void SettingsActivity::toggleSelectedSetting() {
             if (!applied) {
               const char* const errorOptions[] = {tr(STR_OK_BUTTON)};
               optionPopup.showMessage("", tr(STR_UI_FONT_LOAD_FAILED), errorOptions, 1, 0, nullptr);
-              redrawFontPopupBackground = true;
+              redrawPopupBackground = true;
             }
           }
           if (!applied) return;
@@ -1085,7 +1098,7 @@ void SettingsActivity::drawFooter() {
 }
 
 void SettingsActivity::render(RenderLock&& lock) {
-  if (std::exchange(redrawFontPopupBackground, false) && optionPopup.isActive()) {
+  if (std::exchange(redrawPopupBackground, false) && optionPopup.isActive()) {
     renderer.clearScreen();
     drawChrome();
     renderUi();
