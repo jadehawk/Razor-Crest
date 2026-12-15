@@ -3,6 +3,8 @@
 #include <ArduinoJson.h>
 #include <FsHelpers.h>
 #include <Memory.h>
+#include <MetalioAudio.h>
+#include <array>
 #include <algorithm>
 #include <cstdio>
 #include "activities/home/FileBrowserActivity.h"
@@ -15,6 +17,128 @@ void formatTime(char* out,size_t n,uint32_t ms) {
   unsigned s=ms/1000;
   std::snprintf(out,n,"%u:%02u:%02u",s/3600,(s/60)%60,s%60);
 }
+
+namespace bt = freeink::metalio;
+
+class HeadphoneActivity final : public UiListActivity {
+ public:
+  HeadphoneActivity(GfxRenderer& renderer, MappedInputManager& input)
+      : UiListActivity("BluetoothHeadphones",renderer,input) {
+    std::snprintf(versionText,sizeof(versionText),"%s",bt::headphoneFirmwareVersion());
+  }
+  void loop() override {
+    bt::pollHeadphones();
+    const auto current=output();
+    const bool ready=bt::headphoneReady();
+    if(current!=route.load()||ready!=modeReady.load()){route=current;modeReady=ready;requestUpdate();}
+    UiListActivity::loop();
+  }
+ private:
+  static constexpr int MaxDevices=64; // Match the manufacturer's discovery list.
+  enum Row { ModuleStatus, FirmwareVersion, Enable, Scan, RestartAudio, Speaker, FixedRows };
+  enum class Status { Ready, Initializing, Restarting, InitFailed, RestartFailed, Scanning, ScanComplete, Connecting, Switching, ScanFailed, ConnectFailed, SpeakerFailed };
+  std::atomic<Status> status{Status::Ready};
+  std::atomic<unsigned> route{output()};
+  std::atomic<bool> modeReady{bt::headphoneReady()};
+  char versionText[64]{};
+  std::atomic<int> count{0};
+  std::array<bt::HeadphoneDevice,MaxDevices> devices{};
+  std::array<bt::HeadphoneDevice,MaxDevices> scanResults{};
+  char scanStatus[64]{};
+  fui::ListItem rows[FixedRows+MaxDevices]{};
+  static unsigned output(){return !bt::headphoneSelected()?0:bt::headphoneConnected()?2:1;}
+  const char* headerTitle() const override {return "Bluetooth Audio";}
+  int listCount() const override {return FixedRows+count.load();}
+  void buildScreen(UiScreen& screen) override {
+    const auto& metrics=UITheme::getInstance().getMetrics();
+    screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding+metrics.headerHeight),0,
+                                                 static_cast<int16_t>(metrics.buttonHintsHeight),0});
+    screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
+    const auto st=status.load();
+    const auto r=route.load();
+    const bool ready=modeReady.load();
+    const bool busy=st==Status::Scanning||st==Status::Connecting||st==Status::Switching||st==Status::Initializing||st==Status::Restarting;
+    const char* message=r==2?"Headphones connected":ready?"Mode 2 ready - scan for headphones":r==1?"Not initialized - enable audio":"Bluetooth audio disabled";
+    switch(st){
+      case Status::Initializing:message="Initializing Bluetooth audio";break;
+      case Status::Restarting:message="Restarting audio module safely";break;
+      case Status::InitFailed:message="Initialization failed - retry Enable";break;
+      case Status::RestartFailed:message="Restart failed or cooling down (30s)";break;
+      case Status::Scanning:message="Scanning (30 second inquiry limit)";break;
+      case Status::ScanComplete:
+        if(count.load()==0)message="No devices found - try pairing mode";
+        else {std::snprintf(scanStatus,sizeof(scanStatus),"Found %d device(s)",count.load());message=scanStatus;}
+        break;
+      case Status::Connecting:message="Connecting (up to 20 seconds)";break;
+      case Status::Switching:message="Restoring speaker mode";break;
+      case Status::ScanFailed:message="Scan failed - check serial log";break;
+      case Status::ConnectFailed:message="Connection failed - retry scan";break;
+      case Status::SpeakerFailed:message="Speaker mode not confirmed";break;
+      default:break;
+    }
+    const int n=count.load();
+    for(int i=0;i<FixedRows+n;++i){rows[i]={};rows[i].actionValue=i;rows[i].enabled=!busy;}
+    rows[ModuleStatus].label="Module status";rows[ModuleStatus].subtitle=message;rows[ModuleStatus].enabled=false;
+    rows[FirmwareVersion].label="Module firmware";rows[FirmwareVersion].value=ready?(versionText[0]?versionText:"Not reported"):"Unknown";rows[FirmwareVersion].enabled=false;
+    rows[Enable].label="Enable Bluetooth Audio";rows[Enable].value=ready?"Enabled":r?"Retry":"Off";rows[Enable].enabled=!busy&&!ready;
+    rows[Scan].label="Scan for Bluetooth devices";rows[Scan].subtitle=ready?"Put headphones in pairing mode first":"Enable Bluetooth Audio first";
+    rows[Scan].enabled=!busy&&ready&&r!=2;
+    rows[RestartAudio].label="Restart Bluetooth Audio";rows[RestartAudio].subtitle="Guarded module power recovery";rows[RestartAudio].enabled=!busy&&r!=0;
+    rows[Speaker].label="Use built-in speaker";rows[Speaker].value=r==0?"Selected":"";
+    for(int i=0;i<n;++i){
+      rows[FixedRows+i].label=devices[i].name;
+      rows[FixedRows+i].subtitle=devices[i].address;
+      rows[FixedRows+i].enabled=!busy&&ready&&r!=2;
+    }
+    fui::ListProps props;
+    props.items=rows;props.count=FixedRows+n;props.action=ACTION_ROW;props.inputMask=fui::InputTouch;
+    props.valueInset=8;props.labelText=screen.theme().bodyText;props.labelText.maxLines=2;
+    props.subtitleText=screen.theme().smallText;props.subtitleText.maxLines=2;
+    syncListViewport(screen,props);screen.list(props);
+  }
+  void activateIndex(int i) override {
+    if(i<=FirmwareVersion||i>=listCount())return;
+    const auto st=status.load();
+    if(st==Status::Scanning||st==Status::Connecting||st==Status::Switching||st==Status::Initializing||st==Status::Restarting)return;
+    app.clearTapFlash();nav.selected=i;
+    if(i==Enable||i==RestartAudio){
+      const bool restart=i==RestartAudio;
+      if((restart&&!bt::headphoneSelected())||(!restart&&bt::headphoneReady()))return;
+      status=restart?Status::Restarting:Status::Initializing;
+      requestUpdateAndWait();
+      const bool ok=bt::prepareHeadphoneMode(restart);
+      {
+        RenderLock lock(*this);
+        route=output();modeReady=bt::headphoneReady();count=0;
+        std::snprintf(versionText,sizeof(versionText),"%s",bt::headphoneFirmwareVersion());
+        status=ok?Status::Ready:restart?Status::RestartFailed:Status::InitFailed;
+        nav.selected=ok?Scan:Enable;
+      }
+    }else if(i==Speaker){
+      status=Status::Switching;requestUpdateAndWait();
+      const bool ok=bt::selectLocalSpeaker();
+      route=output();modeReady=bt::headphoneReady();
+      status=ok?Status::Ready:Status::SpeakerFailed;
+      if(ok){finish();return;}
+    }else if(i==Scan){
+      if(!bt::headphoneReady()||bt::headphoneConnected())return;
+      status=Status::Scanning;requestUpdateAndWait();
+      const int n=bt::scanHeadphones(scanResults.data(),scanResults.size());
+      {
+        RenderLock lock(*this);
+        devices=scanResults;count=n<0?0:n;nav.selected=Scan;
+        route=output();modeReady=bt::headphoneReady();status=n<0?Status::ScanFailed:Status::ScanComplete;
+      }
+    }else{
+      if(!bt::headphoneReady()||bt::headphoneConnected())return;
+      status=Status::Connecting;requestUpdateAndWait();
+      const bool ok=bt::connectHeadphones(devices[i-FixedRows].address);
+      route=output();modeReady=bt::headphoneReady();status=ok?Status::Ready:Status::ConnectFailed;
+      if(ok){finish();return;}
+    }
+    requestUpdate();
+  }
+};
 }
 
 void AudiobookActivity::buildScreen(UiScreen& screen) {
@@ -45,7 +169,7 @@ void AudiobookActivity::buildScreen(UiScreen& screen) {
   if(nch) std::snprintf(chapterText,sizeof(chapterText),"%u / %u",ch,nch);
   else std::snprintf(chapterText,sizeof(chapterText),"No chapter markers");
   std::snprintf(volumeText,sizeof(volumeText),"%u%%",static_cast<unsigned>(vol));
-  const char* labels[]={"Browse SD card","Audiobook","Position",st==State::Playing?"Pause":"Play / Resume",
+  const char* labels[]={"Browse SD card","Audiobook","Position","Audio output",st==State::Playing?"Pause":"Play / Resume",
                        "Back 30 seconds","Forward 30 seconds","Previous chapter","Next chapter",
                        "Restart book","Volume -","Volume +"};
   for(int i=0;i<RowCount;++i) {
@@ -60,6 +184,10 @@ void AudiobookActivity::buildScreen(UiScreen& screen) {
   rows[NextChapter].enabled=ready&&ch<nch;
   rows[VolumeDown].enabled=st!=State::Loading&&vol>0;rows[VolumeDown].value=volumeText;
   rows[VolumeUp].enabled=st!=State::Loading&&vol<100;rows[VolumeUp].value=volumeText;
+  const auto out=outputState.load();
+  rows[AudioOutput].enabled=st!=State::Loading;
+  rows[AudioOutput].value=out==2?"Headphones":out==1?"Not connected":"Speaker";
+  if(out==1)rows[PlayPause].enabled=false;
   fui::ListProps props;
   props.items=rows;props.count=RowCount;props.action=ACTION_ROW;props.inputMask=fui::InputTouch;
   props.valueInset=8;props.labelText=screen.theme().bodyText;props.labelText.maxLines=2;
@@ -121,6 +249,23 @@ void AudiobookActivity::updateChapter() {
   chapter=current;
 }
 
+void AudiobookActivity::updateAudioOutput() {
+  bt::pollHeadphones();
+  const unsigned next=!bt::headphoneSelected()?0:bt::headphoneConnected()?2:1;
+  if(next!=outputState.load()){
+    outputState=next;
+    if(next==1&&state==State::Playing)pause();
+    requestUpdate();
+  }
+}
+
+void AudiobookActivity::chooseAudioOutput() {
+  pause();
+  auto picker=makeUniqueNoThrow<HeadphoneActivity>(renderer,mappedInput);
+  if(!picker)return;
+  startActivityForResult(std::move(picker),[this](const ActivityResult&){updateAudioOutput();});
+}
+
 void AudiobookActivity::browse() {
   pause();
   auto picker=makeUniqueNoThrow<FileBrowserActivity>(renderer,mappedInput,"/",FileBrowserActivity::Mode::PickAudio);
@@ -158,7 +303,8 @@ void AudiobookActivity::openBook(const std::string& selected) {
 }
 
 void AudiobookActivity::play() {
-  if(!duration.load()||state==State::Loading)return;
+  updateAudioOutput();
+  if(!duration.load()||state==State::Loading||outputState.load()==1)return;
   if(position.load()>=duration.load())position=0;
   state=State::Loading;requestUpdateAndWait();
   if(audio.resumeBook(position.load(),volume.load())){
@@ -192,6 +338,7 @@ void AudiobookActivity::activateIndex(int i) {
   if(i<0||i>=RowCount||state==State::Loading)return;
   app.clearTapFlash();nav.selected=i;
   if(i==Browse){browse();return;}
+  if(i==AudioOutput){chooseAudioOutput();return;}
   if(i==VolumeDown||i==VolumeUp){
     int next=static_cast<int>(volume.load())+(i==VolumeUp?10:-10);
     volume=static_cast<uint8_t>(std::clamp(next,0,100));audio.setVolume(volume.load());saveProgress();
@@ -222,6 +369,7 @@ void AudiobookActivity::activateIndex(int i) {
 }
 
 void AudiobookActivity::loop() {
+  updateAudioOutput();
   if(state==State::Playing){
     const auto now=millis();
     if(!audio.isPlaying()){
@@ -237,6 +385,6 @@ void AudiobookActivity::loop() {
   UiListActivity::loop();
 }
 
-void AudiobookActivity::prepareForSleep(){pause();audio.stop();}
-void AudiobookActivity::onExit(){pause();audio.stop();Activity::onExit();}
+void AudiobookActivity::prepareForSleep(){pause();audio.stop();bt::selectLocalSpeaker(false);}
+void AudiobookActivity::onExit(){pause();audio.stop();bt::selectLocalSpeaker(false);Activity::onExit();}
 #endif

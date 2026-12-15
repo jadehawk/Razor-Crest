@@ -16,7 +16,7 @@ class AudiobookActivity final : public UiListActivity {
   bool preventAutoSleep() override { return audio.isPlaying(); }
  private:
   enum class State { Empty, Loading, Paused, Playing, Finished, Failed };
-  enum Row { Browse, Book, Position, PlayPause, Back30, Forward30, PrevChapter, NextChapter,
+  enum Row { Browse, Book, Position, AudioOutput, PlayPause, Back30, Forward30, PrevChapter, NextChapter,
              Restart, VolumeDown, VolumeUp, RowCount };
   HalAudio audio;
   std::string path, title;
@@ -26,6 +26,8 @@ class AudiobookActivity final : public UiListActivity {
   std::atomic<unsigned> indexing{0};
   char loadingText[40]{};
   std::atomic<uint8_t> volume{50};
+  // Render task sees a snapshot, never the UART control state.
+  std::atomic<unsigned> outputState{0};
   uint32_t lastUpdate=0,lastSave=0;
   uint32_t savedPosition=UINT32_MAX;
   uint8_t savedVolume=255;
@@ -36,6 +38,8 @@ class AudiobookActivity final : public UiListActivity {
   void buildScreen(UiScreen&) override;
   void activateIndex(int) override;
   void browse();
+  void chooseAudioOutput();
+  void updateAudioOutput();
   void openBook(const std::string&);
   void play();
   void pause();
