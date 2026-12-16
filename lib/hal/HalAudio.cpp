@@ -5,6 +5,7 @@
 #include <HalMemory.h>
 
 #include <algorithm>
+#include <new>
 
 namespace {
 // Two seconds of 400 Hz triangle-wave PCM, generated on demand, not buffered.
@@ -102,13 +103,28 @@ bool HalAudio::openBook(const char* path, CompressedAudio::Format format, Compre
   return true;
 }
 
-bool HalAudio::resumeBook(uint32_t positionMs, uint8_t volume) {
-  if (!file || positionMs >= decoder.durationMs()) return false;
+bool HalAudio::preparePlaybackSpeed(unsigned percent) {
+  if (!AudiobookTimeStretch::validSpeed(percent)) return false;
+  if (percent == 100 || stretch) return true;
+  stretch.reset(new (std::nothrow) AudiobookTimeStretch);
+  if (!stretch) LOG_ERR("AUDIO", "Time-stretch allocation failed");
+  return static_cast<bool>(stretch);
+}
+
+bool HalAudio::resumeBook(uint32_t positionMs, uint8_t volume, unsigned speedPercent) {
+  if (!file || positionMs >= decoder.durationMs() || !preparePlaybackSpeed(speedPercent)) return false;
   if (bookRunning) pauseBook();
   if (!decoder.seekMs(positionMs)) return false;
   positionBaseMs = positionMs;
+  activeSpeed = speedPercent;
+  if (speedPercent != 100) stretch->reset(speedPercent);
   manager.setVolume(volume);
-  if (!manager.playPcm16([this](uint8_t* dst, size_t count) { return decoder.read(dst, count); })) {
+  if (!manager.playPcm16([this, speedPercent](uint8_t* dst, size_t count) {
+        if (speedPercent == 100) return decoder.read(dst, count);
+        return stretch->read(dst, count, &decoder, [](void* context, uint8_t* out, size_t len) {
+          return static_cast<CompressedAudio*>(context)->read(out, len);
+        });
+      })) {
     LOG_ERR("AUDIO", "Compressed audio start failed");
     manager.powerDown();
     return false;
@@ -121,16 +137,20 @@ bool HalAudio::resumeBook(uint32_t positionMs, uint8_t volume) {
 
 uint32_t HalAudio::bookPositionMs() const {
   if (!bookRunning) return positionBaseMs;
-  const uint64_t elapsed = uint64_t(manager.submittedFrames()) * 1000 / 16000;
+  const uint64_t elapsed = AudiobookTimeStretch::sourceElapsedMs(manager.submittedFrames(), activeSpeed);
   return static_cast<uint32_t>(std::min<uint64_t>(decoder.durationMs(), uint64_t(positionBaseMs) + elapsed));
 }
 
 uint32_t HalAudio::pauseBook() {
   if (bookRunning) {
     manager.powerDown();
+    const uint32_t startMs = positionBaseMs;
     positionBaseMs = bookPositionMs();
     // Submitted PCM may still be queued in DMA when playback is stopped.
-    if (!manager.playbackSucceeded() && positionBaseMs >= 100) positionBaseMs -= 100;
+    if (!manager.playbackSucceeded()) {
+      const uint32_t queuedMs = activeSpeed;  // 100 ms of output, on the source timeline.
+      positionBaseMs = std::max(startMs, positionBaseMs > queuedMs ? positionBaseMs - queuedMs : 0u);
+    }
     bookRunning = false;
   }
   return positionBaseMs;
@@ -149,6 +169,8 @@ void HalAudio::stop() {
   positionBaseMs = 0;
   openedSize = openedMtime = 0;
   decoder.close();
+  stretch.reset();
+  activeSpeed=100;
   if (file) file.close();
   logHeap("audio released");
 }

@@ -64,6 +64,7 @@ struct AudioPreferences {
   StartupOutput startup=StartupOutput::Ask;
   bool known=false;
   uint8_t volume=50;
+  unsigned speedPercent=100;
   std::string address;
   std::string name;
 };
@@ -76,6 +77,8 @@ AudioPreferences readAudioPreferences() {
   const auto mode=doc["startupOutput"]|2u;
   if(mode<=2)prefs.startup=static_cast<StartupOutput>(mode);
   prefs.volume=static_cast<uint8_t>(std::min(100u,doc["volume"]|50u));
+  const auto speed=doc["speedPercent"]|100u;
+  if(AudiobookTimeStretch::validSpeed(speed))prefs.speedPercent=speed;
   prefs.known=doc["lastOutput"].is<const char*>();
   if(!strcmp(doc["lastOutput"]|"","bluetooth")){
     const char* address=doc["lastAddress"]|"";
@@ -91,6 +94,7 @@ bool writeAudioPreferences(const AudioPreferences& prefs) {
   JsonDocument doc;
   doc["startupOutput"]=static_cast<unsigned>(prefs.startup);
   doc["volume"]=prefs.volume;
+  doc["speedPercent"]=prefs.speedPercent;
   if(prefs.known){
     doc["lastOutput"]=prefs.address.empty()?"speaker":"bluetooth";
     if(!prefs.address.empty()){doc["lastAddress"]=prefs.address;doc["lastName"]=prefs.name;}
@@ -820,12 +824,16 @@ void AudiobookActivity::buildScreen(UiScreen& screen) {
   };
   const auto speeds=screen.takeBottom(rowH+6,gap+6);
   const char* speedLabels[]={"1.0x","1.25x","1.5x","2.0x"};
+  constexpr unsigned speedValues[]={100,125,150,200};
+  const unsigned currentSpeed=session.currentSpeed();
   for(int i=0;i<4;++i){
     const auto r=slot(speeds,i,4,3);
-    screen.target().fill(r,fui::Paint::solid(i==0?fui::Color::Black:fui::Color::White),3);
+    const bool selected=speedValues[i]==currentSpeed;
+    screen.target().fill(r,fui::Paint::solid(selected?fui::Color::Black:fui::Color::White),3);
     screen.target().stroke(r,fui::Paint::solid(fui::Color::Black),2,3);
-    auto style=theme.smallText;style.color=i==0?fui::Color::White:fui::Color::Black;
+    auto style=theme.smallText;style.color=selected?fui::Color::White:fui::Color::Black;
     centered(r,speedLabels[i],style);
+    if(idle)screen.frame().hit(r,ACTION_SPEED,static_cast<int16_t>(speedValues[i]),fui::InputTouch);
   }
   const auto transport=screen.takeBottom(static_cast<int16_t>(rowH+14),gap+6);
   control(slot(transport,0,5),nullptr,PrevChapter,ready&&nch&&pos>0,false,audiobook_icons::PREV_ICON,true);
@@ -1043,14 +1051,15 @@ void AudiobookActivity::browse() {
 void AudiobookSession::begin() {
   if(engaged)return;
   engaged=true;
-  volume=readAudioPreferences().volume;
-  savedVolume=volume.load();
+  const auto prefs=readAudioPreferences();
+  volume=prefs.volume;speedPercent=prefs.speedPercent;
+  savedVolume=volume.load();savedSpeed=speedPercent.load();
 }
 
-void AudiobookSession::persistVolume() {
-  if(savedVolume==volume.load())return;
-  auto prefs=readAudioPreferences();prefs.volume=volume.load();
-  if(writeAudioPreferences(prefs))savedVolume=volume.load();
+void AudiobookSession::persistAudioSettings() {
+  if(savedVolume==volume.load()&&savedSpeed==speedPercent.load())return;
+  auto prefs=readAudioPreferences();prefs.volume=volume.load();prefs.speedPercent=speedPercent.load();
+  if(writeAudioPreferences(prefs)){savedVolume=volume.load();savedSpeed=speedPercent.load();}
 }
 
 void AudiobookSession::rememberOutput() {
@@ -1117,6 +1126,9 @@ void AudiobookActivity::loop() {
   const auto touch=routeTouch(mappedInput,false,true);
   if(touch&&touch.snap.touchReleased){
     if(touch.event.action==ACTION_CONTROL)activateIndex(touch.event.value);
+    else if(touch.event.action==ACTION_SPEED){
+      session.setSpeed(static_cast<unsigned>(touch.event.value),[this](bool wait){if(wait)requestUpdateAndWait();else requestUpdate(true);});
+    }
     else if(state!=State::Loading&&touch.event.dragPermille>=0){
       const unsigned fraction=std::clamp<int>(touch.event.dragPermille,0,1000);
       if(touch.event.action==ACTION_SEEK&&duration.load())

@@ -59,14 +59,16 @@ inline bool metadataReady=false;
 class HalAudio {
  public:
   inline static unsigned opens=0,resumes=0,stops=0;
-  inline static bool playing=false,success=false,opened=false,failOpen=false;
+  inline static bool playing=false,success=false,opened=false,failOpen=false,failSpeed=false;
+  inline static unsigned speed=100;
   inline static uint32_t pos=0;
   inline static uint8_t vol=0;
   bool openBook(const char*,CompressedAudio::Format,std::function<void(unsigned)> progress){
     assert(metadataReady);++opens;opened=!failOpen;progress(100);return opened;
   }
   void stop(){++stops;playing=opened=false;pos=0;}
-  bool resumeBook(uint32_t at,uint8_t v){assert(opened);++resumes;pos=at;vol=v;playing=true;success=false;return true;}
+  bool preparePlaybackSpeed(unsigned){return !failSpeed;}
+  bool resumeBook(uint32_t at,uint8_t v,unsigned s){assert(opened);++resumes;pos=at;vol=v;speed=s;playing=true;success=false;return true;}
   uint32_t pauseBook(){playing=false;return pos;}
   bool isPlaying() const{return playing;}
   bool playbackSucceeded() const{return success;}
@@ -97,7 +99,7 @@ void AudiobookSession::saveProgress(){
   if(!hasBook()||state==State::Loading)return;
   saved=position.load();++saves;
 }
-void AudiobookSession::persistVolume(){++volumeSaves;}
+void AudiobookSession::persistAudioSettings(){++volumeSaves;}
 void AudiobookSession::rememberOutput(){}
 class AudiobookActivity {
  public:
@@ -120,8 +122,19 @@ int main(){
   HalAudio::pos=35000;nowMs=31000;
   assert(s.tick()&&s.currentChapter()==2&&saved==35000&&volumeSaves>0);
   assert(s.isPlaying()&&bt::connected);
+  auto before=HalAudio::resumes;
+  assert(s.setSpeed(125)&&s.isPlaying()&&s.currentSpeed()==125&&HalAudio::speed==125);
+  assert(HalAudio::resumes==before+1&&s.elapsedMs()==35000&&bt::connected);
+  assert(s.setSpeed(125)&&HalAudio::resumes==before+1);
+  HalAudio::failSpeed=true;
+  assert(!s.setSpeed(150)&&s.isPlaying()&&s.currentSpeed()==125&&HalAudio::resumes==before+1);
+  HalAudio::failSpeed=false;
+  assert(!s.setSpeed(110));
+  assert(s.setSpeed(200)&&s.isPlaying()&&HalAudio::speed==200&&s.elapsedMs()==35000);
   s.nextChapter();assert(s.isPlaying()&&s.elapsedMs()==60000&&s.currentChapter()==3);
-  s.previousChapter();assert(s.isPlaying()&&s.elapsedMs()==30000&&s.currentChapter()==2);
+  s.previousChapter();assert(s.isPlaying()&&s.elapsedMs()==30000&&s.currentChapter()==2&&HalAudio::speed==200);
+  s.pause();before=HalAudio::resumes;assert(s.setSpeed(150)&&!s.isPlaying()&&HalAudio::resumes==before);
+  s.play();assert(s.isPlaying()&&HalAudio::speed==150&&s.elapsedMs()==30000);
   s.setVolume(87);assert(HalAudio::vol==87&&s.currentVolume()==87);
   HalAudio::pos=41000;bt::connected=false;
   assert(s.tick()&&!s.isPlaying()&&!s.canPlay()&&saved==41000);
@@ -157,6 +170,7 @@ def test_audiobook_session():
         exe = tmp / "session_test"
         subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
                         "-fsanitize=address,undefined", "-I", str(tmp), "-I", str(SRC),
+                        "-I", str(ROOT / "lib/CompressedAudio/src"),
                         str(SRC / "AudiobookSession.cpp"), str(test), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
 

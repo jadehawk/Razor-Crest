@@ -5,6 +5,8 @@
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
 #include <AudioManager.h>
 #include <CompressedAudio.h>
+#include <AudiobookTimeStretch.h>
+#include <memory>
 #include <HalStorage.h>
 
 // Playback owner may outlive an activity; all control methods run on the application task.
@@ -21,7 +23,8 @@ class HalAudio {
   // Dedicated player keeps the indexed source open while paused. Stop joins
   // the worker before seeking/closing any source.
   bool openBook(const char* path, CompressedAudio::Format format, CompressedAudio::IndexProgress progress={});
-  bool resumeBook(uint32_t positionMs, uint8_t volume);
+  bool preparePlaybackSpeed(unsigned percent);
+  bool resumeBook(uint32_t positionMs, uint8_t volume, unsigned speedPercent=100);
   uint32_t pauseBook();
   uint32_t bookPositionMs() const;
   uint32_t bookDurationMs() const { return decoder.durationMs(); }
@@ -34,6 +37,8 @@ class HalAudio {
   AudioManager manager;
   HalFile file;
   CompressedAudio decoder;
+  std::unique_ptr<AudiobookTimeStretch> stretch;
+  unsigned activeSpeed=100;
   size_t toneOffset = 0;
   uint64_t openedSize = 0;
   uint32_t openedMtime = 0;

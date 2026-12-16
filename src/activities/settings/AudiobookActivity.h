@@ -25,7 +25,7 @@ class AudiobookActivity final : public Activity, private UiAppHost {
   using State = AudiobookSession::State;
   enum Row { Library, AudioOutput, PlayPause, Back30, Forward30, PrevChapter, NextChapter,
              ChapterPicker, RowCount };
-  static constexpr freeink::ui::ActionId ACTION_CONTROL=1, ACTION_SEEK=2;
+  static constexpr freeink::ui::ActionId ACTION_CONTROL=1, ACTION_SEEK=2, ACTION_SPEED=3;
   // Borrow session snapshots; destroying the screen never destroys playback.
   AudiobookSession& session=AudiobookSession::instance();
   const HalAudio& audio=session.audio;

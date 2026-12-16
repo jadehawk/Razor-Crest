@@ -1,6 +1,7 @@
 #include "AudiobookSession.h"
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
 #include <Arduino.h>
+#include <AudiobookTimeStretch.h>
 #include <FsHelpers.h>
 #include <Logging.h>
 #include <MetalioAudio.h>
@@ -66,7 +67,7 @@ void AudiobookSession::play(const Redraw& redraw) {
   if(!canPlay()||isPlaying())return;
   if(position.load()>=duration.load())position=0;
   state=State::Loading;if(redraw)redraw(true);
-  if(audio.resumeBook(position.load(),volume.load())){
+  if(audio.resumeBook(position.load(),volume.load(),speedPercent.load())){
     state=State::Playing;lastSave=lastUpdate=millis();
     rememberOutput();
   }else state=State::Failed;
@@ -129,11 +130,25 @@ void AudiobookSession::setVolume(uint8_t value) {
   audio.setVolume(volume.load());
 }
 
+bool AudiobookSession::setSpeed(unsigned percent, const Redraw& redraw) {
+  if (!AudiobookTimeStretch::validSpeed(percent) || state == State::Loading) return false;
+  if (percent == speedPercent.load()) return true;
+  // Allocate before interrupting active playback. Keep the old speed on OOM.
+  if (hasBook() && !audio.preparePlaybackSpeed(percent)) return false;
+  const bool resume = isPlaying();
+  if (resume) pause();
+  speedPercent = percent;
+  persistAudioSettings();
+  if (resume && state == State::Paused) play(redraw);
+  else if (redraw) redraw(false);
+  return true;
+}
+
 void AudiobookSession::checkpoint() {
   if(!engaged)return;
   if(isPlaying())position=audio.bookPositionMs();
   saveProgress();
-  persistVolume();
+  persistAudioSettings();
 }
 
 bool AudiobookSession::tick() {

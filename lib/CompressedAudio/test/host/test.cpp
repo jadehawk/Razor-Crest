@@ -1,4 +1,5 @@
 #include "CompressedAudio.h"
+#include "AudiobookTimeStretch.h"
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
@@ -49,6 +50,20 @@ int main(int argc,char** argv){
       size_t target=total-size_t(at)*32;
       printf("  seek %u ms -> %zu bytes expected %zu\n",at,remaining,target);fflush(stdout);
       assert(remaining+6400>=target&&remaining<=target+6400);
+    }
+    // Restart the actual compressed source at a nonzero source position,
+    // then verify the time-stretch output length for every preset.
+    assert(decoder.seekMs(expected/3));
+    const size_t sourceFrames=decodeAll(decoder,size_t(expected+1000)*32)/2;
+    AudiobookTimeStretch stretch;
+    for(unsigned speed:{100u,125u,150u,200u}){
+      assert(decoder.seekMs(expected/3));stretch.reset(speed);
+      uint8_t data[256];size_t frames=0;int n;
+      while((n=stretch.read(data,sizeof(data),&decoder,[](void* source,uint8_t* dst,size_t count){
+        return static_cast<CompressedAudio*>(source)->read(dst,count);
+      }))>0){assert(!(n&1));frames+=n/2;assert(frames<=sourceFrames);}
+      assert(n==0&&frames==(sourceFrames*100+speed/2)/speed);
+      printf("  speed %u%% -> %zu frames from %zu source frames\n",speed,frames,sourceFrames);
     }
     if(chapters==3){
       // Verify actual distinct tones immediately after seeking to each

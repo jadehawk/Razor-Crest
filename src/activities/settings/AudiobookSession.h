@@ -22,6 +22,8 @@ class AudiobookSession final {
   unsigned currentChapter() const { return chapter.load(); }
   unsigned chapterCount() const { return chapters.load(); }
   uint8_t currentVolume() const { return volume.load(); }
+  unsigned currentSpeed() const { return speedPercent.load(); }
+  bool setSpeed(unsigned percent, const Redraw& redraw = {});
   void setVolume(uint8_t value);
   void checkpoint();
   void release();
@@ -44,13 +46,15 @@ class AudiobookSession final {
   std::atomic<uint32_t> duration{0}, position{0};
   std::atomic<unsigned> chapter{0}, chapters{0}, indexing{0};
   std::atomic<uint8_t> volume{50};
+  std::atomic<unsigned> speedPercent{100};
   std::atomic<unsigned> outputState{0};
   std::atomic<bool> outputUnresponsive{false}, playbackHealthProbes{true};
   uint32_t lastUpdate=0,lastSave=0;
   uint32_t savedPosition=UINT32_MAX;
   uint8_t savedVolume=255;
+  unsigned savedSpeed=0;
   void begin();
-  void persistVolume();
+  void persistAudioSettings();
   void rememberOutput();
   void openBook(const std::string& selected, const Redraw& redraw);
   void loadBookMedia(CompressedAudio::Format);
