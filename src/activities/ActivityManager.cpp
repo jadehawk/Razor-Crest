@@ -38,6 +38,9 @@
 #include "reader/RemoteTurnGate.h"
 #include "settings/OpdsServerListActivity.h"
 #include "settings/SettingsListActivity.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "settings/AudiobookActivity.h"
+#endif
 #include "util/BmpViewerActivity.h"
 #include "util/FrontlightPanelActivity.h"
 #if CROSSPOINT_DESSEN_APPS
@@ -217,7 +220,8 @@ void ActivityManager::loop() {
     bool statusBarTap = false;
     if (mappedInput.hasTouch() && (currentActivity->name == "Home" || currentActivity->name == "FileBrowser" ||
                                    currentActivity->name == "Settings" || currentActivity->name == "SettingsList" ||
-                                   currentActivity->name == "NetworkModeSelection")) {
+                                   currentActivity->name == "NetworkModeSelection" || currentActivity->name == "Audiobook" ||
+                                   currentActivity->name == "AudioChapters" || currentActivity->name == "BluetoothHeadphones")) {
       int tx = 0;
       int ty = 0;
       // The header back button shares this band; its taps stay Back.
@@ -226,7 +230,8 @@ void ActivityManager::loop() {
     if (mappedInput.hasTouch() && currentActivity->name != "FrontlightPanel" &&
         (statusBarTap || mappedInput.wasLightPanelGesture())) {
       haptic_feedback::touchAction();
-      pushActivity(std::make_unique<FrontlightPanelActivity>(renderer, mappedInput));
+      auto* media = currentActivity->controlCenterVolume() >= 0 ? currentActivity.get() : nullptr;
+      pushActivity(std::make_unique<FrontlightPanelActivity>(renderer, mappedInput, media));
       return;
     }
 
@@ -385,6 +390,17 @@ void ActivityManager::goToSettings(const SettingsSection openSection) {
   replaceActivity(std::make_unique<SettingsListActivity>(renderer, mappedInput, openSection));
 }
 
+void ActivityManager::goToAudiobook() {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  auto player = makeUniqueNoThrow<AudiobookActivity>(renderer, mappedInput);
+  if (!player) {
+    LOG_ERR("ACT", "OOM: audiobook activity");
+    return;
+  }
+  replaceActivity(std::move(player));
+#endif
+}
+
 void ActivityManager::goToFileBrowser(std::string path) {
   replaceActivity(std::make_unique<FileBrowserActivity>(renderer, mappedInput, std::move(path)));
 }
@@ -496,6 +512,8 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
       initialMenuItem = HomeMenuItem::OPDS_BROWSER;
     } else if (activityName == "CrossPointWebServer") {
       initialMenuItem = HomeMenuItem::FILE_TRANSFER;
+    } else if (activityName == "Audiobook") {
+      initialMenuItem = HomeMenuItem::AUDIOBOOK_PLAYER;
     } else if (activityName == "Settings" || activityName == "SettingsList") {
       initialMenuItem = HomeMenuItem::SETTINGS_MENU;
     }

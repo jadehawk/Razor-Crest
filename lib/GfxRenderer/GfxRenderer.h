@@ -169,6 +169,7 @@ class GfxRenderer {
   mutable uint8_t* grayInk_ = nullptr;
   mutable uint8_t* grayImage_ = nullptr;  // the packed 16-level image handed to the display
   mutable bool grayFrameActive_ = false;
+  mutable bool grayPhotoFrame_ = false;
   mutable bool grayLevelsApplied_ = false;  // the panel has been given kGrayUiLevels
   // Show the framebuffer and the recorded levels as one 16-level image.
   bool displayGrayFrame(HalDisplay::RefreshMode refreshMode) const;
@@ -617,7 +618,8 @@ class GfxRenderer {
   // begin returns false when the panel takes no 16-level image or the buffers
   // cannot be allocated.
   bool beginGrayFrame() const;
-  void endGrayFrame() const { grayFrameActive_ = false; }
+  void endGrayFrame() const { grayFrameActive_ = false; grayPhotoFrame_ = false; }
+  bool drawGrayPhoto(const uint8_t* pixels, int width, int height, int x, int y, int w, int h) const;
   bool isGrayFrame() const { return grayFrameActive_; }
   // Show a still picture in the panel's 16 levels, placed as drawBitmap()
   // places it, in one clean frame of the panel's own table (smooth levels; a

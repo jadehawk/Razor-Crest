@@ -856,6 +856,7 @@ bool GfxRenderer::beginGrayFrame() const {
     display.setGray16Levels(kGrayUiLevels);
   }
   memset(grayInk_, GRAY_FOLLOWS_FB, pixels);
+  grayPhotoFrame_ = false;
   grayFrameActive_ = true;
   return true;
 }
@@ -921,7 +922,8 @@ bool GfxRenderer::displayGrayFrame(const HalDisplay::RefreshMode refreshMode) co
                                            15,
                                            15};
   const bool inverted = display.isInverted();
-  const auto shown = [inverted](const uint8_t ink) {
+  const auto shown = [inverted, this](const uint8_t ink) {
+    if (grayPhotoFrame_) return ink;
     return inverted ? static_cast<uint8_t>(15 - kEdgeInk[15 - ink]) : kEdgeInk[ink];
   };
 #endif
@@ -958,7 +960,33 @@ bool GfxRenderer::displayGrayFrame(const HalDisplay::RefreshMode refreshMode) co
     }
   }
   // FAST drives the pixels that changed; the cleanup modes drive every pixel.
+  if (grayPhotoFrame_) {
+    display.setGray16Levels(nullptr);
+    const bool ok = display.displayGray16Image(grayImage_, refreshMode == HalDisplay::FAST_REFRESH);
+    display.setGray16Levels(kGrayUiLevels);
+    return ok;
+  }
   return display.displayGray16Image(grayImage_, refreshMode == HalDisplay::FAST_REFRESH);
+}
+
+bool GfxRenderer::drawGrayPhoto(const uint8_t* pixels, int width, int height, int x, int y, int w, int h) const {
+  if (!grayFrameActive_ || !pixels || width <= 0 || height <= 0 || w <= 0 || h <= 0) return false;
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    spRect(x, y, w, h);
+    return drawGrayPhoto(pixels, width, height, x, y, w, h);
+  }
+  const float scale = std::min(float(w)/width, float(h)/height);
+  const int dw = std::max(1, int(width*scale)), dh = std::max(1, int(height*scale));
+  x += (w-dw)/2; y += (h-dh)/2;
+  const int stride = (width+1)/2;
+  for (int dy=0; dy<dh; ++dy) for (int dx=0; dx<dw; ++dx) {
+    const int sx=dx*width/dw, sy=dy*height/dh;
+    const int ink=(pixels[sy*stride+sx/2] >> ((sx&1)?0:4)) & 15;
+    grayBlend(x+dx,y+dy,display.isInverted()?15-ink:ink,256);
+  }
+  grayPhotoFrame_ = true;
+  return true;
 }
 
 uint8_t* GfxRenderer::prepareGray16Bitmap(const Bitmap& bitmap, int x, int y, int maxWidth, int maxHeight,

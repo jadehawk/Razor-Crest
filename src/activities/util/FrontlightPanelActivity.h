@@ -17,6 +17,8 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
 
   uint8_t brightness = 60;
   uint8_t warmth = 50;
+  uint8_t volume = 0;
+  Activity* const media;
   bool lightOn = false;
   // lightOn is seeded from the live hardware state (Frontlight.isOn()), which
   // legitimately diverges from the saved SETTINGS.frontlightOn preference —
@@ -43,6 +45,8 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
   static void panelScreen(UiScreen& screen, void* user);
   static void onBrightnessEvent(const freeink::ui::ActionEvent& event, void* user);
   static void onWarmthEvent(const freeink::ui::ActionEvent& event, void* user);
+  static void onVolumeEvent(const freeink::ui::ActionEvent& event, void* user);
+  static void onVolumeStepEvent(const freeink::ui::ActionEvent& event, void* user);
   static void onToggleEvent(const freeink::ui::ActionEvent& event, void* user);
   static void onBrightnessStepEvent(const freeink::ui::ActionEvent& event, void* user);
   static void onWarmthStepEvent(const freeink::ui::ActionEvent& event, void* user);
@@ -57,6 +61,7 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
   int computePanelBottom() const;
   void adjustBrightness(int delta);
   void adjustWarmth(int delta);
+  void adjustVolume(int delta);
   void toggleLight();
   void runTile(int idx);
   // Copy the panel's live brightness/warmth/lightOn into SETTINGS and save if
@@ -71,10 +76,11 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
   bool cleanRefreshPending = false;
 
  public:
-  explicit FrontlightPanelActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
+  explicit FrontlightPanelActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, Activity* media = nullptr);
   void onEnter() override;
   void onExit() override;
   void loop() override;
   void render(RenderLock&&) override;
   bool handleHomeGesture() override;
+  bool preventAutoSleep() override { return media && media->preventAutoSleep(); }
 };

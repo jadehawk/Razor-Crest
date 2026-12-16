@@ -1,4 +1,5 @@
 #pragma once
+#include <BoardConfig.h>
 #include <FreeInkApp.h>
 #include <FreeInkUIGfxRenderer.h>
 #include <FreeInkUIIcon.h>
@@ -109,6 +110,10 @@ inline freeink::ui::BitmapRef listIconFor(const UIIcon icon, const int size = 24
         return freeink::ui::bitmapFromIcon(icon_bookmark_32);
       case UIIcon::Blocks:
         return freeink::ui::bitmapFromIcon(icon_blocks_32);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+      case UIIcon::Audiobook:
+        return freeink::ui::bitmapFromIcon(icon_book_headphones_32);
+#endif
       default:
         return {};
     }
@@ -138,6 +143,10 @@ inline freeink::ui::BitmapRef listIconFor(const UIIcon icon, const int size = 24
       return freeink::ui::bitmapFromIcon(icon_bookmark_24);
     case UIIcon::Blocks:
       return freeink::ui::bitmapFromIcon(icon_blocks_24);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    case UIIcon::Audiobook:
+      return freeink::ui::bitmapFromIcon(icon_book_headphones_24);
+#endif
     default:
       return {};
   }

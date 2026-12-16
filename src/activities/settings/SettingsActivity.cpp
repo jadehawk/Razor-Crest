@@ -46,7 +46,6 @@
 #include "VcomCalibrationActivity.h"
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
 #include "AudioTestActivity.h"
-#include "AudiobookActivity.h"
 #endif
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/ConfirmationActivity.h"
@@ -239,7 +238,6 @@ void SettingsActivity::rebuildSettings() {
   addAction(SettingsSection::Display, StrId::STR_HOME_MENU_BUTTONS, SettingAction::HomeMenuButtons);
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   addAction(SettingsSection::Display, StrId::STR_NONE_OPT, SettingAction::VcomDiagnostic);
-  addAction(SettingsSection::General, StrId::STR_NONE_OPT, SettingAction::AudiobookPlayer);
   addAction(SettingsSection::General, StrId::STR_NONE_OPT, SettingAction::AudioTest);
 #endif
   if (const auto* scene = UITheme::getInstance().activeExternalScene(); scene && scene->supportsBookCarousel())
@@ -451,7 +449,6 @@ void SettingsActivity::rebuildRowItems() {
     } else {
       item.label =
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-                   action == SettingAction::AudiobookPlayer ? "Audiobooks (Experimental)" :
                    action == SettingAction::AudioTest ? "Audio Test (Experimental)" :
 #endif
                    action == SettingAction::VcomDiagnostic ? "VCOM Calibration (Experimental)" :
@@ -619,11 +616,6 @@ void SettingsActivity::toggleSelectedSetting() {
 
     switch (setting.action) {
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-      case SettingAction::AudiobookPlayer: {
-        auto player = makeUniqueNoThrow<AudiobookActivity>(renderer, mappedInput);
-        if (player) startActivityForResult(std::move(player), [this](const ActivityResult&) { requestUpdate(); });
-        return;
-      }
       case SettingAction::AudioTest: {
         auto test = makeUniqueNoThrow<AudioTestActivity>(renderer, mappedInput);
         if (test) startActivityForResult(std::move(test), [this](const ActivityResult&) { requestUpdate(); });

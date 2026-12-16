@@ -29,6 +29,8 @@ constexpr fui::ActionId ACTION_TOGGLE = 3;
 constexpr fui::ActionId ACTION_BRIGHTNESS_STEP = 4;
 constexpr fui::ActionId ACTION_WARMTH_STEP = 5;
 constexpr fui::ActionId ACTION_TILE = 6;  // value = tile index
+constexpr fui::ActionId ACTION_VOLUME = 7;
+constexpr fui::ActionId ACTION_VOLUME_STEP = 8;
 
 // iOS-style geometry. The panel is a card hanging from the top of the screen:
 // a grabber, full-width slider pills, then a row of quick-setting icons. The chrome
@@ -55,8 +57,8 @@ uint8_t percentFromPermille(const int16_t permille) {
 }
 }  // namespace
 
-FrontlightPanelActivity::FrontlightPanelActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
-    : Activity("FrontlightPanel", renderer, mappedInput), UiAppHost(renderer) {}
+FrontlightPanelActivity::FrontlightPanelActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, Activity* media)
+    : Activity("FrontlightPanel", renderer, mappedInput), UiAppHost(renderer), media(media) {}
 
 void FrontlightPanelActivity::onEnter() {
   Activity::onEnter();
@@ -68,6 +70,7 @@ void FrontlightPanelActivity::onEnter() {
   warmth = Frontlight.warmth();
   lightOn = Frontlight.isOn();
   lightOnChanged = false;
+  if (media) volume=static_cast<uint8_t>(std::clamp(media->controlCenterVolume(),0,100));
 
   // Seed the touch tile's restore mode from the live setting, so toggling off
   // and back on within this session returns to the mode the user had.
@@ -82,6 +85,8 @@ void FrontlightPanelActivity::onEnter() {
   app.on(ACTION_BRIGHTNESS_STEP, &FrontlightPanelActivity::onBrightnessStepEvent, this);
   app.on(ACTION_WARMTH_STEP, &FrontlightPanelActivity::onWarmthStepEvent, this);
   app.on(ACTION_TILE, &FrontlightPanelActivity::onTileEvent, this);
+  // UiAppHost has six registered-handler slots. Volume events are handled
+  // directly by loop() after routeTouch(), without increasing shared RAM.
   app.setScreen(&FrontlightPanelActivity::panelScreen, this);
   requestUpdate();
 }
@@ -105,6 +110,7 @@ void FrontlightPanelActivity::persistLightSettings() {
 
 void FrontlightPanelActivity::onExit() {
   persistLightSettings();
+  if (media) media->controlCenterClosed();
   Activity::onExit();
 }
 
@@ -125,6 +131,25 @@ void FrontlightPanelActivity::onWarmthEvent(const fui::ActionEvent& event, void*
   if (event.dragPermille < 0) return;
   self->warmth = percentFromPermille(event.dragPermille);
   Frontlight.setWarmth(self->warmth);
+}
+
+void FrontlightPanelActivity::onVolumeEvent(const fui::ActionEvent& event, void* user) {
+  auto* self=static_cast<FrontlightPanelActivity*>(user);
+  if (!self->media || event.dragPermille<0) return;
+  self->volume=percentFromPermille(event.dragPermille);
+  self->media->setControlCenterVolume(self->volume);
+}
+
+void FrontlightPanelActivity::onVolumeStepEvent(const fui::ActionEvent& event, void* user) {
+  static_cast<FrontlightPanelActivity*>(user)->adjustVolume(event.value);
+}
+
+void FrontlightPanelActivity::adjustVolume(int delta) {
+  if (!media) return;
+  const auto next=static_cast<uint8_t>(std::clamp(int(volume)+delta,0,100));
+  if (next==volume) return;
+  volume=next;media->setControlCenterVolume(next);
+  requestUpdate();
 }
 
 void FrontlightPanelActivity::onToggleEvent(const fui::ActionEvent&, void* user) {
@@ -237,10 +262,13 @@ bool FrontlightPanelActivity::handleHomeGesture() {
 }
 
 void FrontlightPanelActivity::loop() {
+  if (media) media->controlCenterTick();
   const auto touch = routeTouch(mappedInput, false, /*routeHeld=*/true);
   if (touch.routed) {
     if (app.invalidated()) requestUpdate();
     if (touch) {
+      if (touch.event.action == ACTION_VOLUME) onVolumeEvent(touch.event, this);
+      else if (touch.event.action == ACTION_VOLUME_STEP) onVolumeStepEvent(touch.event, this);
       if (touch.event.dragPermille >= 0) draggingSlider = true;
       return;
     }
@@ -273,16 +301,16 @@ void FrontlightPanelActivity::loop() {
     close();
     return;
   }
-  if (!Frontlight.present()) return;
+  if (!Frontlight.present() && !media) return;
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-    if (!slideSwitchOwnsLight()) toggleLight();
+    if (Frontlight.present() && !slideSwitchOwnsLight()) toggleLight();
     return;
   }
 
   buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left},
-                                       [this] { adjustBrightness(-BRIGHTNESS_STEP); });
+                                       [this] { if (media) adjustVolume(-BRIGHTNESS_STEP); else adjustBrightness(-BRIGHTNESS_STEP); });
   buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right},
-                                       [this] { adjustBrightness(BRIGHTNESS_STEP); });
+                                       [this] { if (media) adjustVolume(BRIGHTNESS_STEP); else adjustBrightness(BRIGHTNESS_STEP); });
 }
 
 int FrontlightPanelActivity::computePanelBottom() const {
@@ -305,6 +333,7 @@ int FrontlightPanelActivity::computePanelBottom() const {
     }
     y += tokens.spaceSm;
   }
+  if (media) y += lineHeight + tokens.spaceMd + kSliderRowHeight + 2 * tokens.spaceMd;
   // Icons are touch targets, so a buttons-only board gets no row and the
   // sheet is exactly the frontlight controls.
   if (mappedInput.hasTouch()) y += kQuickControlSize;
@@ -395,6 +424,8 @@ void FrontlightPanelActivity::buildPanelScreen(UiScreen& screen) {
     }
     screen.spacer(theme.spaceSm);
   }
+
+  if (media) addSliderRow(screen, "Volume", volume, ACTION_VOLUME, ACTION_VOLUME_STEP, false);
 
   // Match the reader toolbar's equal icon slots; the full slot is the touch target.
   if (mappedInput.hasTouch()) {

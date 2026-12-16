@@ -21,7 +21,7 @@ struct CrossPointPosition;
 struct SavedProgressPosition;
 struct KOReaderMetadata;
 
-enum class HomeMenuItem { NONE, FILE_BROWSER, LIBRARY, PLUGINS, OPDS_BROWSER, FILE_TRANSFER, SETTINGS_MENU };
+enum class HomeMenuItem { NONE, FILE_BROWSER, LIBRARY, PLUGINS, OPDS_BROWSER, FILE_TRANSFER, SETTINGS_MENU, AUDIOBOOK_PLAYER };
 
 /**
  * ActivityManager
@@ -92,6 +92,7 @@ class ActivityManager {
   void goToUsbDrive();
   // openSection jumps straight into one group (End = the section list).
   void goToSettings(SettingsSection openSection = SettingsSection::End);
+  void goToAudiobook();
   void goToFileBrowser(std::string path = {});
   bool goToLibrary();
   void goToBrowser();

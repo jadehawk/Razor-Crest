@@ -1,6 +1,7 @@
 #include "LyraTheme.h"
 
 #include <FreeInkUIGfxRenderer.h>
+#include <BoardConfig.h>
 #include <GfxRenderer.h>
 #include <HalGPIO.h>
 #include <HalPowerManager.h>
@@ -22,6 +23,9 @@
 #include "components/icons/folder.h"
 #include "components/icons/hotspot.h"
 #include "components/icons/library.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "components/icons/listIcons.h"
+#endif
 #include "components/icons/recent.h"
 #include "components/icons/settings2.h"
 #include "components/icons/transfer.h"
@@ -61,6 +65,10 @@ const uint8_t* iconForName(UIIcon icon) {
       return BookmarkIcon;
     case UIIcon::Blocks:
       return BlocksIcon;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    case UIIcon::Audiobook:
+      return icon_book_headphones_32_bits;
+#endif
     default:
       return nullptr;
   }

@@ -42,7 +42,7 @@ std::string selectedHomeCardPath;
 
 int HomeActivity::getMenuItemCount() const {
   if (!coverGridUi) return recentSlots() + static_cast<int>(homeButtons.size());
-  int count = 4;  // Legacy cover-grid tabs (separate layout).
+  int count = 4 + (hasAudiobookShortcut ? 1 : 0);  // Legacy cover-grid tabs (separate layout).
   if (!recentBooks.empty()) {
     count += recentBooks.size();
   }
@@ -448,6 +448,13 @@ void HomeActivity::onEnter() {
     homeMenuViewportTop = 0;
   }
   if (coverGridUi) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    homeMenuRegistry.load(hasPlugins, hasOpdsServers);
+    const auto& entries = homeMenuRegistry.all();
+    hasAudiobookShortcut = std::any_of(entries.begin(), entries.end(), [](const auto& entry) {
+      return entry.target == HomeMenuRegistry::Target::Audiobook && entry.enabled;
+    });
+#endif
     fillCoverGridFromLibrary();
     resolveGridCoverPaths();
     const HomeMenuItem slot = slotItem();
@@ -455,7 +462,7 @@ void HomeActivity::onEnter() {
                        slot == HomeMenuItem::PLUGINS        ? CoverGridHomeUi::SlotTab::PLUGINS
                        : slot == HomeMenuItem::OPDS_BROWSER ? CoverGridHomeUi::SlotTab::OPDS
                                                             : CoverGridHomeUi::SlotTab::NONE,
-                       hasContinueReading);
+                       hasContinueReading, hasAudiobookShortcut);
   } else if (hasContinueReading &&
              (SETTINGS.uiTheme == CrossPointSettings::LYRA || SETTINGS.uiTheme == CrossPointSettings::COVER_GRID)) {
     continueReadingProgress = loadBookProgress(recentBooks.front().path);
@@ -465,12 +472,13 @@ void HomeActivity::onEnter() {
   selectorIndex = 0;
   if (initialMenuItem != HomeMenuItem::NONE) {
     if (coverGridUi)
-      selectorIndex = base + menuItemToIndex(initialMenuItem, slotItem());
+      selectorIndex = base + menuItemToIndex(initialMenuItem, slotItem(), hasAudiobookShortcut);
     else {
       const char* id = initialMenuItem == HomeMenuItem::FILE_BROWSER    ? "browse"
                        : initialMenuItem == HomeMenuItem::LIBRARY       ? "library"
                        : initialMenuItem == HomeMenuItem::OPDS_BROWSER  ? (hasPlugins ? "plugins" : "opds")
                        : initialMenuItem == HomeMenuItem::FILE_TRANSFER ? "transfer"
+                       : initialMenuItem == HomeMenuItem::AUDIOBOOK_PLAYER ? "audiobook"
                                                                         : "settings";
       const auto match =
           std::find_if(homeButtons.begin(), homeButtons.end(), [id](const auto& button) { return button.id == id; });
@@ -639,6 +647,9 @@ void HomeActivity::loop() {
         case HomeMenuRegistry::Target::Transfer:
           onFileTransferOpen();
           break;
+        case HomeMenuRegistry::Target::Audiobook:
+          activityManager.goToAudiobook();
+          break;
         case HomeMenuRegistry::Target::Dashboard:
           activityManager.goToPluginDashboard(shortcut.deviceManifest);
           break;
@@ -648,7 +659,7 @@ void HomeActivity::loop() {
       }
       return;
     }
-    switch (indexToMenuItem(menuIndex, slotItem())) {
+    switch (indexToMenuItem(menuIndex, slotItem(), hasAudiobookShortcut)) {
       case HomeMenuItem::FILE_BROWSER:
         onFileBrowserOpen();
         break;
@@ -663,6 +674,9 @@ void HomeActivity::loop() {
         break;
       case HomeMenuItem::FILE_TRANSFER:
         onFileTransferOpen();
+        break;
+      case HomeMenuItem::AUDIOBOOK_PLAYER:
+        activityManager.goToAudiobook();
         break;
       case HomeMenuItem::SETTINGS_MENU:
         onSettingsOpen();

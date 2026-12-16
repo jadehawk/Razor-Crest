@@ -12,7 +12,7 @@
 // already-supported native dashboard; they never supply code or actions.
 class HomeMenuRegistry {
  public:
-  enum class Target : uint8_t { Browse, Library, Plugins, Opds, Transfer, Dashboard, Settings };
+  enum class Target : uint8_t { Browse, Library, Plugins, Opds, Transfer, Dashboard, Settings, Audiobook };
   struct Entry {
     std::string id;
     std::string label;

@@ -7,7 +7,7 @@
 #include "activities/UiListActivity.h"
 #include "components/OptionPopup.h"
 
-class FileBrowserActivity final : public UiListActivity {
+class FileBrowserActivity : public UiListActivity {
  public:
   // Books = standard reader browser. Pick modes return the filtered path via ActivityResult.
   enum class Mode { Books, PickFirmware, PickAudio };

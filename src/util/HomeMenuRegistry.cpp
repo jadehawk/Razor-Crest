@@ -1,6 +1,7 @@
 #include "HomeMenuRegistry.h"
 
 #include <ArduinoJson.h>
+#include <BoardConfig.h>
 #include <HalStorage.h>
 #include <I18n.h>
 #include <Logging.h>
@@ -36,9 +37,14 @@ void HomeMenuRegistry::load(const bool pluginsEnabled, const bool opdsAvailable)
     entries_.push_back({"opds", I18N.get(StrId::STR_OPDS_BROWSER), "", Target::Opds, Plugins, true});
   entries_.push_back({"transfer", I18N.get(StrId::STR_FILE_TRANSFER), "", Target::Transfer, Transfer, true});
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  entries_.push_back({"audiobook", tr(STR_AUDIOBOOK_PLAYER), "", Target::Audiobook, UIIcon::Audiobook, true});
+#endif
+
   if (pluginsEnabled) {
+    const size_t nativeCount = entries_.size();
     for (const auto& install : PluginLocations::scanPlugins()) {
-      if (entries_.size() >= kMaxPluginShortcuts + 4) break;
+      if (entries_.size() >= kMaxPluginShortcuts + nativeCount) break;
       if (!install.hasManifest || !install.hasDevice) continue;
       // A shortcut comes only from an installed, discoverable plugin directory.
       const std::string manifest = install.dir + "/manifest.json";

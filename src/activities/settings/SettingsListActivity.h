@@ -1,5 +1,7 @@
 #pragma once
 
+#include <BoardConfig.h>
+
 #include <array>
 
 #include "SettingsSection.h"
@@ -13,12 +15,17 @@ class SettingsListActivity final : public UiListActivity {
   SettingsSection pendingSection;
   bool tabbedPresented = false;
 
-  std::array<freeink::ui::ListItem, SETTINGS_SECTION_COUNT> rowItems_{};
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  static constexpr size_t ROW_COUNT = SETTINGS_SECTION_COUNT + 1;
+#else
+  static constexpr size_t ROW_COUNT = SETTINGS_SECTION_COUNT;
+#endif
+  std::array<freeink::ui::ListItem, ROW_COUNT> rowItems_{};
 
   void rebuildRows();
   void openSection(SettingsSection section);
 
-  int listCount() const override { return static_cast<int>(SETTINGS_SECTION_COUNT); }
+  int listCount() const override { return static_cast<int>(ROW_COUNT); }
   void buildScreen(UiScreen& screen) override;
   void activateIndex(int index) override;
   void onBackButton() override;

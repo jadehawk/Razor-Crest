@@ -16,9 +16,10 @@ static size_t decodeAll(CompressedAudio& decoder,size_t limit){
   return total;
 }
 int main(int argc,char** argv){
-  assert(argc==3||argc==5);
-  const unsigned expected=argc==5?unsigned(std::strtoul(argv[3],nullptr,10)):24000;
-  const unsigned chapters=argc==5?unsigned(std::strtoul(argv[4],nullptr,10)):0;
+  assert(argc==3||argc==5||argc==6);
+  const unsigned expected=argc>=5?unsigned(std::strtoul(argv[3],nullptr,10)):24000;
+  const unsigned chapters=argc>=5?unsigned(std::strtoul(argv[4],nullptr,10)):0;
+  const unsigned chapterTolerance=argc==6?unsigned(std::strtoul(argv[5],nullptr,10)):0;
   for(int i=1;i<=2;i++){
     FILE* f=fopen(argv[i],"rb");assert(f);
     assert(fseek(f,0,SEEK_END)==0);long size=ftell(f);assert(size>0);
@@ -33,7 +34,9 @@ int main(int argc,char** argv){
     assert(duration>=expected-200&&duration<=expected+200);
     assert(decoder.chapterCount()==chapters);
     if(chapters==3){
-      assert(decoder.chapterMs(0)==0&&decoder.chapterMs(1)==30000&&decoder.chapterMs(2)==60000);
+      assert(decoder.chapterMs(0)==0);
+      assert(std::abs(int(decoder.chapterMs(1))-30000)<=int(chapterTolerance));
+      assert(std::abs(int(decoder.chapterMs(2))-60000)<=int(chapterTolerance));
     }
     const size_t total=decodeAll(decoder,size_t(expected+1000)*32);
     assert(total>size_t(expected-200)*32&&total<size_t(expected+200)*32);

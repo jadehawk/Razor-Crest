@@ -444,6 +444,14 @@ bool JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(HalFile& jpegFile, Prin
   return jpegFileToBmpStreamInternal(jpegFile, bmpOut, targetMaxWidth, targetMaxHeight, true, crop);
 }
 
+bool JpegToBmpConverter::jpegFileToGray8BmpStreamLowMemory(HalFile& jpegFile, Print& bmpOut, int width, int height) {
+  return jpegFileToBmpStreamInternal(jpegFile, bmpOut, width, height, false, false, false, true, true);
+}
+
+bool JpegToBmpConverter::jpegFileTo1BitBmpStreamLowMemory(HalFile& jpegFile, Print& bmpOut, int targetMaxWidth, int targetMaxHeight, bool crop) {
+  return jpegFileToBmpStreamInternal(jpegFile, bmpOut, targetMaxWidth, targetMaxHeight, true, crop, false, true);
+}
+
 // The 8-bit grayscale twin of jpegFileToBmpStream: same size and crop
 bool JpegToBmpConverter::jpegFileToGray8BmpStream(HalFile& jpegFile, Print& bmpOut, bool crop) {
   const int targetWidth = display.getDisplayHeight();

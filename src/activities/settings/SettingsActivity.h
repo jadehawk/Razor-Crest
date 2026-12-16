@@ -52,7 +52,6 @@ enum class SettingAction {
   VcomDiagnostic,
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   AudioTest,
-  AudiobookPlayer,
 #endif
 };
 

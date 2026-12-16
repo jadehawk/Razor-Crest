@@ -45,6 +45,12 @@ class Activity {
 
   virtual bool skipLoopDelay() { return false; }
   virtual bool preventAutoSleep() { return false; }
+  // Optional live media volume on the control-center sheet. Its parent
+  // remains on the activity stack for the lifetime of the sheet.
+  virtual int controlCenterVolume() const { return -1; }
+  virtual void setControlCenterVolume(uint8_t) {}
+  virtual void controlCenterTick() {}
+  virtual void controlCenterClosed() {}
   // Exclusive storage activities suspend global controls and normal activity
   // transitions so no filesystem code races a raw SD-card owner.
   virtual bool requiresExclusiveStorageLoop() const { return false; }

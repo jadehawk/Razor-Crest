@@ -149,7 +149,8 @@ enum UIIcon {
   Hotspot,
   Bookmark,
   Usb,
-  Blocks
+  Blocks,
+  Audiobook
 };
 
 // Default theme implementation (Classic Theme)

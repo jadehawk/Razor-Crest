@@ -8,6 +8,9 @@
 
 #include "MappedInputManager.h"
 #include "SettingsActivity.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "AudiobookActivity.h"
+#endif
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 
@@ -37,6 +40,7 @@ void SettingsListActivity::onExit() {
 }
 
 void SettingsListActivity::loop() {
+#if !FREEINK_DEVICE_METALIO_EINK4_PLUS
   if (UITheme::getInstance().useTabbedSettings() && !tabbedPresented) {
     tabbedPresented = true;
     const auto target = pendingSection == SettingsSection::End ? SettingsSection::Display : pendingSection;
@@ -44,6 +48,7 @@ void SettingsListActivity::loop() {
     openSection(target);
     return;
   }
+#endif
   if (pendingSection != SettingsSection::End) {
     const SettingsSection section = pendingSection;
     pendingSection = SettingsSection::End;
@@ -62,6 +67,12 @@ void SettingsListActivity::rebuildRows() {
     item.icon = fui::bitmapFromIcon(*SECTION_ICONS[i]);
     item.actionValue = static_cast<int16_t>(i);
   }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  auto& player = rowItems_.back();
+  player.label = tr(STR_AUDIOBOOK_PLAYER);
+  player.icon = fui::bitmapFromIcon(icon_book_headphones_32);
+  player.actionValue = static_cast<int16_t>(SETTINGS_SECTION_COUNT);
+#endif
 }
 
 void SettingsListActivity::buildScreen(UiScreen& screen) {
@@ -91,6 +102,18 @@ void SettingsListActivity::activateIndex(const int index) {
   // The section screen replaces this one; a lingering flash would gray an
   // unrelated element on return.
   app.clearTapFlash();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (index == static_cast<int>(SETTINGS_SECTION_COUNT)) {
+    nav.selected = index;
+    auto player = makeUniqueNoThrow<AudiobookActivity>(renderer, mappedInput);
+    if (!player) {
+      LOG_ERR("SETTINGS", "OOM: AudiobookActivity");
+      return;
+    }
+    startActivityForResult(std::move(player), [this](const ActivityResult&) { requestUpdate(); });
+    return;
+  }
+#endif
   openSection(static_cast<SettingsSection>(index));
 }
 
@@ -103,10 +126,14 @@ void SettingsListActivity::openSection(const SettingsSection section) {
   }
   const bool openedTabbed = UITheme::getInstance().useTabbedSettings();
   startActivityForResult(std::move(activity), [this, openedTabbed](const ActivityResult&) {
+#if !FREEINK_DEVICE_METALIO_EINK4_PLUS
     if (openedTabbed && UITheme::getInstance().useTabbedSettings()) {
       onGoHome();
       return;
     }
+#else
+    (void)openedTabbed;
+#endif
     rebuildRows();
     // A theme change inside the section must restyle this screen too.
     resetUi();
