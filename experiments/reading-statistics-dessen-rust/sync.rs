@@ -624,11 +624,11 @@ impl Ui {
         if pairing.phase == PairPhase::Paired {
             let tx=x+12;let tw=w-24;
             text(tx,y+18,tw,self.lt,b"READER PAIRED",TITLE,CENTER,BOLD);
-            let qy=y+self.lt+65;
-            let size=(self.sync_button_bounds().1-qy-2*self.ls-12).min(w-32).min(260);
+            let qy=y+self.lt+self.ls+44;
+            let size=(self.sync_button_bounds().1-qy-self.lt-self.ls-12).min(w-32).min(260);
             text(tx,y+self.lt+32,tw,self.ls,b"sync.techy-notes.com/signin",SMALL,CENTER,0);
             if pairing.web_login_available(){
-                let drawn=size>=90&&draw_pairing_qr(&pairing.web_code,true,(self.w-size)/2,qy,size);
+                let drawn=draw_pairing_qr(&pairing.web_code,true,(self.w-size)/2,qy,size);
                 let next=qy+if drawn{size}else{0};
                 text(tx,next,tw,self.lt,&pairing.web_code,TITLE,CENTER,BOLD);
                 text(tx,next+self.lt,tw,self.ls,b"Single use, up to 24 hours",SMALL,CENTER,0);
@@ -640,49 +640,39 @@ impl Ui {
         }
         let tx = x + 12;
         let tw = w - 24;
-        let mut yy = y + 14;
-        text(tx, yy, tw, self.lt, b"Techy-Notes Sync", TITLE, CENTER, BOLD);
-        yy += self.lt + 13;
-        text(tx, yy, tw, self.lb, if pairing.phase == PairPhase::Paired {
-            b"READER PAIRED" } else { b"NOT PAIRED" }, BODY, CENTER, BOLD);
-        yy += self.lb + 14;
-        dsn_text_box(tx, yy, tw, 2*self.lb, pairing.message, BODY, CENTER, 2, 0);
-        yy += 2*self.lb + 8;
-        if pairing.phase == PairPhase::Code {
-            if self.w >= 640 {
-                // Landscape: QR and pairing instructions share the card.
-                let qx = x + 18;
-                let qy = y + 105;
-                if !draw_pairing_qr(&pairing.code, false, qx, qy, 205) {
-                    text(tx, qy, tw, self.lb, b"QR unavailable", SMALL, CENTER, 0);
-                }
-                let rx = x + 243;
-                let rw = (w - 260).max(100);
-                text(rx, y + 138, rw, self.lt, &pairing.code, TITLE, CENTER, BOLD);
-                text(rx, y + 174, rw, self.lb, b"sync.techy-notes.com/link", SMALL, CENTER, 0);
-                text(rx, y + 202, rw, self.lb, b"Sign in or continue as guest", SMALL, CENTER, 0);
-                if !self.touch {
-                    text(rx, y + 244, rw, self.lb, b"Open: Check pairing", BODY, CENTER, BOLD);
-                }
-            } else {
-                // Portrait: keep the link above the QR and touch action below.
-                text(tx, yy, tw, self.lt, &pairing.code, TITLE, CENTER, BOLD);
-                yy += self.lt + 9;
-                text(tx, yy, tw, self.lb, b"sync.techy-notes.com/link", SMALL, CENTER, 0);
-                yy += self.lb + 8;
-                text(tx, yy, tw, self.lb, b"Sign in or continue as guest", SMALL, CENTER, 0);
-                yy += self.lb + 20;
-                let _ = draw_pairing_qr(&pairing.code, false, (self.w - 246) / 2, yy, 260);
-                if !self.touch {
-                    text(tx, yy + 252, tw, self.lb, b"Open: Check pairing", BODY, CENTER, BOLD);
-                }
+        let bottom = if self.touch { self.sync_button_bounds().1 - 8 } else { y + h - 8 };
+        let mut yy = y + 8;
+        let code = pairing.phase == PairPhase::Code;
+        // Reserve the action row first. Landscape QR has its own column.
+        let landscape = code && self.w >= 640 && self.w > self.h;
+        let side = if landscape { (w / 3).min(260).min(bottom - yy) } else { 0 };
+        let (rx, rw) = if landscape { (tx + side + 8, tw - side - 8) } else { (tx, tw) };
+        text(rx, yy, rw, self.lt, b"Techy-Notes Sync", TITLE, CENTER, BOLD);
+        yy += self.lt + 5;
+        text(rx, yy, rw, self.lb, b"NOT PAIRED", BODY, CENTER, BOLD);
+        yy += self.lb + 5;
+        dsn_text_box(rx, yy, rw, 2*self.lb, pairing.message, BODY, CENTER, 2, 0);
+        yy += 2*self.lb + 4;
+        if code {
+            text(rx, yy, rw, self.lt, &pairing.code, TITLE, CENTER, BOLD);
+            yy += self.lt + 5;
+            text(rx, yy, rw, self.ls, b"sync.techy-notes.com/link", SMALL, CENTER, 0);
+            yy += self.ls + 4;
+            text(rx, yy, rw, self.ls, b"Sign in or continue as guest", SMALL, CENTER, 0);
+            yy += self.ls + 6;
+            let qr_bottom = if self.touch { bottom } else { bottom-self.lb-5 };
+            let size = if landscape { side } else { (qr_bottom - yy).min(tw).min(260) };
+            let qx = if landscape { tx } else { (self.w - size)/2 };
+            let qy = if landscape { y + 8 + (bottom - y - 8 - side)/2 } else { yy };
+            let _ = draw_pairing_qr(&pairing.code, false, qx, qy, size);
+            if !self.touch {
+                text(rx, bottom - self.lb, rw, self.lb, b"Open: Check pairing", BODY, CENTER, BOLD);
             }
         } else {
             let hint:&[u8]=if pairing.phase==PairPhase::NetworkError{b"Connect to Wi-Fi and try again."}else{b"Pair without an existing account"};
             text(tx, yy, tw, self.lb, hint, SMALL, CENTER, 0);
             if !self.touch {
-                yy += self.lb + 20;
-                text(tx, yy, tw, self.lb, b"Open: Generate pairing code", BODY, CENTER, BOLD);
+                text(tx, bottom-self.lb, tw, self.lb, b"Open: Generate pairing code", BODY, CENTER, BOLD);
             }
         }
         if self.touch && !pairing.pending {

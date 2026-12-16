@@ -53,6 +53,9 @@ enum class SettingAction {
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   AudioTest,
 #endif
+#if FREEINK_DEVICE_EEGO_A4
+  CalibrateDisplay,
+#endif
 };
 
 struct SettingInfo {
@@ -217,7 +220,7 @@ class SettingsActivity final : public UiTabListActivity {
   bool quickResumeTimeoutAutoEnabled = false;
 
   OptionPopup optionPopup;
-  bool redrawFontPopupBackground = false;
+  bool redrawPopupBackground = false;
 
   // Row structure (label/actionValue), rebuilt only when the setting list
   // changes; rowValues_ holds the live value text, refreshed every

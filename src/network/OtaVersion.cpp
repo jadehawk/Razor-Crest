@@ -112,8 +112,15 @@ bool isNewer(const char* latestTag, const char* currentVersion) {
   const Parsed current = parse(currentVersion);
   if (!latest.valid || !current.valid) return false;
 
-  // Development images are built past a release tag; never downgrade them.
-  if (current.development) return false;
+  // Upstream development versions can advance to the matching final release.
+  // Retain the fork's protection for custom development builds.
+  if (current.development) {
+    const char* dev = strstr(versionStart(currentVersion), "-dev");
+    const bool upstreamDev = dev && (strcmp(dev, "-dev") == 0 || strncmp(dev, "-dev+", 5) == 0 ||
+                                     strncmp(dev, "-dev-develop-", 13) == 0);
+    return upstreamDev && !latest.development && !latest.releaseCandidate && !latest.nightly &&
+           latest.major == current.major && latest.minor == current.minor && latest.patch == current.patch;
+  }
 
   if (latest.major != current.major) return latest.major > current.major;
   if (latest.minor != current.minor) return latest.minor > current.minor;

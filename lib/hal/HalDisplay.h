@@ -141,6 +141,11 @@ class HalDisplay {
     einkDisplay.configureVcomTrialStorage(load, save);
   }
   bool vcomTrialSaved() const { return einkDisplay.vcomTrialSaved(); }
+#if FREEINK_DEVICE_EEGO_A4
+  uint8_t calibrateVcom() { return einkDisplay.calibrateVcom(); }
+  uint8_t eegoActiveVcom() const { return einkDisplay.eegoActiveVcom(); }
+  uint8_t eegoSavedVcom() const { return einkDisplay.eegoSavedVcom(); }
+#endif
   // Power the panel down between frames, keeping its image; the next paint wakes it.
   void controllerIdle();
 

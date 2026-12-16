@@ -9,7 +9,8 @@ Stock CrossPoint continues to use the normal on-device README and browser WebUI.
 
 The on-device viewer offers offline Vocabulary/Highlights sections, book and entry
 lists, sorting, and full saved definitions/passages. It reads only the SD-root
-`/Vocabulary.txt` and `/My Clippings.txt`, regardless of manifest path values.
+`/vocabulary.jsonl` and `/My Clippings.txt`, regardless of manifest path values.
+An existing legacy `/Vocabulary.txt` is renamed if the new path is absent; if the rename fails, the native browser reads the original and the writer does not create a separate history. If both paths exist, the native browser uses the new file and preserves the old file for manual reconciliation.
 
 ## Milestone 3 — device-tested native progress editing
 

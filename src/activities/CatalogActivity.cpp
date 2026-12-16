@@ -65,7 +65,7 @@ void CatalogActivity::launchWifiSelection() {
   state = State::WIFI_SELECTION;
   requestUpdate();
   startActivityForResult(std::move(wifi), [this](const ActivityResult& result) {
-    if (result.isCancelled)
+    if (result.isCancelled || !wifiConnected())
       wifiSelectionCancelled();
     else
       startBrowse();

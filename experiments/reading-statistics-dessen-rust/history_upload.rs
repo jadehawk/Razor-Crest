@@ -11,6 +11,8 @@ const HISTORY_FOREIGN: &[u8] = b"History belongs to another reader or has confli
 const HISTORY_TRANSFER: &[u8] = b"Transfer reading history?";
 const HISTORY_INVALID: &[u8] = b"Invalid or changed reading history.";
 const HISTORY_MEMORY: &[u8] = b"Not enough memory to prepare history. Retry.";
+// Razor-Crest network syscall result, distinct from native reading-history errors.
+const NET_ERR_MEMORY: i32 = -9;
 const HISTORY_IO: &[u8] = b"Cannot read or save history. Check SD card.";
 type HistoryResult<T> = Result<T, i32>;
 #[inline(never)]
@@ -23,6 +25,7 @@ fn history_native_error(code:i32)->&'static [u8] {
         -4 => b"History service unavailable.",
         1 => b"No reading history.",
         -7 => b"History network failed. Retry.",
+        NET_ERR_MEMORY => b"Not enough memory for history upload. Retry.",
         401 => b"Pairing revoked or expired. Pair again.",
         403 => b"Server denied reader history access.",
         400 => b"Server rejected history payload.",
@@ -254,7 +257,7 @@ fn history_put(pairing:&Pairing, buffer:&mut [u8], used:usize,head:&mut [u8],pro
     let ptr=buffer.as_mut_ptr() as usize;
     let received=unsafe{dsn_call6(DSN_SYS_NET_REQUEST,head.as_ptr() as usize,n+73,
                                   ptr,used,ptr,buffer.len())};
-    if received<0{return Err(-7);}
+    if received<0{return Err(if received==NET_ERR_MEMORY{NET_ERR_MEMORY}else{-7});}
     let size=received as usize;
     let status=u16::from_be_bytes([buffer[0],buffer[1]]) as i32;
     let headers=u16::from_be_bytes([buffer[2],buffer[3]]) as usize;
@@ -339,9 +342,10 @@ fn history_put_batch(pairing:&Pairing,home:&mut Home,body_len:usize,
     let scratch=&mut home.network_scratch()[280..];
     let cap=RECEIPT_SPACE+8+CALENDAR_RESPONSE_CAP;
     let used=calendar_batch(pairing,HISTORY_PUT,RECEIPT_SPACE,body_len,HOME_COVER_BYTES,scratch,cap);
+    if used==NET_ERR_MEMORY{return Err(NET_ERR_MEMORY);}
     let Some((first,second))=batch_pair(scratch,used) else{return Err(-7);};
     pairing.reject_status(first.status);pairing.reject_status(second.status);
-    if first.code<0{return Err(-7);}
+    if first.code<0{return Err(if first.code==NET_ERR_MEMORY{NET_ERR_MEMORY}else{-7});}
     if first.status!=200{return Err(history_http_error(first.status as i32,&scratch[first.start..first.end]));}
     let calendar_ok=calendar_record_ok(second,scratch);
     if calendar_ok{

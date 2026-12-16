@@ -97,12 +97,13 @@ fn overlay_canvas_dimensions(w:usize,h:usize)->(usize,usize){
  if w==456&&(h==810||h==811){(684,1216)}else{(w,h)}
 }
 // dsn_screen() is the safe area, whereas dsn_device() includes panel geometry.
-// Only the Metalio Plus mapping changes other than the existing drawable fallback.
+// EEGO A4 also has bezel insets: preserve its full logical panel canvas.
 fn overlay_device_dimensions(w:usize,h:usize,device:&[u8],n:u32)->(usize,usize){
  if n>=8&&device.len()>=8{
   let pw=u16::from_le_bytes([device[4],device[5]]) as usize;
   let ph=u16::from_le_bytes([device[6],device[7]]) as usize;
   if overlay_canvas_dimensions(pw,ph)==(684,1216){return (684,1216);}
+  if (pw,ph)==(552,768)||(pw,ph)==(768,552){return (pw,ph);}
  }
  overlay_canvas_dimensions(w,h)
 }

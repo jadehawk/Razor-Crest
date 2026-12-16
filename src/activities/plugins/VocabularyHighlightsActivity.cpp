@@ -21,11 +21,11 @@
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
 #include "util/ClippingFingerprint.h"
+#include "vocabulary/VocabularyStore.h"
 
 namespace fui = freeink::ui;
 
 namespace {
-constexpr char kVocabularyPath[] = "/Vocabulary.txt";
 constexpr char kClippingsPath[] = "/My Clippings.txt";
 constexpr size_t kManifestLimit = 4096;
 constexpr size_t kMaxRecordBytes = 6144;
@@ -278,6 +278,8 @@ bool VocabularyHighlightsActivity::supportsManifest(const std::string& deviceMan
 
 void VocabularyHighlightsActivity::onEnter() {
   UiListActivity::onEnter();
+  vocabularyPath = VocabularyStore::migrateLegacyHistory(Storage) ? VocabularyStore::FILE_PATH
+                                                                  : VocabularyStore::LEGACY_FILE_PATH;
   showDeleted = false;
   pendingSortDialog = false;
   pendingErrorDialog = false;
@@ -322,7 +324,7 @@ void VocabularyHighlightsActivity::scanBooks() {
     books.push_back(std::move(book));
   };
   if (source == Source::Vocabulary)
-    scanLines(kVocabularyPath, onRecord);
+    scanLines(vocabularyPath, onRecord);
   else
     scanClippings(onRecord);
   sortBooks();
@@ -367,7 +369,7 @@ void VocabularyHighlightsActivity::scanEntries() {
     entries.push_back(std::move(entry));
   };
   if (source == Source::Vocabulary)
-    scanLines(kVocabularyPath, onRecord);
+    scanLines(vocabularyPath, onRecord);
   else
     scanClippings(onRecord);
   sortEntries();
@@ -421,7 +423,7 @@ void VocabularyHighlightsActivity::activateIndex(int index) {
 
 void VocabularyHighlightsActivity::openDetail(int index) {
   const Entry& item = entries[static_cast<size_t>(index)];
-  const char* path = source == Source::Vocabulary ? kVocabularyPath : kClippingsPath;
+  const char* path = source == Source::Vocabulary ? vocabularyPath : kClippingsPath;
   std::string raw = readRecord(path, item.offset, item.length);
   if (raw.empty()) return;
   std::string heading = item.label, text;
@@ -574,7 +576,7 @@ void VocabularyHighlightsActivity::showEntryOptions(const int index) {
 
 void VocabularyHighlightsActivity::showDeleteConfirmation(const std::string& id) {
   const char* const choices[] = {"Cancel", source == Source::Vocabulary ? "Hide word" : "Hide highlight"};
-  const char* sourceNotice = source == Source::Vocabulary ? "The original Vocabulary.txt record will not be deleted."
+  const char* sourceNotice = source == Source::Vocabulary ? "The original vocabulary record will not be deleted."
                                                           : "The original My Clippings.txt record will not be deleted.";
   sortPopup.showMessage("Delete from list?", sourceNotice, choices, 2, 0, [this, id](const int choice) {
     if (choice != 1) return;

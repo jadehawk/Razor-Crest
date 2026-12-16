@@ -27,6 +27,7 @@ test: all
 	build/test_wide_math
 	DESSEN_TEST_STACK_START=$$($(RISCV)size -A build/app.elf | awk '$$1 == ".bss" {print $$2+$$3}') python3 test_fixture.py $(DESSEN)/build/dessen build/app.bin
 	DESSEN_TEST_STACK_START=$$($(RISCV)size -A build/app.elf | awk '$$1 == ".bss" {print $$2+$$3}') python3 test_sync.py $(DESSEN)/build/dessen build/app.bin
+	DESSEN_TEST_STACK_START=$$($(RISCV)size -A build/app.elf | awk '$$1 == ".bss" {print $$2+$$3}') python3 test_eego_layout.py $(DESSEN) build/app.bin
 	DESSEN_TEST_STACK_START=$$($(RISCV)size -A build/app.elf | awk '$$1 == ".bss" {print $$2+$$3}') python3 test_sleep_recovery.py $(DESSEN)/build/dessen build/app.bin
 	DESSEN_TEST_STACK_START=$$($(RISCV)size -A build/app.elf | awk '$$1 == ".bss" {print $$2+$$3}') python3 test_unpair.py $(DESSEN)/build/dessen build/app.bin
 	DESSEN_TEST_STACK_START=$$($(RISCV)size -A build/app.elf | awk '$$1 == ".bss" {print $$2+$$3}') python3 test_session_history.py $(DESSEN)/build/dessen build/app.bin

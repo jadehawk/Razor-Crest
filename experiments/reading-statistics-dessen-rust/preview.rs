@@ -193,6 +193,7 @@ impl Ui {
         let cw = w / 3 - if metalio_fonts_active() { 2 } else { 6 };
         let caption_font = compact_group_font(&labels, cw, 0);
         let caption_h = dsn_line_height(caption_font);
+        let labels = if (dsn_measure_text(labels[1],caption_font,0)>>16) as i32 > cw {[b"Streak".as_slice(),b"Days read",labels[2]]}else{labels};
         for i in 0..3 {
             let cx = x + (w * (2 * i + 1)) / 6;
             if i > 0 { dsn_line(x + w * i / 3, line_y + 5, x + w * i / 3, y + hero_h - 7, 1, DARK); }

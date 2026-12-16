@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "CatalogRequestBudget.h"
 #include "PluginCatalogPaging.h"
 #include "activities/CatalogActivity.h"
 #include "components/OptionPopup.h"
@@ -250,8 +251,8 @@ class PluginCatalogActivity : public CatalogActivity {
   bool rootMode = false;
   std::string initialPlugin;
   bool forceInitialCatalog = false;  // Dessen pairing: use bundled device.json instead of recursively launching app.bin
-  std::string pickerReturnName;  // plugin identity to reselect after leaving a catalog
-  std::string downloadFailure;   // shown after "Download failed", e.g. "HTTP 404"
+  std::string pickerReturnName;      // plugin identity to reselect after leaving a catalog
+  std::string downloadFailure;       // shown after "Download failed", e.g. "HTTP 404"
   std::vector<Item> items;
   // Row buffer over the active content. Footer paging is a separate native
   // FreeInkUI control and never occupies an item row.
@@ -333,6 +334,12 @@ class PluginCatalogActivity : public CatalogActivity {
   bool loadManifest();
   // `status` is the index request's HTTP status (200 when there is no index).
   bool loadBrowseListIndex(int& status);
+  catalogrequest::Budget browseRequest;
+  void beginBrowseNetwork();
+  bool abortBrowseNetwork();
+  bool finishBrowseCancellation();
+  bool browseActionTapped(freeink::ui::ActionId action);
+  void buildBrowseActionScreen(UiScreen& screen, bool retry);
   bool loadToken();
   bool clearEphemeralToken();
   void startDeviceAuth();
@@ -411,7 +418,7 @@ class PluginCatalogActivity : public CatalogActivity {
                                   const std::string& dest, int targetWidth, int targetHeight,
                                   Manifest::ImageFormat format, freeink::SecureHttpClient* previewSession,
                                   int* requestStatus = nullptr);
-  bool preparePreviews();
+  bool preparePreviews(bool allowNetwork = true);
   bool paintPreview(freeink::ui::Rect rect, int itemIndex);
   static std::string previewPath(int itemIndex);
   bool cacheUsable() const;
@@ -489,7 +496,8 @@ class PluginCatalogActivity : public CatalogActivity {
   void noteFileFailure();
   void beginAuth();
   void pollAuth();
-  bool refreshCredentialToken();  // password grant: mint a token from config creds
+  bool refreshCredentialToken(
+      const std::function<bool()>& shouldAbort = nullptr);  // password grant: mint a token from config creds
   // Load credentials and stream a JSON/XML browse response to the SD temp file.
   // Retries a password grant once on 401/403; displays failures and returns false.
   bool fetchBrowseResponse();

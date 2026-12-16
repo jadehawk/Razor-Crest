@@ -5,8 +5,8 @@
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
-#include <Xtc.h>
 #include <Txt.h>
+#include <Xtc.h>
 
 #include <algorithm>
 
