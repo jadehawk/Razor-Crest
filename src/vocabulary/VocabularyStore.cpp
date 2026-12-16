@@ -273,6 +273,10 @@ bool VocabularyStore::append(const VocabularyContext& context, const std::string
     exportedDefinition = &plain;
   }
 
+  if (!migrateLegacyHistory(Storage)) {
+    LOG_ERR("VOCAB", "Cannot migrate vocabulary history; keeping the original");
+    return false;
+  }
   HalFile file = Storage.open(FILE_PATH, O_RDWR | O_CREAT | O_AT_END);
   if (!file) {
     LOG_ERR("VOCAB", "Cannot open vocabulary history");

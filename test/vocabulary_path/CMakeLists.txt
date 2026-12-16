@@ -1,0 +1,4 @@
+add_executable(VocabularyPathTest VocabularyPathTest.cpp)
+target_include_directories(VocabularyPathTest PRIVATE ${REPO_ROOT}/src)
+target_link_libraries(VocabularyPathTest PRIVATE crosspoint_test_common GTest::gtest_main)
+gtest_discover_tests(VocabularyPathTest)

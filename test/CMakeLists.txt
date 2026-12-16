@@ -129,6 +129,7 @@ add_subdirectory(font_manifest_reader)
 add_subdirectory(plugin_manifest_classification)
 add_subdirectory(plugin_picker_layout)
 add_subdirectory(protected_paths)
+add_subdirectory(vocabulary_path)
 
 # This test has no embedded/Arduino dependencies and enforces the required
 # metadata contract for all new theme and wallpaper catalog ZIP installs.

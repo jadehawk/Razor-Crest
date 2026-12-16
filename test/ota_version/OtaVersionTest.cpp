@@ -299,3 +299,14 @@ TEST(OtaVersion, MetalioPlusBetaCanAdvanceToNightly) {
   ASSERT_TRUE(otaversion::buildAssetName("razor-crest-", "rn-v2.1.0n-abcdef0", suffix, asset, sizeof(asset)));
   EXPECT_STREQ(asset, "razor-crest-2.1.0n-abcdef0-metalio-eink4-plus.bin");
 }
+
+
+TEST(OtaVersion, UpstreamDevelopmentAdvancesToMatchingStableRelease) {
+  using otaversion::Channel;
+  EXPECT_TRUE(otaversion::isNewerForChannel("2.1.0", "2.1.0-dev", Channel::Stable));
+  EXPECT_TRUE(otaversion::isNewerForChannel("2.1.0", "2.1.0-dev-develop-abc1234", Channel::Stable));
+  EXPECT_FALSE(otaversion::isNewerForChannel("2.0.9", "2.1.0-dev", Channel::Stable));
+  EXPECT_FALSE(otaversion::isNewerForChannel("2.1.0-rc+abc1234", "2.1.0-dev", Channel::Stable));
+  EXPECT_FALSE(otaversion::isNewerForChannel("2.1.0", "2.1.0-dev-razor-crest-abc1234", Channel::Stable));
+  EXPECT_FALSE(otaversion::isNewerForChannel("2.1.0+slim", "2.1.0", Channel::Stable));
+}

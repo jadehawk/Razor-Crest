@@ -56,6 +56,7 @@ class VocabularyHighlightsActivity final : public UiListActivity {
 
   Screen screen = Screen::Sections;
   Source source = Source::Vocabulary;
+  const char* vocabularyPath = nullptr;
   Sort bookSort = Sort::Alphabetical;
   Sort entrySort = Sort::Alphabetical;
   std::vector<Book> books;
