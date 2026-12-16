@@ -1,5 +1,6 @@
 #pragma once
 
+#include <BoardConfig.h>
 #include <GfxRenderer.h>
 
 #include <cstdint>
@@ -36,4 +37,11 @@ class HomeMenuRegistry {
  private:
   bool save() const;
   std::vector<Entry> entries_;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Keep the unavailable audiobook shortcut's saved visibility/order through
+  // edits to other home buttons while the feature is disabled.
+  int hiddenAudiobookIndex_=-1;
+  Entry hiddenAudiobook_;
+  void filterUnavailableAudiobook();
+#endif
 };

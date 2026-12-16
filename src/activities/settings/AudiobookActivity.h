@@ -14,11 +14,11 @@ class AudiobookActivity final : public Activity, private UiAppHost {
   void loop() override;
   void render(RenderLock&&) override;
   void onExit() override;
-  bool preventAutoSleep() override { return session.isPlaying(); }
+  bool preventAutoSleep() override { return session.isPlaying()||session.isRecovering(); }
   int controlCenterVolume() const override { return volume.load(); }
   void setControlCenterVolume(uint8_t value) override;
   void controlCenterClosed() override;
-  void pauseForAudioRouteChange() { pause(); }
+  void pauseForAudioRouteChange() { session.cancelAudioRouteChange(); }
   bool playbackHealthProbesEnabled() const { return playbackHealthProbes.load(); }
   void setPlaybackHealthProbes(bool enabled);
  private:

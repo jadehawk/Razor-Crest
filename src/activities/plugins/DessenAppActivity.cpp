@@ -1,4 +1,8 @@
 #if CROSSPOINT_DESSEN_APPS
+#include <BoardConfig.h>
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "activities/settings/AudiobookSession.h"
+#endif
 #include "DessenAppActivity.h"
 
 #include <FontCacheManager.h>
@@ -373,6 +377,12 @@ void DessenAppActivity::runNetworkWork(void* context) {
 }
 
 bool DessenAppActivity::startNetworkWork() {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  AudiobookSession::instance().prepareForNetwork();
+  const auto heap = HalMemory::getInternalHeap();
+  LOG_INF("DSN", "Before network worker: internal free=%u largest=%u",
+          static_cast<unsigned>(heap.freeBytes), static_cast<unsigned>(heap.largestBlockBytes));
+#endif
   networkDone.store(false, std::memory_order_relaxed);
   networkRunning.store(true, std::memory_order_release);
   // Networking owns this bounded stack only while the guest is parked.

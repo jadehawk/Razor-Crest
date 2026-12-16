@@ -10,6 +10,9 @@
 #include <cstring>
 
 #include "CrossPointSettings.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "activities/settings/AudiobookSession.h"
+#endif
 #include "activities/plugins/StatsDashboardActivity.h"
 #include "activities/plugins/VocabularyHighlightsActivity.h"
 #include "util/HomeMenuGeometry.h"
@@ -73,31 +76,48 @@ void HomeMenuRegistry::load(const bool pluginsEnabled, const bool opdsAvailable)
   }
   entries_.push_back({"settings", I18N.get(StrId::STR_SETTINGS_TITLE), "", Target::Settings, Settings, true});
 
-  std::string raw;
-  if (!Storage.readFileToString("HOME", kPreferencesPath, kMaxPreferencesSize, raw)) return;
-  JsonDocument saved;
-  if (deserializeJson(saved, raw) != DeserializationError::Ok) return;
-  JsonArrayConst ordered = saved["buttons"].as<JsonArrayConst>();
-  if (ordered.isNull()) return;
-  std::vector<Entry> result;
-  result.reserve(entries_.size());
-  for (JsonVariantConst element : ordered) {
-    const char* id = element["id"].as<const char*>();
-    if (!id || strlen(id) > 72 || strcmp(id, "settings") == 0) continue;
-    auto it = std::find_if(entries_.begin(), entries_.end(), [id](const Entry& e) { return e.id == id; });
-    if (it == entries_.end() || std::any_of(result.begin(), result.end(), [id](const Entry& e) { return e.id == id; }))
-      continue;
-    Entry entry = *it;
-    if (element["enabled"].is<bool>()) entry.enabled = element["enabled"].as<bool>();
-    result.push_back(std::move(entry));
-  }
-  for (const auto& entry : entries_)
-    if (entry.target != Target::Settings &&
-        !std::any_of(result.begin(), result.end(), [&](const Entry& e) { return e.id == entry.id; }))
-      result.push_back(entry);
-  result.push_back(entries_.back());  // Settings is permanently last.
-  entries_ = std::move(result);
+  auto applyPreferences=[&](){
+    std::string raw;
+    if (!Storage.readFileToString("HOME", kPreferencesPath, kMaxPreferencesSize, raw)) return;
+    JsonDocument saved;
+    if (deserializeJson(saved, raw) != DeserializationError::Ok) return;
+    JsonArrayConst ordered = saved["buttons"].as<JsonArrayConst>();
+    if (ordered.isNull()) return;
+    std::vector<Entry> result;
+    result.reserve(entries_.size());
+    for (JsonVariantConst element : ordered) {
+      const char* id = element["id"].as<const char*>();
+      if (!id || strlen(id) > 72 || strcmp(id, "settings") == 0) continue;
+      auto it = std::find_if(entries_.begin(), entries_.end(), [id](const Entry& e) { return e.id == id; });
+      if (it == entries_.end() || std::any_of(result.begin(), result.end(), [id](const Entry& e) { return e.id == id; }))
+        continue;
+      Entry entry = *it;
+      if (element["enabled"].is<bool>()) entry.enabled = element["enabled"].as<bool>();
+      result.push_back(std::move(entry));
+    }
+    for (const auto& entry : entries_)
+      if (entry.target != Target::Settings &&
+          !std::any_of(result.begin(), result.end(), [&](const Entry& e) { return e.id == entry.id; }))
+        result.push_back(entry);
+    result.push_back(entries_.back());  // Settings is permanently last.
+    entries_ = std::move(result);
+  };
+  applyPreferences();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  filterUnavailableAudiobook();
+#endif
 }
+
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+void HomeMenuRegistry::filterUnavailableAudiobook() {
+  hiddenAudiobookIndex_=-1;
+  if(AudiobookSession::instance().featureEnabled())return;
+  auto it=std::find_if(entries_.begin(),entries_.end(),[](const Entry& e){return e.target==Target::Audiobook;});
+  if(it==entries_.end())return;
+  hiddenAudiobookIndex_=static_cast<int>(it-entries_.begin());
+  hiddenAudiobook_=*it;entries_.erase(it);
+}
+#endif
 
 std::vector<HomeMenuRegistry::Entry> HomeMenuRegistry::visible() const {
   std::vector<Entry> rows;
@@ -112,11 +132,18 @@ std::vector<HomeMenuRegistry::Entry> HomeMenuRegistry::visible() const {
 bool HomeMenuRegistry::save() const {
   JsonDocument doc;
   JsonArray items = doc["buttons"].to<JsonArray>();
-  for (const auto& entry : entries_) {
-    if (entry.target == Target::Settings) continue;
-    JsonObject item = items.add<JsonObject>();
-    item["id"] = entry.id;
-    item["enabled"] = entry.enabled;
+  auto append=[&](const Entry& entry){
+    JsonObject item=items.add<JsonObject>();
+    item["id"]=entry.id;
+    item["enabled"]=entry.enabled;
+  };
+  for(size_t i=0;i<entries_.size();++i){
+    const auto& entry=entries_[i];
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if(hiddenAudiobookIndex_>=0 &&
+       i==std::min(static_cast<size_t>(hiddenAudiobookIndex_),entries_.size()-1))append(hiddenAudiobook_);
+#endif
+    if(entry.target!=Target::Settings)append(entry);
   }
   String json;
   serializeJson(doc, json);

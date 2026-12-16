@@ -1,3 +1,7 @@
+#include <BoardConfig.h>
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "activities/settings/AudiobookSession.h"
+#endif
 #include "CrossPointWebServerActivity.h"
 
 #include <DNSServer.h>
@@ -234,6 +238,9 @@ void CrossPointWebServerActivity::onNetworkModeSelected(const NetworkMode mode) 
   ) {
     // STA mode - launch WiFi selection
     LOG_DBG("WEBACT", "Turning on WiFi (STA mode)...");
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    AudiobookSession::instance().prepareForNetwork();
+#endif
     WiFi.mode(WIFI_STA);
 
     state = WebServerActivityState::WIFI_SELECTION;
@@ -297,6 +304,9 @@ void CrossPointWebServerActivity::startAccessPoint() {
   LOG_DBG("WEBACT", "Free heap before AP start: %d bytes", ESP.getFreeHeap());
 
   // Configure and start the AP
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  AudiobookSession::instance().prepareForNetwork();
+#endif
   WiFi.mode(WIFI_AP);
   delay(100);
 

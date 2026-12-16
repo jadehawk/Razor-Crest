@@ -11,6 +11,7 @@
 #include <FsHelpers.h>
 #include <Memory.h>
 #include <MetalioAudio.h>
+#include <esp_wifi.h>
 #include <array>
 #include <algorithm>
 #include <cstdio>
@@ -60,7 +61,10 @@ void formatTime(char* out,size_t n,uint32_t ms) {
 namespace bt = freeink::metalio;
 
 enum class StartupOutput : unsigned { Speaker, Reconnect, Ask };
+using DisconnectPolicy=AudiobookSession::DisconnectPolicy;
 struct AudioPreferences {
+  bool enabled=false;
+  DisconnectPolicy disconnect=DisconnectPolicy::Pause;
   StartupOutput startup=StartupOutput::Ask;
   bool known=false;
   uint8_t volume=50;
@@ -71,11 +75,17 @@ struct AudioPreferences {
 AudioPreferences readAudioPreferences() {
   AudioPreferences prefs;
   std::string data;
-  if(!readAudioJson(AUDIO_PREFS,data))return prefs;
+  // Existing installations with a saved book/valid audio settings stay on.
+  if(!readAudioJson(AUDIO_PREFS,data)){
+    prefs.enabled=readAudioJson(LAST_BOOK,data);return prefs;
+  }
   JsonDocument doc;
   if(deserializeJson(doc,data))return prefs;
+  prefs.enabled=doc["enabled"]|true;
   const auto mode=doc["startupOutput"]|2u;
   if(mode<=2)prefs.startup=static_cast<StartupOutput>(mode);
+  const auto disconnect=doc["disconnectPolicy"]|0u;
+  if(disconnect<=3)prefs.disconnect=static_cast<DisconnectPolicy>(disconnect);
   prefs.volume=static_cast<uint8_t>(std::min(100u,doc["volume"]|50u));
   const auto speed=doc["speedPercent"]|100u;
   if(AudiobookTimeStretch::validSpeed(speed))prefs.speedPercent=speed;
@@ -92,7 +102,9 @@ AudioPreferences readAudioPreferences() {
 }
 bool writeAudioPreferences(const AudioPreferences& prefs) {
   JsonDocument doc;
+  doc["enabled"]=prefs.enabled;
   doc["startupOutput"]=static_cast<unsigned>(prefs.startup);
+  doc["disconnectPolicy"]=static_cast<unsigned>(prefs.disconnect);
   doc["volume"]=prefs.volume;
   doc["speedPercent"]=prefs.speedPercent;
   if(prefs.known){
@@ -127,25 +139,15 @@ bool findSavedHeadphone(AudioPreferences& prefs) {
   }
   return false;
 }
-const char* startupOutputLabel(StartupOutput mode) {
-  switch(mode){
-    case StartupOutput::Speaker:return "Built-in speaker";
-    case StartupOutput::Reconnect:return "Reconnect last headset";
-    default:return "Ask when last used Bluetooth";
-  }
-}
-
 class HeadphoneActivity final : public UiListActivity {
  public:
   HeadphoneActivity(GfxRenderer& renderer, MappedInputManager& input, AudiobookActivity& player)
       : UiListActivity("BluetoothHeadphones",renderer,input),player(player) {
     loadRecent();
-    startupMode=readAudioPreferences().startup;
+    const auto prefs=readAudioPreferences();startupMode=prefs.startup;disconnectMode=prefs.disconnect;
     cooldown=bt::audioRecoveryCooldownSeconds();
     if(bt::headphoneConnected()){
       std::snprintf(connectedAddress,sizeof(connectedAddress),"%s",bt::audioBus().headphonePeerAddress);
-      for(int i=0;i<recentCount;++i)if(!strcmp(recent[i].address,connectedAddress))
-        std::snprintf(connectedName,sizeof(connectedName),"%s",recent[i].name);
     }
     std::snprintf(versionText,sizeof(versionText),"%s",bt::headphoneFirmwareVersion());
   }
@@ -159,6 +161,7 @@ class HeadphoneActivity final : public UiListActivity {
     if(remaining!=cooldown.exchange(remaining)&&(page==Advanced||status==Status::InitFailed||status==Status::RestartFailed||status==Status::SpeakerFailed))requestUpdate();
     UiListActivity::loop();
   }
+  void onExit() override { AudiobookSession::instance().setManualPairing(false);Activity::onExit(); }
   bool preventAutoSleep() override { return player.preventAutoSleep(); }
   int controlCenterVolume() const override { return player.controlCenterVolume(); }
   void setControlCenterVolume(uint8_t value) override { player.setControlCenterVolume(value); }
@@ -166,9 +169,9 @@ class HeadphoneActivity final : public UiListActivity {
  private:
   AudiobookActivity& player;
   static constexpr int MaxDevices=64,MaxRecent=5;
-  enum Page { Main, Device, PairGuide, DisconnectGuide, ForgetConfirm, Advanced };
-  enum MainRow { Enable, Speaker, Scan, Recover, FixedRows };
-  static constexpr int FooterRows=2;
+  enum Page { Main, Device, PairGuide, ScanGuide, ForgetConfirm, Preferences, Advanced };
+  enum MainRow { Speaker, Enable, FixedRows };
+  static constexpr int FooterRows=3; // Pair action, preferences, advanced
   enum class Status { Ready, Initializing, Restarting, Scanning, Connecting, Switching, ScanComplete,
                       InitFailed, RestartFailed, ScanFailed, ConnectFailed, SpeakerFailed, Forgotten, SaveFailed, PairNotFound, PairLinkBusy };
   std::atomic<Page> page{Main};
@@ -178,6 +181,7 @@ class HeadphoneActivity final : public UiListActivity {
   std::atomic<bool> linkReported{bt::headphoneLinkReported()};
   std::atomic<bool> moduleUnresponsive{bt::headphoneUnresponsive()};
   std::atomic<StartupOutput> startupMode{StartupOutput::Ask};
+  std::atomic<DisconnectPolicy> disconnectMode{DisconnectPolicy::Pause};
   std::atomic<unsigned> cooldown{0};
   std::array<bt::HeadphoneDevice,MaxRecent> recent{};
   int recentCount=0;
@@ -185,7 +189,7 @@ class HeadphoneActivity final : public UiListActivity {
   int count=0;
   bt::HeadphoneDevice selected{};
   bool selectedSaved=false;
-  char connectedName[64]{},connectedAddress[13]{},versionText[64]{},scanStatus[64]{};
+  char connectedAddress[13]{},versionText[64]{},scanStatus[64]{};
   fui::ListItem rows[FixedRows+MaxRecent+MaxDevices+FooterRows]{};
   static unsigned output(){return !bt::headphoneSelected()?0:bt::headphoneConnected()?2:1;}
   bool busy() const {
@@ -197,18 +201,19 @@ class HeadphoneActivity final : public UiListActivity {
     switch(page.load()){
       case Device:return "Bluetooth device";
       case PairGuide:return "Re-pair device";
-      case DisconnectGuide:return "Disconnect headset";
+      case ScanGuide:return "Pair new device";
       case ForgetConfirm:return "Forget device";
-      case Advanced:return "Bluetooth advanced";
-      default:return "Bluetooth Audio";
+      case Preferences:return "Playback preferences";
+      case Advanced:return "Advanced settings";
+      default:return "Audio Output";
     }
   }
   int listCount() const override {
     switch(page.load()){
       case Device:return selectedSaved?4:2;
-      case PairGuide:case ForgetConfirm:return 2;
-      case DisconnectGuide:return 3;
-      case Advanced:return 6;
+      case PairGuide:case ScanGuide:case ForgetConfirm:return 2;
+      case Preferences:return 7;
+      case Advanced:return 4;
       default:return FixedRows+recentCount+count+FooterRows;
     }
   }
@@ -256,23 +261,22 @@ class HeadphoneActivity final : public UiListActivity {
     if(route==2){
       const auto& bus=bt::audioBus();
       std::snprintf(connectedAddress,sizeof(connectedAddress),"%s",bus.headphonePeerAddress);
-      for(int i=0;i<recentCount;++i)if(!strcmp(recent[i].address,connectedAddress))
-        std::snprintf(connectedName,sizeof(connectedName),"%s",recent[i].name);
-    }else connectedAddress[0]=connectedName[0]=0;
+    }else connectedAddress[0]=0;
   }
   void changePage(Page next) {
+    AudiobookSession::instance().setManualPairing(next==PairGuide);
     {RenderLock lock(*this);closeRouting();page=next;nav.reset();}
     app.clearTapFlash();requestUpdate();
   }
   void onBackButton() override {
     if(busy())return;
     if(page==Main)finish();
-    else if(page==PairGuide||page==DisconnectGuide||page==ForgetConfirm)changePage(Device);
+    else if(page==PairGuide||page==ForgetConfirm)changePage(Device);
     else changePage(Main);
   }
   bool initialize(bool restart=false) {
-    if(!restart&&bt::headphoneReady())return true;
     player.pauseForAudioRouteChange();
+    if(!restart&&bt::headphoneReady())return true;
     status=restart?Status::Restarting:Status::Initializing;requestUpdateAndWait();
     const bool ok=bt::prepareHeadphoneMode(restart);
     refreshState();status=ok?Status::Ready:restart?Status::RestartFailed:Status::InitFailed;
@@ -297,12 +301,11 @@ class HeadphoneActivity final : public UiListActivity {
     rememberAudioOutput(selected.address,selected.name);
     setResult(ActivityResult(KeyboardResult{selected.name}));finish();return true;
   }
-  void recoverConnection(bool useSelected=false) {
+  void recoverConnection() {
     // Reinitialize Mode 2 directly. Do not select the speaker or erase
     // saved devices. The SDK permits a rail reset only on a silent UART.
     bt::HeadphoneDevice target{};
-    if(useSelected)target=selected;
-    else {
+    {
       const auto prefs=readAudioPreferences();
       if(!prefs.address.empty()){
         for(int i=0;i<recentCount;++i)
@@ -346,7 +349,7 @@ class HeadphoneActivity final : public UiListActivity {
     // Remove only the selected SD record. The module's bond store is not
     // exposed by the published vendor commands.
     if(route==2&&!strcmp(selected.address,connectedAddress)){
-      status=Status::Ready;changePage(DisconnectGuide);return;
+      if(!speaker()){requestUpdate();return;}
     }
     if(!saveRecent(nullptr,selected.address)){status=Status::SaveFailed;requestUpdate();return;}
     if(readAudioPreferences().address==selected.address)rememberAudioOutput();
@@ -397,11 +400,7 @@ class HeadphoneActivity final : public UiListActivity {
       auto band=screen.takeTop(height,gap);style.align=fui::TextAlign::Center;
       if(!band.empty())screen.target().text(band,label,style);
     };
-    if(pg==Main){
-      auto title=theme.titleText;title.bold=true;title.maxLines=2;
-      center(r==2?(connectedName[0]?connectedName:"Headphones connected"):r==0?"Built-in speaker":"Bluetooth audio",lh*2,title);
-      center(moduleUnresponsive.load()?"Module not responding":r==2?"Connected (reported)":modeReady.load()?(linkReported.load()?"Link reported; select device":"On - ready to connect"):r?"On requested - recovery needed":"Bluetooth off",sh,theme.smallText);
-    }else if(pg!=Advanced){
+    if(pg==Device||pg==PairGuide||pg==ForgetConfirm){
       auto title=theme.titleText;title.maxLines=2;title.bold=true;
       center(selected.name,lh*2,title);
     }
@@ -413,72 +412,78 @@ class HeadphoneActivity final : public UiListActivity {
       rows[i].label=name;rows[i].subtitle=sub;
     };
     if(pg==Main){
-      row(Enable,"Bluetooth Audio",r!=0&&!modeReady.load()?"Recovery needed":nullptr);
+      row(Speaker,"Built-in speaker");
+      rows[Speaker].sectionHeading="OUTPUT";
+      rows[Speaker].value=r==0?"Selected":nullptr;
+      row(Enable,"Bluetooth Audio",AudiobookSession::instance().isRecovering()?"Recovering...":r==1?(moduleUnresponsive.load()?"Not responding":modeReady.load()?"Not connected":"Not ready"):nullptr);
       rows[Enable].toggle=true;rows[Enable].toggleChecked=r!=0;
       rows[Enable].icon=fui::bitmapFromIcon(icon_bluetooth_24);
-      row(Speaker,r==0?"Built-in speaker (selected)":"Use built-in speaker");
-      rows[Speaker].enabled=r!=0;
-      row(Scan,"Scan for devices","Put headphones in pairing mode");
-      rows[Scan].enabled=r!=2;
-      row(Recover,"Recover Bluetooth",remaining?"Software first; power recovery cooling down":"Keep Bluetooth on; reconnect saved headset");
-      rows[Recover].enabled=r!=0;
-      const int footer=FixedRows+recentCount+count;
-      row(footer,"Advanced settings");rows[footer].icon=fui::bitmapFromIcon(icon_settings_24);
-      rows[footer].sectionHeading="OPTIONS";
-      row(footer+1,"Back to player");
       for(int i=0;i<recentCount;++i){
         const int j=FixedRows+i;row(j,recent[i].name);
         rows[j].icon=fui::bitmapFromIcon(icon_bluetooth_24);
-        rows[j].value=!strcmp(connectedAddress,recent[i].address)?"Connected":">";
+        rows[j].value=r==2&&!strcmp(connectedAddress,recent[i].address)?"Connected":">";
         if(!i)rows[j].sectionHeading="SAVED DEVICES";
       }
+      const int pair=FixedRows+recentCount;
+      row(pair,"Pair new device");rows[pair].enabled=r!=2;
+      if(!recentCount)rows[pair].sectionHeading="SAVED DEVICES";
       for(int i=0;i<count;++i){
-        const int j=FixedRows+recentCount+i;row(j,devices[i].name);
+        const int j=pair+1+i;row(j,devices[i].name);
         rows[j].icon=fui::bitmapFromIcon(icon_bluetooth_24);rows[j].value="Pair";
         rows[j].enabled=r!=2;
         if(!i)rows[j].sectionHeading="NEARBY DEVICES";
       }
+      const int footer=pair+1+count;
+      row(footer,"Playback preferences");rows[footer].sectionHeading="SETTINGS";
+      rows[footer].icon=fui::bitmapFromIcon(icon_settings_24);rows[footer].value=">";
+      row(footer+1,"Advanced settings");rows[footer+1].value=">";
     }else if(pg==Device){
       const bool connected=r==2&&!strcmp(connectedAddress,selected.address);
-      row(0,connected?"Disconnect headset":selectedSaved?"Connect":"Pair",connected?"Keep Bluetooth enabled":nullptr);
+      row(0,connected?"Disconnect headset":selectedSaved?"Connect":"Pair",connected?"Switch to built-in speaker":nullptr);
       rows[0].enabled=r!=2||connected;
       if(selectedSaved){
         row(1,"Re-pair","Start a fresh discovery");
         row(2,"Forget","Remove from saved devices");
         row(3,"Back");
       }else row(1,"Back");
+    }else if(pg==ScanGuide){
+      auto text=theme.bodyText;text.maxLines=4;
+      center("Put your headphones into pairing mode, then search for nearby devices.",lh*4,text);
+      row(0,"Search for devices");
+      row(1,"Cancel");
     }else if(pg==PairGuide){
       auto text=theme.bodyText;text.maxLines=4;
       center("Disconnect on the headphones and enter pairing mode. Bluetooth stays on. Then search again.",lh*4,text);
       row(0,"Search and pair");
       row(1,"Cancel");
-    }else if(pg==DisconnectGuide){
-      const bool ready=modeReady.load()&&!moduleUnresponsive.load();
-      const bool linked=linkReported.load();
-      auto text=theme.bodyText;text.maxLines=4;
-      center(!ready?"Connection status unknown. Recover Bluetooth to continue.":linked?
-             "Disconnect using the headset controls or power the headset off. Bluetooth will stay on.":
-             "No headset link reported. Turn the headset on and reconnect from its saved entry.",lh*4,text);
-      row(0,"Back to device",ready&&!linked?"Ready to reconnect":"Waiting for headset disconnect");
-      rows[0].enabled=ready&&!linked;
-      row(1,"Recover connection","Software first; guarded reset only if silent");
-      row(2,"Cancel");
     }else if(pg==ForgetConfirm){
       auto text=theme.bodyText;text.maxLines=4;
       center("Remove this saved device from the SD card? The headphone's Bluetooth bond is not erased.",lh*4,text);
       row(0,"Forget device");
       row(1,"Cancel");
+    }else if(pg==Preferences){
+      const auto startup=startupMode.load();
+      row(0,"Ask when last used Bluetooth");rows[0].sectionHeading="STARTUP AUDIO OUTPUT";
+      row(1,"Use built-in speaker");
+      row(2,"Reconnect last headset");
+      rows[0].value=startup==StartupOutput::Ask?"Selected":nullptr;
+      rows[1].value=startup==StartupOutput::Speaker?"Selected":nullptr;
+      rows[2].value=startup==StartupOutput::Reconnect?"Selected":nullptr;
+      row(3,"Switch to speaker and pause");rows[3].sectionHeading="WHEN HEADPHONES DISCONNECT";
+      row(4,"Switch to speaker and continue");
+      row(5,"Reconnect once, then pause");
+      row(6,"Reconnect once, then continue");
+      rows[5].subtitle=rows[6].subtitle="Use speaker if reconnect fails";
+      rows[3+static_cast<unsigned>(disconnectMode.load())].value="Selected";
     }else{
       row(0,"Module firmware",versionText[0]?versionText:"Not reported");rows[0].enabled=false;
-      row(1,"Transmitter mode",moduleUnresponsive.load()?"UART unresponsive":modeReady.load()?"Mode 2 ready":"Not initialized");rows[1].enabled=false;
+      row(1,"Transmitter status",moduleUnresponsive.load()?"Not responding":modeReady.load()?"Ready":"Inactive");rows[1].enabled=false;
       if(remaining)std::snprintf(recoveryMessage,sizeof(recoveryMessage),"Power recovery in %u s; software first",remaining);
-      row(2,"Restart Bluetooth Audio",remaining?recoveryMessage:"Software first, guarded reset if silent");
+      row(2,"Restart Bluetooth Audio",remaining?recoveryMessage:nullptr);
       rows[2].enabled=r!=0;
-      row(3,"Startup audio output",startupOutputLabel(startupMode.load()));
       const bool probes=player.playbackHealthProbesEnabled();
-      row(4,"Playback health probes",probes?"Normal watchdog (default)":"Test: silent UART may go undetected");
-      rows[4].toggle=true;rows[4].toggleChecked=probes;
-      row(5,"Back");
+      row(3,"Playback health probes",probes?nullptr:"Diagnostic mode");
+      rows[3].toggle=true;rows[3].toggleChecked=probes;
     }
     fui::ListProps props;
     props.items=rows;props.count=n;props.action=ACTION_ROW;props.inputMask=fui::InputTouch;
@@ -491,50 +496,53 @@ class HeadphoneActivity final : public UiListActivity {
     app.clearTapFlash();
     const auto pg=page.load();
     if(pg==Main){
+      const int pair=FixedRows+recentCount;
+      const int footer=pair+1+count;
       if(i==Enable){if(route!=0)speaker();else initialize();requestUpdate();}
       else if(i==Speaker){speaker();requestUpdate();}
-      else if(i==Scan){if(route!=2)scan(false);}
-      else if(i==Recover){if(route!=0)recoverConnection();}
-      else if(i==FixedRows+recentCount+count){refreshState();changePage(Advanced);}
-      else if(i==FixedRows+recentCount+count+1){finish();}
+      else if(i==pair){if(route!=2){status=Status::Ready;changePage(ScanGuide);}}
+      else if(i==footer){status=Status::Ready;changePage(Preferences);}
+      else if(i==footer+1){refreshState();status=Status::Ready;changePage(Advanced);}
       else{
         const int index=i-FixedRows;
-        {RenderLock lock(*this);selectedSaved=index<recentCount;
-          selected=selectedSaved?recent[index]:devices[index-recentCount];status=Status::Ready;}
+        {RenderLock lock(*this);selectedSaved=i<pair;
+          selected=selectedSaved?recent[index]:devices[i-pair-1];status=Status::Ready;}
         changePage(Device);
       }
     }else if(pg==Device){
       if(i==0){
-        if(route==2&&!strcmp(connectedAddress,selected.address)){status=Status::Ready;changePage(DisconnectGuide);}
+        if(route==2&&!strcmp(connectedAddress,selected.address)){if(speaker())changePage(Main);else requestUpdate();}
         else if(route!=2&&initialize())connectSelected(!selectedSaved);
         else requestUpdate();
       }
       else if(selectedSaved&&i==1){
         // Keep Mode 2. The headset controls entry into pairing mode;
         // never switch to speaker just to rediscover it.
-        status=Status::Ready;changePage(PairGuide);
+        player.pauseForAudioRouteChange();status=Status::Ready;changePage(PairGuide);
       }else if(selectedSaved&&i==2)changePage(ForgetConfirm);
       else changePage(Main);
+    }else if(pg==ScanGuide){
+      changePage(Main);if(i==0)scan(false);
     }else if(pg==PairGuide){
       if(i==0)scan(true);else changePage(Device);
-    }else if(pg==DisconnectGuide){
-      if(i==0){if(modeReady.load()&&!moduleUnresponsive.load()&&!linkReported.load())changePage(Device);}
-      else if(i==1)recoverConnection(true);
-      else if(i==2)changePage(Device);
     }else if(pg==ForgetConfirm){
       if(i==0)forgetSelected();else changePage(Device);
+    }else if(pg==Preferences){
+      auto prefs=readAudioPreferences();
+      if(i<3)prefs.startup=i==0?StartupOutput::Ask:i==1?StartupOutput::Speaker:StartupOutput::Reconnect;
+      else prefs.disconnect=static_cast<DisconnectPolicy>(i-3);
+      if(writeAudioPreferences(prefs)){
+        startupMode=prefs.startup;disconnectMode=prefs.disconnect;
+        AudiobookSession::instance().setDisconnectPolicy(prefs.disconnect);status=Status::Ready;
+      }else status=Status::SaveFailed;
+      requestUpdate();
     }else if(pg==Advanced){
-      if(i==2&&route!=0){initialize(true);requestUpdate();}
+      if(i==2&&route!=0)recoverConnection();
       else if(i==3){
-        auto prefs=readAudioPreferences();
-        prefs.startup=static_cast<StartupOutput>((static_cast<unsigned>(prefs.startup)+1)%3);
-        if(writeAudioPreferences(prefs)){startupMode=prefs.startup;status=Status::Ready;}
-        else status=Status::SaveFailed;
-        requestUpdate();
-      }else if(i==4){
         player.setPlaybackHealthProbes(!player.playbackHealthProbesEnabled());
         requestUpdate();
-      }else if(i==5)changePage(Main);
+      }
+
     }
   }
 };
@@ -585,6 +593,7 @@ void AudiobookActivity::restoreAudioOutput() {
   });
 }
 void AudiobookActivity::connectStartupHeadphones(const std::string& address,const std::string& name) {
+  session.cancelBootPreparation();
   const State previous=state.load();
   state=State::Loading;requestUpdateAndWait();
   const bool ok=bt::prepareHeadphoneMode()&&bt::connectHeadphones(address.c_str(),name.c_str());
@@ -594,6 +603,7 @@ void AudiobookActivity::connectStartupHeadphones(const std::string& address,cons
     LOG_INF("AUDIO","Startup headset reconnected");
   }else LOG_INF("AUDIO","Startup headset unavailable; playback remains paused");
   state=previous;
+  if(!ok&&bt::headphoneSelected())session.startRouteRecovery(false,false);
   updateAudioOutput();
   requestUpdate();
 }
@@ -813,7 +823,7 @@ void AudiobookActivity::buildScreen(UiScreen& screen) {
   control(slot(library,0,2),"Library",Library,idle,false,nullptr,true);
 
 
-  control(slot(library,1,2),outputUnresponsive.load()?"Bluetooth unresponsive - Recover":out==2?(outputName.empty()?"Bluetooth connected":outputName.c_str()):out==1?"Bluetooth disconnected":"Built-in speaker",AudioOutput,idle,false,nullptr,true);
+  control(slot(library,1,2),session.isRecovering()?"Recovering...":session.hasPendingResume()?"Initializing audio...":outputUnresponsive.load()?"Bluetooth unresponsive - Recover":out==2?(outputName.empty()?"Bluetooth connected":outputName.c_str()):out==1?"Bluetooth disconnected":"Built-in speaker",AudioOutput,idle,false,nullptr,true);
   auto bar=[&](fui::Rect hit,unsigned fraction,fui::ActionId action,bool enabled){
     if(hit.empty())return;
     fui::Rect track{hit.x,static_cast<int16_t>(hit.y+hit.height/2-3),hit.width,6};
@@ -838,7 +848,7 @@ void AudiobookActivity::buildScreen(UiScreen& screen) {
   const auto transport=screen.takeBottom(static_cast<int16_t>(rowH+14),gap+6);
   control(slot(transport,0,5),nullptr,PrevChapter,ready&&nch&&pos>0,false,audiobook_icons::PREV_ICON,true);
   control(slot(transport,1,5),"-30s",Back30,ready&&pos>0,false,nullptr,true);
-  control(slot(transport,2,5),nullptr,PlayPause,ready&&out!=1,true,st==State::Playing?audiobook_icons::PAUSE_ICON:audiobook_icons::PLAY_ICON);
+  control(slot(transport,2,5),nullptr,PlayPause,ready&&(out!=1||session.hasPendingResume()),true,st==State::Playing||session.hasPendingResume()?audiobook_icons::PAUSE_ICON:audiobook_icons::PLAY_ICON);
   control(slot(transport,3,5),"+30s",Forward30,ready&&pos<end,false,nullptr,true);
   control(slot(transport,4,5),nullptr,NextChapter,ready&&ch<nch,false,audiobook_icons::NEXT_ICON,true);
   // Time labels and book-wide scrubber (release commits a seek).
@@ -1048,11 +1058,34 @@ void AudiobookActivity::browse() {
   });
 }
 
+bool AudiobookSession::wifiActive() const {
+  wifi_mode_t mode = WIFI_MODE_NULL;
+  return esp_wifi_get_mode(&mode)==ESP_OK && mode!=WIFI_MODE_NULL;
+}
+
+void AudiobookSession::initializeFeature(bool suppressWarmup) {
+  bt::audioRailRecoveryPermission()=[](){
+    return !AudiobookSession::instance().networkPreparationActive();
+  };
+  enabled=readAudioPreferences().enabled;
+  if(featureEnabled()&&!suppressWarmup)scheduleBootPreparation();
+}
+
+bool AudiobookSession::setFeatureEnabled(bool value) {
+  if(value==featureEnabled())return true;
+  auto prefs=readAudioPreferences();prefs.enabled=value;
+  if(!writeAudioPreferences(prefs))return false;
+  enabled=value;
+  if(value)scheduleBootPreparation();
+  else release(true);
+  return true;
+}
+
 void AudiobookSession::begin() {
   if(engaged)return;
   engaged=true;
   const auto prefs=readAudioPreferences();
-  volume=prefs.volume;speedPercent=prefs.speedPercent;
+  volume=prefs.volume;speedPercent=prefs.speedPercent;disconnectPolicy=prefs.disconnect;
   savedVolume=volume.load();savedSpeed=speedPercent.load();
 }
 
@@ -1062,11 +1095,16 @@ void AudiobookSession::persistAudioSettings() {
   if(writeAudioPreferences(prefs)){savedVolume=volume.load();savedSpeed=speedPercent.load();}
 }
 
+void AudiobookSession::recoveryTarget(std::string& address,std::string& name) {
+  auto prefs=readAudioPreferences();
+  if(findSavedHeadphone(prefs)){address=prefs.address;name=prefs.name;}
+}
+
 void AudiobookSession::rememberOutput() {
   if(bt::headphoneConnected()){
     LOG_INF("AUDIO","Bluetooth playback health probes: %s",playbackHealthProbes.load()?"ON":"OFF (diagnostic)");
     rememberAudioOutput(bt::audioBus().headphonePeerAddress,outputName.c_str());
-  }else if(!bt::headphoneSelected())rememberAudioOutput();
+  }else if(!bt::headphoneSelected()&&!automaticSpeaker)rememberAudioOutput();
 }
 
 void AudiobookActivity::openBook(const std::string& selected) {

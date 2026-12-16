@@ -68,10 +68,24 @@ void SettingsListActivity::rebuildRows() {
     item.actionValue = static_cast<int16_t>(i);
   }
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  auto& toggle = rowItems_[SETTINGS_SECTION_COUNT];
+  toggle.label = tr(STR_AUDIOBOOK_PLAYER);
+  toggle.icon = fui::bitmapFromIcon(icon_book_headphones_32);
+  toggle.actionValue = static_cast<int16_t>(SETTINGS_SECTION_COUNT);
+  toggle.toggle = true;
+  toggle.toggleChecked = AudiobookSession::instance().featureEnabled();
   auto& player = rowItems_.back();
-  player.label = tr(STR_AUDIOBOOK_PLAYER);
-  player.icon = fui::bitmapFromIcon(icon_book_headphones_32);
-  player.actionValue = static_cast<int16_t>(SETTINGS_SECTION_COUNT);
+  player.label = "Open Audiobook Player";
+  player.value = ">";
+  player.actionValue = static_cast<int16_t>(SETTINGS_SECTION_COUNT+1);
+#endif
+}
+
+int SettingsListActivity::listCount() const {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  return static_cast<int>(SETTINGS_SECTION_COUNT+1+(AudiobookSession::instance().featureEnabled()?1:0));
+#else
+  return static_cast<int>(ROW_COUNT);
 #endif
 }
 
@@ -84,7 +98,7 @@ void SettingsListActivity::buildScreen(UiScreen& screen) {
 
   fui::ListProps props;
   props.items = rowItems_.data();
-  props.count = static_cast<uint16_t>(rowItems_.size());
+  props.count = static_cast<uint16_t>(listCount());
   props.action = ACTION_ROW;
   props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
   // Match Settings subpage rows on touch. Keep the original X3 row height.
@@ -104,6 +118,16 @@ void SettingsListActivity::activateIndex(const int index) {
   app.clearTapFlash();
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   if (index == static_cast<int>(SETTINGS_SECTION_COUNT)) {
+    auto& session=AudiobookSession::instance();
+    if(!session.setFeatureEnabled(!session.featureEnabled())){
+      LOG_ERR("SETTINGS","Could not save audiobook feature preference");
+      return;
+    }
+    {RenderLock lock(*this);rebuildRows();closeRouting();nav.reset();}
+    requestUpdate();
+    return;
+  }
+  if (index == static_cast<int>(SETTINGS_SECTION_COUNT+1) && AudiobookSession::instance().featureEnabled()) {
     nav.selected = index;
     auto player = makeUniqueNoThrow<AudiobookActivity>(renderer, mappedInput);
     if (!player) {

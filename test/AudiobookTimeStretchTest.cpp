@@ -90,6 +90,41 @@ int main() {
     const auto result = run(stretch, silence, speed);
     assert(std::all_of(result.begin(), result.end(), [](int16_t x) { return x == 0; }));
   }
+  // Live changes at arbitrary output boundaries, including the direct 1x
+  // path, must never discard lookahead, return early EOF, or rewrite time.
+  for (size_t n : {1u, 39u, 127u, 246u, 491u, 492u, 493u, 999u, 4000u, 128037u}) {
+    for (unsigned initial : speeds) {
+      Source source;
+      for (size_t i = 0; i < n; ++i)
+        source.pcm.push_back(static_cast<int16_t>(18000 * std::sin(6.283185307179586 * 220 * i / 16000)));
+      stretch.reset(initial);
+      uint8_t data[258];
+      size_t frames = 0, calls = 0;
+      uint64_t before = 0;
+      int got;
+      do {
+        // Change repeatedly at non-pitch-aligned blocks and around EOF.
+        if (calls % 3 == 1) stretch.setSpeed(speeds[(calls / 3 + initial) % 4]);
+        const size_t want = (1 + (calls * 67) % 129) * 2;
+        ++calls;
+        got = stretch.read(data, want, &source, Source::read);
+        assert(got >= 0 && !(got % 2) && size_t(got) <= want);
+        frames += got / 2;
+        const auto units = stretch.deliveredSourceUnits();
+        assert(units >= before + uint64_t(got / 2) * 100);
+        assert(units <= before + uint64_t(got / 2) * 200);
+        before = units;
+        assert(frames <= n && calls <= n + 2);
+      } while (got);
+      assert(source.cursor == n);
+      const auto target = uint64_t(n) * 100;
+      assert(before <= target + 100 && before + 100 >= target);
+      for (unsigned speed : speeds) {
+        stretch.setSpeed(speed);
+        assert(stretch.read(data, sizeof(data), &source, Source::read) == 0);
+      }
+    }
+  }
   Source fault;
   fault.fail = true;
   uint8_t bytes[256];

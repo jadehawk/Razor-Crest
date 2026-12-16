@@ -16,7 +16,7 @@ class SettingsListActivity final : public UiListActivity {
   bool tabbedPresented = false;
 
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  static constexpr size_t ROW_COUNT = SETTINGS_SECTION_COUNT + 1;
+  static constexpr size_t ROW_COUNT = SETTINGS_SECTION_COUNT + 2;
 #else
   static constexpr size_t ROW_COUNT = SETTINGS_SECTION_COUNT;
 #endif
@@ -25,7 +25,7 @@ class SettingsListActivity final : public UiListActivity {
   void rebuildRows();
   void openSection(SettingsSection section);
 
-  int listCount() const override { return static_cast<int>(ROW_COUNT); }
+  int listCount() const override;
   void buildScreen(UiScreen& screen) override;
   void activateIndex(int index) override;
   void onBackButton() override;

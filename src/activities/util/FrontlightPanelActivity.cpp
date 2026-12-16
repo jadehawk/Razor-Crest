@@ -79,7 +79,7 @@ void FrontlightPanelActivity::onEnter() {
   if (media) volume=static_cast<uint8_t>(std::clamp(media->controlCenterVolume(),0,100));
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   const auto& audiobook = AudiobookSession::instance();
-  audiobookControls = mappedInput.hasTouch() && !media && audiobook.hasBook() && !activityManager.hasAudiobookActivity();
+  audiobookControls = mappedInput.hasTouch() && !media && audiobook.featureEnabled() && audiobook.hasBook() && !activityManager.hasAudiobookActivity();
 #endif
 
   // Seed the touch tile's restore mode from the live setting, so toggling off
@@ -467,7 +467,7 @@ void FrontlightPanelActivity::buildPanelScreen(UiScreen& screen) {
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   if (audiobookControls) {
     const auto& audiobook = AudiobookSession::instance();
-    const bool playing = audiobook.isPlaying();
+    const bool playing = audiobook.isPlaying() || audiobook.hasPendingResume();
     const fui::Rect row = screen.takeTop(kQuickControlSize, theme.spaceMd);
     const fui::BitmapRef icons[] = {
         {audiobook_icons::PREV_ICON, 24, 24, fui::BitmapFormat::BW1, true},

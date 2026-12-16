@@ -65,6 +65,23 @@ int main(int argc,char** argv){
       assert(n==0&&frames==(sourceFrames*100+speed/2)/speed);
       printf("  speed %u%% -> %zu frames from %zu source frames\n",speed,frames,sourceFrames);
     }
+    assert(decoder.seekMs(expected/3));
+    stretch.reset(100);
+    constexpr unsigned liveSpeeds[]={100,125,200,150,100,200,125};
+    uint8_t liveData[256];int liveRead;size_t blocks=0,frames=0;
+    do {
+      stretch.setSpeed(liveSpeeds[(blocks/37)%7]);
+      liveRead=stretch.read(liveData,sizeof(liveData),&decoder,[](void* source,uint8_t* dst,size_t count){
+        return static_cast<CompressedAudio*>(source)->read(dst,count);
+      });
+      assert(liveRead>=0&&!(liveRead&1));frames+=liveRead/2;++blocks;
+      assert(frames<=sourceFrames);
+    }while(liveRead);
+    const auto sourceUnits=uint64_t(sourceFrames)*100;
+    const auto delivered=stretch.deliveredSourceUnits();
+    assert(delivered<=sourceUnits+100&&delivered+100>=sourceUnits);
+    printf("  seamless speed changes: %zu output frames, %llu source units\n",frames,
+           static_cast<unsigned long long>(delivered));
     if(chapters==3){
       // Verify actual distinct tones immediately after seeking to each
       // chapter, not just that the remaining byte count is correct.

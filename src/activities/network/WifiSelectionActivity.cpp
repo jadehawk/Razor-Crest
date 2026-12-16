@@ -1,3 +1,7 @@
+#include <BoardConfig.h>
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "activities/settings/AudiobookSession.h"
+#endif
 #include "WifiSelectionActivity.h"
 
 #include <GfxRenderer.h>
@@ -192,6 +196,9 @@ void WifiSelectionActivity::startWifiScan(const bool autoScan, const bool retry)
   requestUpdate();
 
   // Set WiFi mode to station
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  AudiobookSession::instance().prepareForNetwork();
+#endif
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();
   delay(100);
@@ -482,6 +489,9 @@ void WifiSelectionActivity::attemptConnection() {
   requestUpdate();
 
   WiFi.persistent(false);  // Credentials are managed by WifiCredentialStore; suppress SDK NVS auto-connect
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  AudiobookSession::instance().prepareForNetwork();
+#endif
   WiFi.mode(WIFI_STA);
   WiFi.disconnect(true, true);  // Abort any in-progress SDK auto-connect and clear NVS-saved SSID
   delay(100);
@@ -578,6 +588,7 @@ void WifiSelectionActivity::checkConnectionStatus() {
   }
 
   if (status == WL_CONNECT_FAILED || status == WL_NO_SSID_AVAIL) {
+    LOG_INF("WIFI", "Join failed: status=%d free=%u largest=%u", static_cast<int>(status), static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
     connectionError = tr(STR_ERROR_GENERAL_FAILURE);
     if (status == WL_NO_SSID_AVAIL) {
       connectionError = tr(STR_ERROR_NETWORK_NOT_FOUND);
@@ -594,6 +605,7 @@ void WifiSelectionActivity::checkConnectionStatus() {
   // Check for timeout
   const unsigned long timeoutMs = autoConnecting ? AUTO_CONNECTION_TIMEOUT_MS : CONNECTION_TIMEOUT_MS;
   if (millis() - connectionStartTime > timeoutMs) {
+    LOG_INF("WIFI", "Join timed out: status=%d free=%u largest=%u", static_cast<int>(status), static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
     WiFi.disconnect();
     connectionError = tr(STR_ERROR_CONNECTION_TIMEOUT);
     if (autoConnecting) {

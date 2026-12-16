@@ -1,3 +1,7 @@
+#include <BoardConfig.h>
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "activities/settings/AudiobookSession.h"
+#endif
 #include "FontDownloadActivity.h"
 
 #include <ArduinoJson.h>
@@ -77,6 +81,9 @@ void FontDownloadActivity::onBackButton() {
 
 void FontDownloadActivity::onEnter() {
   UiListActivity::onEnter();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  AudiobookSession::instance().prepareForNetwork();
+#endif
   WiFi.mode(WIFI_STA);
   startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
                          [this](const ActivityResult& result) { onWifiSelectionComplete(!result.isCancelled); });

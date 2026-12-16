@@ -29,6 +29,27 @@ inline bool checkFileExtension(std::string_view path,std::string_view ext){
     "MetalioAudio.h": """#pragma once
 namespace freeink::metalio {
 inline bool selected=false,connected=false,unresponsive=false;
+enum class SpeakerWarmupResult { Pending, Ready, Failed };
+inline SpeakerWarmupResult warmResult=SpeakerWarmupResult::Pending;
+inline unsigned warmStarts=0,warmCancels=0;
+inline SpeakerWarmupResult beginSpeakerWarmup(){++warmStarts;return warmResult;}
+inline SpeakerWarmupResult serviceSpeakerWarmup(){return warmResult;}
+inline void cancelSpeakerWarmup(){++warmCancels;}
+
+enum class RouteRecoveryResult { Pending, Connected, Speaker, Failed };
+inline RouteRecoveryResult outcome=RouteRecoveryResult::Pending;
+inline bool retryRequested=false;
+inline unsigned attempts=0,cancels=0;
+inline RouteRecoveryResult beginRouteRecovery(const char*,const char*,bool retry){
+  ++attempts;retryRequested=retry;return RouteRecoveryResult::Pending;
+}
+inline RouteRecoveryResult serviceRouteRecovery(){
+  if(outcome==RouteRecoveryResult::Speaker)selected=connected=false;
+  if(outcome==RouteRecoveryResult::Connected)selected=connected=true;
+  return outcome;
+}
+inline void cancelRouteRecovery(){++cancels;}
+
 inline unsigned polls=0,health=0,releases=0;
 inline void pollHeadphones(){++polls;}
 inline void serviceHeadphoneHealth(bool){++health;}
@@ -58,7 +79,7 @@ namespace CompressedAudio { enum class Format { Mp3,Mp4 }; }
 inline bool metadataReady=false;
 class HalAudio {
  public:
-  inline static unsigned opens=0,resumes=0,stops=0;
+  inline static unsigned opens=0,resumes=0,stops=0,pauses=0,liveRequests=0,idleReleases=0;
   inline static bool playing=false,success=false,opened=false,failOpen=false,failSpeed=false;
   inline static unsigned speed=100;
   inline static uint32_t pos=0;
@@ -68,8 +89,10 @@ class HalAudio {
   }
   void stop(){++stops;playing=opened=false;pos=0;}
   bool preparePlaybackSpeed(unsigned){return !failSpeed;}
+  bool requestPlaybackSpeed(unsigned s){if(failSpeed)return false;speed=s;++liveRequests;return true;}
   bool resumeBook(uint32_t at,uint8_t v,unsigned s){assert(opened);++resumes;pos=at;vol=v;speed=s;playing=true;success=false;return true;}
-  uint32_t pauseBook(){playing=false;return pos;}
+  uint32_t pauseBook(){playing=false;++pauses;return pos;}
+  void releaseIdleBuffers(){assert(!playing);++idleReleases;}
   bool isPlaying() const{return playing;}
   bool playbackSucceeded() const{return success;}
   uint32_t bookPositionMs() const{return pos;}
@@ -91,6 +114,13 @@ TEST = r'''
 namespace bt=freeink::metalio;
 static uint32_t saved=0;
 static unsigned saves=0,mediaLoads=0,remembered=0,volumeSaves=0;
+static bool wifiOn=false;
+bool AudiobookSession::wifiActive() const{return wifiOn;}
+void AudiobookSession::initializeFeature(bool suppressWarmup){if(featureEnabled()&&!suppressWarmup)scheduleBootPreparation();}
+bool AudiobookSession::setFeatureEnabled(bool value){
+  if(value==featureEnabled())return true;
+  enabled=value;if(value)scheduleBootPreparation();else release(true);return true;
+}
 void AudiobookSession::begin(){if(!engaged){engaged=true;volume=50;}}
 void AudiobookSession::loadBookMedia(CompressedAudio::Format){++mediaLoads;metadataReady=true;}
 void AudiobookSession::rememberLastBook(){++remembered;}
@@ -101,6 +131,7 @@ void AudiobookSession::saveProgress(){
 }
 void AudiobookSession::persistAudioSettings(){++volumeSaves;}
 void AudiobookSession::rememberOutput(){}
+void AudiobookSession::recoveryTarget(std::string& a,std::string& n){a="001122334455";n="Test";}
 class AudiobookActivity {
  public:
   void open(const char* path){
@@ -111,35 +142,90 @@ class AudiobookActivity {
 
 int main(){
   auto& s=AudiobookSession::instance();
-  assert(!s.hasBook()&&!s.isPlaying()&&!s.tick());
+  assert(!s.hasBook()&&!s.isPlaying()&&!s.tick()&&!s.featureEnabled());
+  nowMs=5000;assert(!s.tick()&&bt::warmStarts==0);
+  assert(s.setFeatureEnabled(true));nowMs+=999;assert(!s.tick()&&bt::warmStarts==0);
+  ++nowMs;assert(s.tick()&&s.isPreparingSpeaker()&&!s.isRecovering()&&!s.isPlaying()&&bt::warmStarts==1);
+  assert(s.setFeatureEnabled(false)&&!s.isPreparingSpeaker()&&bt::warmCancels==1);
+  assert(s.setFeatureEnabled(true));nowMs+=1000;assert(s.tick()&&s.isPreparingSpeaker());
+  bt::warmResult=bt::SpeakerWarmupResult::Ready;
+  assert(s.tick()&&!s.isPreparingSpeaker()&&!s.isPlaying()&&HalAudio::opens==0);
+  // Wi-Fi cancels an already running warmup; no idle restart afterward.
+  assert(s.setFeatureEnabled(false));bt::warmResult=bt::SpeakerWarmupResult::Pending;
+  assert(s.setFeatureEnabled(true));nowMs+=1000;assert(s.tick()&&s.isPreparingSpeaker());
+  s.prepareForNetwork();assert(!s.isPreparingSpeaker()&&s.networkPreparationActive());
+  wifiOn=true;nowMs+=6000;assert(s.networkPreparationActive()&&!s.tick());
+  wifiOn=false;assert(!s.networkPreparationActive());
   {AudiobookActivity screen;screen.open("/book.m4b");}
   assert(s.hasBook()&&mediaLoads==1&&HalAudio::opens==1&&remembered==1);
   bt::selected=bt::connected=true;
   s.play();assert(s.isPlaying()&&HalAudio::resumes==1);
+  const auto idleBefore=HalAudio::idleReleases;
+  s.prepareForNetwork();assert(s.isPlaying()&&HalAudio::idleReleases==idleBefore&&bt::connected);
   // The UI is gone. A new UI attaches without opening or resuming again.
   {AudiobookActivity screen;screen.open("/book.m4b");}
   s.play();assert(HalAudio::opens==1&&HalAudio::resumes==1);
-  HalAudio::pos=35000;nowMs=31000;
+  HalAudio::pos=35000;nowMs+=31000;
   assert(s.tick()&&s.currentChapter()==2&&saved==35000&&volumeSaves>0);
   assert(s.isPlaying()&&bt::connected);
   auto before=HalAudio::resumes;
+  const auto pausesBefore=HalAudio::pauses,stopsBefore=HalAudio::stops;
   assert(s.setSpeed(125)&&s.isPlaying()&&s.currentSpeed()==125&&HalAudio::speed==125);
-  assert(HalAudio::resumes==before+1&&s.elapsedMs()==35000&&bt::connected);
-  assert(s.setSpeed(125)&&HalAudio::resumes==before+1);
+  assert(HalAudio::resumes==before&&s.elapsedMs()==35000&&bt::connected);
+  assert(s.setSpeed(125)&&HalAudio::resumes==before);
   HalAudio::failSpeed=true;
-  assert(!s.setSpeed(150)&&s.isPlaying()&&s.currentSpeed()==125&&HalAudio::resumes==before+1);
+  assert(!s.setSpeed(150)&&s.isPlaying()&&s.currentSpeed()==125&&HalAudio::resumes==before);
   HalAudio::failSpeed=false;
   assert(!s.setSpeed(110));
   assert(s.setSpeed(200)&&s.isPlaying()&&HalAudio::speed==200&&s.elapsedMs()==35000);
+  assert(HalAudio::resumes==before&&HalAudio::pauses==pausesBefore&&HalAudio::stops==stopsBefore&&HalAudio::liveRequests==2&&bt::connected);
   s.nextChapter();assert(s.isPlaying()&&s.elapsedMs()==60000&&s.currentChapter()==3);
   s.previousChapter();assert(s.isPlaying()&&s.elapsedMs()==30000&&s.currentChapter()==2&&HalAudio::speed==200);
-  s.pause();before=HalAudio::resumes;assert(s.setSpeed(150)&&!s.isPlaying()&&HalAudio::resumes==before);
+  s.pause();s.prepareForNetwork();assert(HalAudio::idleReleases==idleBefore+1&&s.currentChapter()==2);before=HalAudio::resumes;assert(s.setSpeed(150)&&!s.isPlaying()&&HalAudio::resumes==before);
   s.play();assert(s.isPlaying()&&HalAudio::speed==150&&s.elapsedMs()==30000);
   s.setVolume(87);assert(HalAudio::vol==87&&s.currentVolume()==87);
+  using Policy=AudiobookSession::DisconnectPolicy;
+  using Result=bt::RouteRecoveryResult;
   HalAudio::pos=41000;bt::connected=false;
-  assert(s.tick()&&!s.isPlaying()&&!s.canPlay()&&saved==41000);
-  s.play();assert(!s.isPlaying());
-  bt::connected=true;s.play();assert(s.isPlaying());
+  assert(s.tick()&&!s.isPlaying()&&!s.canPlay()&&s.isRecovering()&&saved==41000);
+  assert(!bt::retryRequested&&bt::attempts==1);
+  assert(!s.tick());s.play();assert(!s.isPlaying());
+  bt::outcome=Result::Speaker;assert(s.tick()&&!s.isPlaying()&&s.canPlay()&&!bt::selected);
+  // Continue only if previously playing; fallback keeps source time and speed.
+  bt::selected=bt::connected=true;s.play();
+  s.setDisconnectPolicy(Policy::Continue);
+  HalAudio::pos=42000;bt::connected=false;HalAudio::playing=false;
+  assert(s.tick()&&s.isRecovering()&&saved==42000);
+  assert(s.tick()&&s.isPlaying()&&!bt::selected&&s.elapsedMs()==42000&&HalAudio::speed==150);
+  // Retry succeeds; both retry policies resume the previously playing book.
+  bt::selected=bt::connected=true;s.tick();
+  s.setDisconnectPolicy(Policy::RetryPause);bt::connected=false;bt::outcome=Result::Pending;
+  assert(s.tick()&&s.isRecovering()&&bt::retryRequested);
+  assert(!s.tick());bt::outcome=Result::Connected;
+  assert(s.tick()&&s.isPlaying()&&bt::connected);
+  bt::connected=false;assert(s.tick()&&s.isRecovering());
+  bt::outcome=Result::Speaker;assert(s.tick()&&!s.isPlaying()&&s.canPlay());
+  // Retry-and-continue resumes on confirmed speaker mode after timeout.
+  bt::selected=bt::connected=true;s.play();s.setDisconnectPolicy(Policy::RetryContinue);
+  bt::connected=false;assert(s.tick()&&s.isRecovering()&&s.hasPendingResume());
+  assert(s.tick()&&s.isPlaying()&&!bt::selected);
+  s.pause();
+  // Loss while already paused must never start audible playback.
+  s.setDisconnectPolicy(Policy::RetryContinue);
+  bt::selected=bt::connected=true;s.tick();bt::connected=false;
+  assert(s.tick()&&s.isRecovering());assert(s.tick()&&!s.isPlaying());
+  // The user can cancel pending automatic resume without cancelling safe routing.
+  bt::selected=bt::connected=true;s.play();bt::connected=false;
+  assert(s.tick()&&s.isRecovering());s.pause();
+  assert(s.tick()&&!s.isPlaying());
+  // An explicit route change cancels outstanding recovery.
+  bt::selected=bt::connected=true;s.play();bt::connected=false;
+  assert(s.tick()&&s.isRecovering());s.cancelAudioRouteChange();
+  assert(!s.isRecovering()&&bt::cancels==1);
+  bt::selected=bt::connected=true;s.play();assert(s.isPlaying());
+  // Manual re-pair leaves Bluetooth available rather than auto-falling back.
+  s.setManualPairing(true);bt::connected=false;assert(s.tick()&&!s.isRecovering()&&!s.isPlaying());
+  s.setManualPairing(false);bt::connected=true;s.play();assert(s.isPlaying());
   HalAudio::pos=90000;HalAudio::playing=false;HalAudio::success=true;
   assert(s.tick()&&!s.isPlaying()&&saved==90000);
   s.play();assert(s.isPlaying()&&s.elapsedMs()==0);
@@ -150,6 +236,16 @@ int main(){
   assert(!s.tick());s.release();assert(bt::polls==polls&&bt::releases==releases);
   {AudiobookActivity screen;screen.open("/book.m4b");}
   assert(s.hasBook()&&s.elapsedMs()==12000&&mediaLoads==2&&HalAudio::opens==2);
+  assert(s.setFeatureEnabled(false)&&!s.hasBook()&&!s.featureEnabled());
+  assert(s.setFeatureEnabled(true));nowMs+=6000;bt::warmResult=bt::SpeakerWarmupResult::Pending;
+  assert(s.tick()&&s.isPreparingSpeaker());
+  {AudiobookActivity screen;screen.open("/book.m4b");}
+  s.play();assert(s.hasPendingResume()&&!s.isPlaying());
+  s.pause();assert(!s.hasPendingResume());
+  s.play();s.prepareForNetwork();wifiOn=true;
+  assert(s.hasPendingResume()&&!s.isPlaying()&&!s.isPreparingSpeaker());
+  nowMs+=6000;s.tick();assert(s.hasPendingResume()&&!s.isPlaying());
+  wifiOn=false;assert(s.tick()&&s.isPlaying()&&!s.hasPendingResume());
   s.release();HalAudio::failOpen=true;
   {AudiobookActivity screen;screen.open("/book.m4b");}
   assert(!s.hasBook()&&!HalAudio::opened&&!s.isPlaying());

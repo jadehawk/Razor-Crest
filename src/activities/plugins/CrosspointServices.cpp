@@ -1405,6 +1405,9 @@ int CrosspointServices::pollSavedWifi() {
     const auto status = WiFi.status();
     if (status != WL_NO_SSID_AVAIL && status != WL_CONNECT_FAILED && millis() - wifiStart_ < SAVED_WIFI_ATTEMPT_MS)
       return dessen::kPending;
+    LOG_INF("DSN", "Saved Wi-Fi attempt ended: status=%d elapsed=%u free=%u max_block=%u",
+            static_cast<int>(status), static_cast<unsigned>(millis() - wifiStart_),
+            static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
     WiFi.disconnect();
     if (!wifiScanned_) {
       wifiScanned_ = true;

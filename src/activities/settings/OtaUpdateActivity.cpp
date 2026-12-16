@@ -113,6 +113,9 @@ void OtaUpdateActivity::startWifiSelection() {
     state = WIFI_SELECTION;
   }
   LOG_DBG("OTA", "Turning on WiFi for %s update check", channel == otaversion::Channel::Nightly ? "nightly" : "stable");
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  AudiobookSession::instance().prepareForNetwork();
+#endif
   WiFi.mode(WIFI_STA);
   startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
                          [this](const ActivityResult& result) { onWifiSelectionComplete(!result.isCancelled); });

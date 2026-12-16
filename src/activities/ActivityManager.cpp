@@ -403,6 +403,7 @@ void ActivityManager::goToSettings(const SettingsSection openSection) {
 
 void ActivityManager::goToAudiobook() {
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (!AudiobookSession::instance().featureEnabled()) return;
   auto player = makeUniqueNoThrow<AudiobookActivity>(renderer, mappedInput);
   if (!player) {
     LOG_ERR("ACT", "OOM: audiobook activity");
@@ -593,7 +594,8 @@ void ActivityManager::popActivity() {
 
 bool ActivityManager::preventAutoSleep() const {
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  if (AudiobookSession::instance().isPlaying()) return true;
+  if (AudiobookSession::instance().isPlaying() || AudiobookSession::instance().isRecovering() ||
+      AudiobookSession::instance().hasPendingResume()) return true;
 #endif
   return currentActivity && currentActivity->preventAutoSleep();
 }

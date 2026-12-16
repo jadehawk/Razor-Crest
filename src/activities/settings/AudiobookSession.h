@@ -13,11 +13,25 @@
 class AudiobookSession final {
  public:
   enum class State { Empty, Loading, Paused, Playing, Finished, Failed };
+  enum class DisconnectPolicy : unsigned { Pause, Continue, RetryPause, RetryContinue };
+  // Feature preference is initialized once after SD mount, before the homepage.
+  void initializeFeature(bool suppressWarmup = false);
+  void prepareForNetwork();
+  bool networkPreparationActive() const;
+  bool featureEnabled() const { return enabled.load(); }
+  bool setFeatureEnabled(bool value);
+  void cancelBootPreparation();
+  bool isPreparingSpeaker() const { return preparingSpeaker.load(); }
+  bool isRecovering() const { return recovering.load(); }
+  bool hasPendingResume() const { return (isRecovering() && resumeAfterRecovery.load()) || pendingWarmPlay.load(); }
+  void setManualPairing(bool value) { manualPairing=value; }
+  void setDisconnectPolicy(DisconnectPolicy value) { disconnectPolicy=value; }
+  void cancelAudioRouteChange();
   using Redraw = std::function<void(bool wait)>;
   static AudiobookSession& instance();
   bool hasBook() const { return duration.load() != 0; }
   bool isPlaying() const { return state.load() == State::Playing; }
-  bool canPlay() const { return hasBook() && state.load()!=State::Loading && outputState.load()!=1; }
+  bool canPlay() const { return hasBook() && state.load()!=State::Loading && outputState.load()!=1 && !isRecovering(); }
   uint32_t elapsedMs() const { return position.load(); }
   unsigned currentChapter() const { return chapter.load(); }
   unsigned chapterCount() const { return chapters.load(); }
@@ -26,7 +40,7 @@ class AudiobookSession final {
   bool setSpeed(unsigned percent, const Redraw& redraw = {});
   void setVolume(uint8_t value);
   void checkpoint();
-  void release();
+  void release(bool confirmSpeaker = false);
   bool tick();
   void play(const Redraw& redraw = {});
   void pause();
@@ -42,6 +56,14 @@ class AudiobookSession final {
   HalMemory::PsramBuffer coverPixels, coverGrayPixels;
   uint16_t coverWidth=0, coverHeight=0;
   bool restorePending=true, engaged=false;
+  std::atomic<bool> enabled{false}, preparingSpeaker{false}, pendingWarmPlay{false};
+  bool warmupScheduled=false;
+  uint32_t warmupAt=0;
+  std::atomic<uint32_t> networkPreparedAt{0};
+  std::atomic<bool> networkPrepared{false};
+  bool wifiActive() const;
+  bool serviceBootPreparation();
+  void scheduleBootPreparation();
   std::atomic<State> state{State::Empty};
   std::atomic<uint32_t> duration{0}, position{0};
   std::atomic<unsigned> chapter{0}, chapters{0}, indexing{0};
@@ -49,6 +71,13 @@ class AudiobookSession final {
   std::atomic<unsigned> speedPercent{100};
   std::atomic<unsigned> outputState{0};
   std::atomic<bool> outputUnresponsive{false}, playbackHealthProbes{true};
+  std::atomic<bool> recovering{false};
+  DisconnectPolicy disconnectPolicy=DisconnectPolicy::Pause;
+  std::atomic<bool> resumeAfterRecovery{false};
+  bool automaticSpeaker=false,manualPairing=false;
+  void startRouteRecovery(bool retry,bool resume);
+  bool serviceRouteRecovery();
+  void recoveryTarget(std::string& address,std::string& name);
   uint32_t lastUpdate=0,lastSave=0;
   uint32_t savedPosition=UINT32_MAX;
   uint8_t savedVolume=255;

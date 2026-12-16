@@ -277,7 +277,19 @@ void silentRestartToDessen(const std::string&) { silentRestartTo(SILENT_REBOOT_T
 
 void silentRestartToJoinNetwork() {
   if (deepSleepInProgress) return;
-#if FREEINK_CAP_TOUCH
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  auto& audio = AudiobookSession::instance();
+  const bool listening = audio.isPlaying() || audio.hasPendingResume() || audio.isRecovering();
+  audio.prepareForNetwork();
+  const auto heap = HalMemory::getInternalHeap();
+  // Wi-Fi plus TLS consumes internal (not PSRAM) memory. Only restart when
+  // pressure warrants it, and never interrupt a listening session.
+  LOG_INF("WIFI", "Before join: internal free=%u largest=%u",
+          static_cast<unsigned>(heap.freeBytes), static_cast<unsigned>(heap.largestBlockBytes));
+  if (listening ||
+      (heap.freeBytes >= 96 * 1024 && heap.largestBlockBytes >= 48 * 1024)) return;
+  audio.release();
+#elif FREEINK_CAP_TOUCH
   // A software reset would cycle touch/frontlight rails; those boards proceed
   // into Join Network without the fresh-heap reboot (return, don't stop WiFi —
   // this runs on the way *in*, unlike the exit-time silentRestart()).
@@ -490,6 +502,9 @@ static bool joinWifiForSleep(const bool showPopup) {
   // Sleep can be the first WiFi use since boot or deep-sleep wake.
   WIFI_STORE.loadFromFile();
   if (showPopup) GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  AudiobookSession::instance().prepareForNetwork();
+#endif
   WiFi.mode(WIFI_STA);
   const std::vector<WifiCredential> networks = pickSleepNetworks();
   if (networks.empty()) {
@@ -571,6 +586,9 @@ bool connectLastUsedWifi(const uint32_t timeoutMs, const bool showPopup) {
   if (!cred) return false;
 
   if (showPopup) GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  AudiobookSession::instance().prepareForNetwork();
+#endif
   WiFi.mode(WIFI_STA);
   WiFi.begin(cred->ssid.c_str(), cred->password.c_str());
   const unsigned long startedAt = millis();
@@ -1013,6 +1031,9 @@ void setup() {
     SETTINGS.readerMenuStyle = CrossPointSettings::READER_MENU_TOOLBAR;
   }
   SETTINGS.loadFromFile();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  AudiobookSession::instance().initializeFeature(isSilentReboot);
+#endif
   if (restoreReaderOrientation && readerOrientation < CrossPointSettings::ORIENTATION_COUNT) {
     SETTINGS.orientation = readerOrientation;  // Restore the live reader layout without writing to SD.
     LOG_DBG("MAIN", "Restored reader orientation after silent reboot: %u", static_cast<unsigned>(readerOrientation));
@@ -1457,6 +1478,9 @@ void loop() {
           const String password = rest.substring(sep + 1);
           LOG_INF("DEBUGHOOK", "Connecting to WiFi SSID '%s'", ssid.c_str());
           powerManager.setPowerSaving(false);  // avoid WiFi init during clock-scaled low-power mode
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+          AudiobookSession::instance().prepareForNetwork();
+#endif
           WiFi.mode(WIFI_STA);
           WiFi.begin(ssid.c_str(), password.c_str());
           debugWifiConnecting = true;

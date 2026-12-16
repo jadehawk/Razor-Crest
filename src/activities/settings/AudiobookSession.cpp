@@ -11,6 +11,63 @@
 
 namespace bt=freeink::metalio;
 
+void AudiobookSession::scheduleBootPreparation() {
+  warmupScheduled=true;warmupAt=millis();
+}
+
+void AudiobookSession::cancelBootPreparation() {
+  warmupScheduled=false;pendingWarmPlay=false;
+  if(isPreparingSpeaker())bt::cancelSpeakerWarmup();
+  preparingSpeaker=false;
+}
+
+bool AudiobookSession::networkPreparationActive() const {
+  return (networkPrepared.load() && millis()-networkPreparedAt.load()<5000) || wifiActive();
+}
+
+void AudiobookSession::prepareForNetwork() {
+  networkPreparedAt=millis();networkPrepared=true;
+  if(warmupScheduled||isPreparingSpeaker()){
+    const bool requested=pendingWarmPlay.load();
+    cancelBootPreparation();
+    pendingWarmPlay=requested; // honor a queued Play once networking is idle
+  }
+  // The playback task owns the stretch buffer while playing. Do not stop
+  // audio, drop its connection or discard the decoder's PSRAM-backed index.
+  if(!isPlaying()&&!isRecovering()&&state!=State::Loading)audio.releaseIdleBuffers();
+}
+
+bool AudiobookSession::serviceBootPreparation() {
+  if(!featureEnabled())return false;
+  if(!warmupScheduled&&!isPreparingSpeaker()&&!pendingWarmPlay.load())return false;
+  if(networkPreparationActive()){
+    if(warmupScheduled||isPreparingSpeaker()){
+      const bool requested=pendingWarmPlay.load();
+      cancelBootPreparation();pendingWarmPlay=requested;return true;
+    }
+    return false;
+  }
+  if(!warmupScheduled&&!isPreparingSpeaker()&&pendingWarmPlay.exchange(false)){
+    if(hasBook()&&state!=State::Loading)play();
+    return true;
+  }
+  auto result=bt::SpeakerWarmupResult::Pending;
+  if(warmupScheduled){
+    if(millis()-warmupAt<1000)return false;
+    warmupScheduled=false;
+    result=bt::beginSpeakerWarmup();
+    preparingSpeaker=result==bt::SpeakerWarmupResult::Pending;
+    if(isPreparingSpeaker())return true;
+  }else if(isPreparingSpeaker()){
+    result=bt::serviceSpeakerWarmup();
+    if(result==bt::SpeakerWarmupResult::Pending)return false;
+  }else return false;
+  preparingSpeaker=false;
+  const bool resume=pendingWarmPlay.exchange(false);
+  if(resume&&hasBook()&&state!=State::Loading)play();
+  return true;
+}
+
 void AudiobookSession::updateChapter() {
   unsigned current=0;
   for(size_t i=0;i<audio.chapterCount();++i){
@@ -20,17 +77,59 @@ void AudiobookSession::updateChapter() {
   chapter=current;
 }
 
+void AudiobookSession::startRouteRecovery(bool retry,bool resume) {
+  if(isRecovering())return;
+  pause(); // join the decoder worker and save its confirmed source position
+  resumeAfterRecovery=resume&&state==State::Paused&&(retry||disconnectPolicy==DisconnectPolicy::Continue);
+  std::string address,name;
+  if(retry)recoveryTarget(address,name);
+  recovering=true;
+  if(bt::beginRouteRecovery(address.c_str(),name.c_str(),retry)==bt::RouteRecoveryResult::Failed){
+    recovering=false;resumeAfterRecovery=false;
+    LOG_ERR("AUDIO","Could not begin audio route recovery");
+  }
+}
+
+bool AudiobookSession::serviceRouteRecovery() {
+  const auto result=bt::serviceRouteRecovery();
+  if(result==bt::RouteRecoveryResult::Pending)return false;
+  recovering=false;
+  const bool resume=resumeAfterRecovery;
+  resumeAfterRecovery=false;
+  automaticSpeaker=result==bt::RouteRecoveryResult::Speaker;
+  updateAudioOutput();
+  if(resume && (result==bt::RouteRecoveryResult::Connected ||
+      (automaticSpeaker&&(disconnectPolicy==DisconnectPolicy::Continue ||
+                          disconnectPolicy==DisconnectPolicy::RetryContinue))))play();
+  return true;
+}
+
+void AudiobookSession::cancelAudioRouteChange() {
+  cancelBootPreparation();
+  pause();
+  if(isRecovering())bt::cancelRouteRecovery();
+  recovering=false;resumeAfterRecovery=false;automaticSpeaker=false;
+  // An explicit output selection supersedes the previous automatic route.
+  outputState=0;
+}
+
 bool AudiobookSession::updateAudioOutput() {
+  if(isRecovering())return false;
   bt::pollHeadphones();
   const bool unresponsive=bt::headphoneUnresponsive();
   const unsigned next=!bt::headphoneSelected()?0:bt::headphoneConnected()?2:1;
-  if(next!=outputState.load()||unresponsive!=outputUnresponsive.load()){
-    outputUnresponsive=unresponsive;
-    outputState=next;
-    if(next==1&&state==State::Playing)pause();
+  const auto previous=outputState.exchange(next);
+  const bool changed=previous!=next||unresponsive!=outputUnresponsive.load();
+  outputUnresponsive=unresponsive;
+  if(previous==2&&next==1){
+    if(manualPairing){pause();return true;}
+    const bool resume=state==State::Playing;
+    const bool retry=disconnectPolicy==DisconnectPolicy::RetryPause ||
+                     disconnectPolicy==DisconnectPolicy::RetryContinue;
+    startRouteRecovery(retry,resume);
     return true;
   }
-  return false;
+  return changed;
 }
 
 void AudiobookSession::openBook(const std::string& selected,const Redraw& redraw) {
@@ -63,8 +162,15 @@ void AudiobookSession::openBook(const std::string& selected,const Redraw& redraw
 }
 
 void AudiobookSession::play(const Redraw& redraw) {
+  if(!featureEnabled())return;
   updateAudioOutput();
   if(!canPlay()||isPlaying())return;
+  if(isPreparingSpeaker()||warmupScheduled||(pendingWarmPlay.load()&&networkPreparationActive())){
+    if(state==State::Finished){position=0;state=State::Paused;}
+    pendingWarmPlay=true;
+    if(redraw)redraw(false);
+    return;
+  }
   if(position.load()>=duration.load())position=0;
   state=State::Loading;if(redraw)redraw(true);
   if(audio.resumeBook(position.load(),volume.load(),speedPercent.load())){
@@ -75,6 +181,7 @@ void AudiobookSession::play(const Redraw& redraw) {
 }
 
 void AudiobookSession::pause() {
+  resumeAfterRecovery=false;pendingWarmPlay=false;
   if(state==State::Playing){
     const bool finished=!audio.isPlaying()&&audio.playbackSucceeded();
     position=audio.pauseBook();
@@ -122,7 +229,8 @@ void AudiobookSession::nextChapter(const Redraw& redraw) {
 }
 
 void AudiobookSession::togglePlayback(const Redraw& redraw) {
-  if(isPlaying())pause();else play(redraw);
+  if(isPlaying()||isRecovering()||pendingWarmPlay.load())pause();else play(redraw);
+  if(redraw)redraw(false);
 }
 
 void AudiobookSession::setVolume(uint8_t value) {
@@ -133,14 +241,14 @@ void AudiobookSession::setVolume(uint8_t value) {
 bool AudiobookSession::setSpeed(unsigned percent, const Redraw& redraw) {
   if (!AudiobookTimeStretch::validSpeed(percent) || state == State::Loading) return false;
   if (percent == speedPercent.load()) return true;
-  // Allocate before interrupting active playback. Keep the old speed on OOM.
-  if (hasBook() && !audio.preparePlaybackSpeed(percent)) return false;
-  const bool resume = isPlaying();
-  if (resume) pause();
+  // The audio worker latches the request at a pitch-cycle boundary. Do
+  // not pause, seek, shut down I2S or renegotiate the Bluetooth profile.
+  if (isPlaying()) {
+    if (!audio.requestPlaybackSpeed(percent)) return false;
+  } else if (hasBook() && !audio.preparePlaybackSpeed(percent)) return false;
   speedPercent = percent;
   persistAudioSettings();
-  if (resume && state == State::Paused) play(redraw);
-  else if (redraw) redraw(false);
+  if (redraw) redraw(false);
   return true;
 }
 
@@ -152,13 +260,20 @@ void AudiobookSession::checkpoint() {
 }
 
 bool AudiobookSession::tick() {
-  if(!engaged)return false;
+  if(!featureEnabled())return false;
+  const bool prepared=serviceBootPreparation();
+  if(!engaged||isPreparingSpeaker())return prepared;
+  if(isRecovering())return serviceRouteRecovery();
   bt::serviceHeadphoneHealth(!isPlaying()||playbackHealthProbes.load());
-  bool changed=updateAudioOutput();
+  bool changed=updateAudioOutput()||prepared;
   if(isPlaying()){
     const auto now=millis();
     if(!audio.isPlaying()){
-      const bool ok=audio.playbackSucceeded();position=audio.pauseBook();
+      const bool ok=audio.playbackSucceeded();
+      // The worker can invalidate I2S after the first poll in this tick.
+      // Preserve the playing intent before publishing an ordinary failure.
+      if(!ok&&updateAudioOutput()&&isRecovering())return true;
+      position=audio.pauseBook();
       if(ok)position=duration.load();
       state=ok?State::Finished:State::Failed;updateChapter();checkpoint();changed=true;
     }else{
@@ -170,9 +285,16 @@ bool AudiobookSession::tick() {
   return changed;
 }
 
-void AudiobookSession::release() {
+void AudiobookSession::release(bool confirmSpeaker) {
+  cancelBootPreparation();
   if(!engaged)return;
   pause();checkpoint();
+  if(isRecovering())bt::cancelRouteRecovery();
+  recovering=false;resumeAfterRecovery=false;automaticSpeaker=false;manualPairing=false;
+  // Explicitly disabling the feature should shut down the transmitter while
+  // the device stays awake. Normal sleep/restart never waits for mode setup.
+  if(confirmSpeaker&&bt::headphoneSelected()&&!bt::selectLocalSpeaker(true))
+    LOG_ERR("AUDIO","Unable to confirm speaker mode while disabling audiobook");
   // The chapter picker can read the decoder's index on the render task.
   // A restart may already hold the render mutex (activity onExit).
   auto releaseResources=[this]{

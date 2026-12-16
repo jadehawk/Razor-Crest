@@ -12,11 +12,11 @@
 #include <cstring>
 
 void AudiobookTimeStretch::reset(unsigned percent) {
-  speed = validSpeed(percent) ? percent : 100;
+  speed = requestedSpeed = outputSpeed = validSpeed(percent) ? percent : 100;
   inputCount = outputCount = outputOffset = remainingCopy = previousPeriod = 0;
   previousDiff = 0;
-  inputFrames = producedFrames = 0;
-  eof = failed = false;
+  inputFrames = producedUnits = deliveredUnits = 0;
+  eof = failed = finished = false;
 }
 
 bool AudiobookTimeStretch::fill(void* context, ReadSource source) {
@@ -94,11 +94,12 @@ void AudiobookTimeStretch::consume(int frames) {
 
 bool AudiobookTimeStretch::produce(void* context, ReadSource source) {
   if (!fill(context, source)) return false;
-  // Once EOF is observed, cap the complete stream to the nearest sample
-  // of original length / speed. Zero padding is only used for the final
-  // analysis window, never inserted beyond the intended output length.
-  const uint64_t target = eof ? (inputFrames * 100 + speed / 2) / speed : UINT64_MAX;
-  if (producedFrames >= target) return false;
+  // Cap the final output in source-frame units, including earlier speeds.
+  // Every complete pitch cycle has exact source/output length accounting.
+  const uint64_t sourceUnits = inputFrames * 100;
+  const uint64_t remaining = sourceUnits > producedUnits ? sourceUnits - producedUnits : 0;
+  const uint64_t target = eof ? (remaining + speed / 2) / speed : UINT64_MAX;
+  if (!target) return false;
   int count;
   if (remainingCopy) {
     count = std::min(remainingCopy, MaxPeriod);
@@ -117,19 +118,53 @@ bool AudiobookTimeStretch::produce(void* context, ReadSource source) {
     consume(2 * period);
     remainingCopy = period * (200 - int(speed)) / (int(speed) - 100);
   }
-  outputCount = static_cast<int>(std::min<uint64_t>(count, target - producedFrames));
+  outputCount = static_cast<int>(std::min<uint64_t>(count, target));
   outputOffset = 0;
-  producedFrames += outputCount;
+  producedUnits += uint64_t(outputCount) * speed;
   return outputCount != 0;
 }
 
 int AudiobookTimeStretch::read(uint8_t* dst, size_t bytes, void* context, ReadSource source) {
   if (!dst || !source || bytes > INT_MAX || bytes % 2 || failed) return -1;
-  if (speed == 100) return source(context, dst, bytes);
+  if (finished) return 0;
   size_t done = 0;
   while (done < bytes) {
-    if (outputOffset == outputCount && !produce(context, source)) break;
+    if (outputOffset == outputCount && remainingCopy == 0 && speed != requestedSpeed) {
+      // All previous output and its copy interval are complete. Keep source
+      // lookahead intact, even when switching back to the direct 1x path.
+      if (speed == 100) previousPeriod = previousDiff = 0;
+      speed = requestedSpeed;
+    }
+    if (speed == 100) {
+      if (inputCount) {
+        const size_t frames = std::min((bytes - done) / 2, size_t(inputCount));
+        std::memcpy(dst + done, input, frames * 2);
+        consume(static_cast<int>(frames));
+        done += frames * 2;
+        producedUnits += frames * 100;
+        deliveredUnits += frames * 100;
+        outputSpeed = 100;
+        continue;
+      }
+      if (eof) { finished = true; break; }
+      // No DSP or intermediate copies at steady-state 1x.
+      const int n = source(context, dst + done, bytes - done);
+      if (n < 0 || size_t(n) > bytes - done || n % 2) { failed = true; break; }
+      if (!n) { eof = finished = true; break; }
+      inputFrames += n / 2;
+      producedUnits += uint64_t(n / 2) * 100;
+      deliveredUnits += uint64_t(n / 2) * 100;
+      outputSpeed = 100;
+      done += n;
+      break;  // A partial source read is valid; caller may fill its block.
+    }
+    if (outputOffset == outputCount && !produce(context, source)) {
+      if (eof && !failed) finished = true;
+      break;
+    }
     const size_t frames = std::min((bytes - done) / 2, size_t(outputCount - outputOffset));
+    deliveredUnits += uint64_t(frames) * speed;
+    outputSpeed = speed;
     // Write explicit little-endian PCM, regardless of dst alignment.
     for (size_t i = 0; i < frames; ++i) {
       const auto sample = static_cast<uint16_t>(output[outputOffset++]);
