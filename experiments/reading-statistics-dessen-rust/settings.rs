@@ -150,6 +150,7 @@ impl Ui {
                 let on=if row==0{settings.auto_fetch}else{settings.sleep_page!=0};
                                 let status=if on{b"On".as_slice()}else{b"Off"};
                 let sw=((dsn_measure_text(status,button_font,BOLD)>>16) as i32)+8;
+                let caption=if row==0{if (dsn_measure_text(caption,button_font,BOLD)>>16) as i32 > bw-sw-16 {b"Auto-fetch stats"}else{caption}}else{caption};
                 dsn_text_box(x+6,y+(bh-button_lh)/2,bw-sw-16,button_lh,caption,button_font,LEFT,1,BOLD);
                 text(x+bw-sw-6,y+(bh-button_lh)/2,sw,button_lh,status,button_font,RIGHT,BOLD);
             }else{text(x+6,y+(bh-button_lh)/2,bw-12,button_lh,caption,button_font,CENTER,BOLD);}

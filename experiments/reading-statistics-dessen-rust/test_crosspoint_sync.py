@@ -77,7 +77,7 @@ def main(host, app):
             assert accepted.index("Connecting to Wi-Fi...") < accepted.index("Connection established") < accepted.index("configured-sync request verified")
             assert accepted.count("Connection established")==1
             assert "Syncing with server." in accepted
-            assert "Active Days" in accepted and "Reading Days" not in accepted
+            assert "Days read" in accepted and "Reading Days" not in accepted
             cache.unlink()
         finally:
             os.environ.pop("DESSEN_TEST_NARROW",None)

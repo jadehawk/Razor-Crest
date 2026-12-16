@@ -238,6 +238,7 @@ impl Ui {
             let labels: [&[u8]; 3] = [b"Day Streak", b"Active Days", b"Books"];
             let caption_font = compact_group_font(&labels, w / 3 - 2, 0);
             let caption_h = dsn_line_height(caption_font);
+            let labels = if (dsn_measure_text(labels[1],caption_font,0)>>16) as i32 > w/3-2 {[b"Streak".as_slice(),b"Days read",b"Books"]}else{labels};
             let bottom_space = (top + hero - 8 - line).max(self.lt + caption_h);
             let values_top = line + ((bottom_space - self.lt - caption_h) / 2).max(4);
             for i in 0..3 {

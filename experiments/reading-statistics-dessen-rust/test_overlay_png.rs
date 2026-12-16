@@ -26,6 +26,11 @@ fn main(){
   device[6..8].copy_from_slice(&ph.to_le_bytes());
   assert_eq!(overlay_device_dimensions(454,802,&device,24),(684,1216));
  }
+ for (pw,ph) in [(552u16,768u16),(768,552)] {
+  device[4..6].copy_from_slice(&pw.to_le_bytes());
+  device[6..8].copy_from_slice(&ph.to_le_bytes());
+  assert_eq!(overlay_device_dimensions(pw as usize-16,ph as usize-40,&device,24),(pw as usize,ph as usize));
+ }
  device[4..6].copy_from_slice(&480u16.to_le_bytes());
  device[6..8].copy_from_slice(&800u16.to_le_bytes());
  assert_eq!(overlay_device_dimensions(478,790,&device,24),(478,790));

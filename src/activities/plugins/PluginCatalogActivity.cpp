@@ -1366,9 +1366,9 @@ void PluginCatalogActivity::exitCatalog() {
     if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseSdFontCaches();
   }
   const auto after = HalMemory::getInternalHeap();
-  LOG_INF("PCAT", "Catalog radio/cache release: free=%u->%u max_block=%u->%u",
-          static_cast<unsigned>(before.freeBytes), static_cast<unsigned>(after.freeBytes),
-          static_cast<unsigned>(before.largestBlockBytes), static_cast<unsigned>(after.largestBlockBytes));
+  LOG_INF("PCAT", "Catalog radio/cache release: free=%u->%u max_block=%u->%u", static_cast<unsigned>(before.freeBytes),
+          static_cast<unsigned>(after.freeBytes), static_cast<unsigned>(before.largestBlockBytes),
+          static_cast<unsigned>(after.largestBlockBytes));
 #endif
   enterPluginPicker();
 }
@@ -1421,7 +1421,7 @@ void PluginCatalogActivity::switchPluginTab(const int index, const bool keepFocu
     requestUpdate();
     return;
   }
-  const bool refreshEmptyBrowse = browseTabActive() && items.empty();
+  const bool refreshEmptyBrowse = browseTabActive() && items.empty() && errorMessage.empty();
   if (browseTabActive() && (browseRefreshNeeded || refreshEmptyBrowse)) {
     const bool restoreSeedBrowse = seedBrowseRestorePending;
     seedBrowseRestorePending = false;
@@ -1541,6 +1541,45 @@ bool PluginCatalogActivity::wantsListPicker() const {
   return !manifest.browseLists.empty() && !manifest.isXmlList() && currentList < 0;
 }
 
+void PluginCatalogActivity::beginBrowseNetwork() {
+  beginLoading();
+  // Publish the Cancel hit rectangle before entering a synchronous TLS wait.
+  requestUpdateAndWait();
+  browseRequest.begin(millis());
+}
+
+bool PluginCatalogActivity::browseActionTapped(const fui::ActionId action) {
+  int x = 0, y = 0;
+  if (!mappedInput.wasScreenTapped(x, y)) return false;
+  fui::Interaction hit;
+  RenderLock lock(*this);
+  return routingReady() && app.hitPublished(x, y, action, hit);
+}
+
+bool PluginCatalogActivity::abortBrowseNetwork() {
+  if (browseRequest.stopReason() != catalogrequest::Stop::None) return true;
+  mappedInput.update(true);
+  const bool home = mappedInput.wasHomeGesture();
+  const bool back = mappedInput.wasReleased(MappedInputManager::Button::Back) || browseActionTapped(ACTION_CANCEL);
+  return browseRequest.poll(millis(), back, home, wifiConnected());
+}
+
+bool PluginCatalogActivity::finishBrowseCancellation() {
+  if (!browseRequest.userCancelled()) return false;
+  LOG_INF("PCAT", "Browse request cancelled by user");
+  session.reset();
+  Storage.remove(BROWSE_TMP_PATH);
+  forceCacheRefresh = false;
+  pendingNetworkPage = 0;
+  pendingPreviewFill = false;
+  // Do not change activity while the transport or file sink is still live.
+  if (browseRequest.stopReason() == catalogrequest::Stop::Home && !forceInitialCatalog)
+    onGoHome();
+  else
+    onBackButton();
+  return true;
+}
+
 bool PluginCatalogActivity::loadBrowseListIndex(int& status) {
   status = 200;
   if (manifest.browseListsUrl.empty() && manifest.capabilityListsUrl.empty()) return true;
@@ -1565,19 +1604,22 @@ bool PluginCatalogActivity::loadBrowseListIndex(int& status) {
   const auto requestIndex = [&] {
     response = String();
     return pluginhttp::request(session.get(), url, "GET", "", substitutedHeaders(manifest.listsHeaders, nullptr),
-                               response, MAX_BROWSE_LIST_INDEX_RESPONSE);
+                               response, MAX_BROWSE_LIST_INDEX_RESPONSE, nullptr,
+                               [this] { return abortBrowseNetwork(); });
   };
   status = requestIndex();
-  if ((status == 401 || status == 403) && manifest.hasPasswordGrant() && refreshCredentialToken())
+  if ((status == 401 || status == 403) && manifest.hasPasswordGrant() &&
+      refreshCredentialToken([this] { return abortBrowseNetwork(); }))
     status = requestIndex();
 
   // A capability-specific feed may be temporarily unavailable. Retain the
   // legacy plugin index as a fallback, without bypassing authentication failures.
-  if ((status < 200 || status >= 300) && status != 401 && status != 403 && preferV2 &&
-      !manifest.browseListsUrl.empty()) {
+  if (browseRequest.stopReason() == catalogrequest::Stop::None && (status < 200 || status >= 300) && status != 401 &&
+      status != 403 && preferV2 && !manifest.browseListsUrl.empty()) {
     url = substituted(manifest.browseListsUrl, nullptr);
     status = requestIndex();
-    if ((status == 401 || status == 403) && manifest.hasPasswordGrant() && refreshCredentialToken())
+    if ((status == 401 || status == 403) && manifest.hasPasswordGrant() &&
+        refreshCredentialToken([this] { return abortBrowseNetwork(); }))
       status = requestIndex();
   }
   if (status < 200 || status >= 300) {
@@ -1756,10 +1798,22 @@ void PluginCatalogActivity::startBrowse() {
   const bool needsRemoteLists = remoteListsAvailable && !browseListsRemoteAttempted;
   const bool needsListAuth = needsRemoteLists || wantsListPicker();
   if (needsListAuth) {
+    if (needsRemoteLists && wifiConnected())
+      beginBrowseNetwork();
+    else
+      browseRequest.begin(millis());
     // Dynamic list indexes and list pickers may both use {token}/{cfg.KEY}, so
     // resolve credentials before either path. Token-less catalogs skip the gate.
     loadConfig();
-    if (!loadToken() && !(manifest.hasPasswordGrant() && refreshCredentialToken())) {
+    const bool loadedToken = loadToken();
+    if (!loadedToken && manifest.hasPasswordGrant() && !needsRemoteLists && wifiConnected()) beginBrowseNetwork();
+    if (!loadedToken &&
+        !(manifest.hasPasswordGrant() && refreshCredentialToken([this] { return abortBrowseNetwork(); }))) {
+      if (finishBrowseCancellation()) return;
+      if (browseRequest.stopReason() != catalogrequest::Stop::None) {
+        fail(StrId::STR_FETCH_FEED_FAILED);
+        return;
+      }
       if (manifest.hasDeviceCode()) {
         startDeviceAuth();
       } else {
@@ -1777,6 +1831,7 @@ void PluginCatalogActivity::startBrowse() {
     browseListsRemoteAttempted = true;
     int status = 0;
     if (!loadBrowseListIndex(status)) {
+      if (finishBrowseCancellation()) return;
       if (status == 401 || status == 403) {
         state = State::NO_TOKEN;
         requestUpdate();
@@ -1824,13 +1879,13 @@ void PluginCatalogActivity::performSearch(const std::string& query) {
   fetchPage(1);
 }
 
-bool PluginCatalogActivity::refreshCredentialToken() {
+bool PluginCatalogActivity::refreshCredentialToken(const std::function<bool()>& shouldAbort) {
   loadConfig();
   std::string minted;
   if (!pluginhttp::mintPasswordToken(session.get(), substituted(manifest.authReq.url, nullptr), manifest.authReq.method,
                                      substituted(manifest.authReq.body, nullptr),
                                      substitutedHeaders(manifest.authReq.headers, nullptr), manifest.authTokenPath,
-                                     minted)) {
+                                     minted, shouldAbort)) {
     return false;
   }
   if (!saveToken(minted)) return false;
@@ -1840,9 +1895,12 @@ bool PluginCatalogActivity::refreshCredentialToken() {
 
 bool PluginCatalogActivity::fetchBrowseResponse() {
   loadConfig();
-  if (!loadToken() && !(manifest.hasPasswordGrant() && refreshCredentialToken())) {
-    state = State::NO_TOKEN;
-    requestUpdate();
+  if (!loadToken() &&
+      !(manifest.hasPasswordGrant() && refreshCredentialToken([this] { return abortBrowseNetwork(); }))) {
+    if (browseRequest.stopReason() == catalogrequest::Stop::None) {
+      state = State::NO_TOKEN;
+      requestUpdate();
+    }
     return false;
   }
   if (manifest.isXmlList()) {
@@ -1879,8 +1937,9 @@ bool PluginCatalogActivity::fetchBrowseResponse() {
       const auto released = HalMemory::getInternalHeap();
       LOG_INF("PCAT", "browse low-memory transfer: page=%d free=%u max=%u", page, (unsigned)released.freeBytes,
               (unsigned)released.largestBlockBytes);
-      const int status = pluginhttp::requestToFile(nullptr, req.url, req.method, req.body, req.headers, BROWSE_TMP_PATH,
-                                                   MAX_BROWSE_RESPONSE);
+      const int status = pluginhttp::requestToFile(
+          nullptr, req.url, req.method, req.body, req.headers, BROWSE_TMP_PATH, MAX_BROWSE_RESPONSE, nullptr,
+          [this] { return abortBrowseNetwork(); }, false, 10000);
       if (!loadManifest()) {
         manifestLoaded = false;
         fail(StrId::STR_PLUGIN_MANIFEST_INVALID);
@@ -1892,20 +1951,25 @@ bool PluginCatalogActivity::fetchBrowseResponse() {
       browseListsRemoteAttempted = true;
       return status;
     }
-    return pluginhttp::requestToFile(session.get(), req.url, req.method, req.body, req.headers, BROWSE_TMP_PATH,
-                                     MAX_BROWSE_RESPONSE);
+    return pluginhttp::requestToFile(
+        session.get(), req.url, req.method, req.body, req.headers, BROWSE_TMP_PATH, MAX_BROWSE_RESPONSE, nullptr,
+        [this] { return abortBrowseNetwork(); }, false, 10000);
   };
   int status = run();
   // Rebuild templates with the refreshed token; retry only once.
-  if ((status == 401 || status == 403) && manifest.hasPasswordGrant() && refreshCredentialToken()) status = run();
+  if ((status == 401 || status == 403) && manifest.hasPasswordGrant() &&
+      refreshCredentialToken([this] { return abortBrowseNetwork(); }))
+    status = run();
   if (status >= 200 && status < 300) return true;  // includes WebDAV's 207 Multi-Status
   const auto heap = HalMemory::getInternalHeap();
   LOG_ERR("PCAT", "browse fetch failed: list=%d page=%d status=%d free=%u max=%u", currentList, page, status,
           (unsigned)heap.freeBytes, (unsigned)heap.largestBlockBytes);
   Storage.remove(BROWSE_TMP_PATH);
   if (status == 401 || status == 403) {
-    state = State::NO_TOKEN;
-    requestUpdate();
+    if (browseRequest.stopReason() == catalogrequest::Stop::None) {
+      state = State::NO_TOKEN;
+      requestUpdate();
+    }
   }
   return false;
 }
@@ -2997,8 +3061,9 @@ bool PluginCatalogActivity::fetchPreparedPreviewToPath(const pluginhttp::Request
   if (dest.empty() || req.url.empty()) return false;
 
   Storage.remove(PREVIEW_TMP_PATH);
-  const int status = pluginhttp::requestToFile(previewSession, req.url, req.method, req.body, req.headers,
-                                               PREVIEW_TMP_PATH, MAX_PREVIEW_RESPONSE);
+  const int status = pluginhttp::requestToFile(
+      previewSession, req.url, req.method, req.body, req.headers, PREVIEW_TMP_PATH, MAX_PREVIEW_RESPONSE, nullptr,
+      [this] { return abortBrowseNetwork(); }, false, 10000);
   if (requestStatus) *requestStatus = status;
   if (status < 200 || status >= 300) {
     LOG_ERR("PCAT", "thumbnail fetch failed: status=%d id=%s", status, itemId.c_str());
@@ -3048,8 +3113,9 @@ bool PluginCatalogActivity::fetchPreparedPreviewToPath(const pluginhttp::Request
   return ok;
 }
 
-bool PluginCatalogActivity::preparePreviews() {
+bool PluginCatalogActivity::preparePreviews(bool allowNetwork) {
   if (!wantsPreviewImages()) return true;
+  const bool resumeBrowsing = state == State::BROWSING;
 
   const bool persistent = cacheUsable();
   if (persistent) ensureCacheDir();
@@ -3065,8 +3131,8 @@ bool PluginCatalogActivity::preparePreviews() {
   // release that reconstructible state, reuse one TLS client across the BMP
   // downloads, then reparse the saved page and paint from the SD cache.
   const auto heap = HalMemory::getInternalHeap();
-  const bool lowMemoryPreviews = persistent && manifest.hasCacheSeed() && HalMemory::getPsramHeap().totalBytes == 0 &&
-                                 wifiConnected() &&
+  const bool lowMemoryPreviews = allowNetwork && persistent && manifest.hasCacheSeed() &&
+                                 HalMemory::getPsramHeap().totalBytes == 0 && wifiConnected() &&
                                  (heap.freeBytes < HttpDownloader::MIN_TLS_FREE_HEAP ||
                                   heap.largestBlockBytes < HttpDownloader::MIN_TLS_MAX_ALLOC);
   if (lowMemoryPreviews && !browseSourcePath.empty() && Storage.exists(browseSourcePath.c_str())) {
@@ -3087,9 +3153,7 @@ bool PluginCatalogActivity::preparePreviews() {
       const auto imageFormat = manifest.imageFormat;
       // The render task must be displaying LOADING before pointers in the
       // current manifest and item rows are released.
-      const bool resumeBrowsing = state == State::BROWSING;
-      if (resumeBrowsing) beginLoading();
-      requestUpdateAndWait();
+      beginBrowseNetwork();
       session.reset();
       clearPreviews();
       releaseRows();
@@ -3123,6 +3187,7 @@ bool PluginCatalogActivity::preparePreviews() {
       }
       loadConfig();
       browseListsRemoteAttempted = true;
+      if (finishBrowseCancellation()) return false;
       if (!parseBrowseResponse()) return false;
       unsigned readyCount = 0;
       for (size_t i = 0; i < items.size() && i < MAX_PAGE_SIZE; ++i) {
@@ -3143,6 +3208,7 @@ bool PluginCatalogActivity::preparePreviews() {
   }
   bool needsNetwork = false;
   bool releasedSession = false;
+  bool networkStarted = false;
   for (size_t i = 0; i < items.size() && i < MAX_PAGE_SIZE; ++i) {
     const std::string dest = persistent ? cacheImagePath(items[i]) : previewPath(static_cast<int>(i));
     if (!dest.empty() && Storage.exists(dest.c_str())) {
@@ -3152,7 +3218,7 @@ bool PluginCatalogActivity::preparePreviews() {
       previewReadyMask |= static_cast<uint16_t>(1u << i);
       continue;
     }
-    if (dest.empty()) continue;
+    if (dest.empty() || !allowNetwork) continue;
 
     // Missing previews are not an offline mode: catalogs that expose remote
     // images require Wi-Fi. Seed/cache hits render immediately, then any gaps
@@ -3180,6 +3246,10 @@ bool PluginCatalogActivity::preparePreviews() {
         break;
       }
     }
+    if (!networkStarted) {
+      beginBrowseNetwork();
+      networkStarted = true;
+    }
     int requestStatus = 0;
     if (fetchPreviewToPath(items[i], dest, targetWidth, targetHeight, &requestStatus))
       previewReadyMask |= static_cast<uint16_t>(1u << i);
@@ -3194,12 +3264,14 @@ bool PluginCatalogActivity::preparePreviews() {
     if (!session) LOG_ERR("PCAT", "OOM: browse client after thumbnails; using per-request connections");
   }
 
-  if (needsNetwork) {
+  if (networkStarted && finishBrowseCancellation()) return false;
+  if (needsNetwork && !networkStarted) {
     pendingPreviewFill = true;
     launchWifiSelection();
     return false;
   }
   pendingPreviewFill = false;
+  if (resumeBrowsing && networkStarted) state = State::BROWSING;
   return true;
 }
 
@@ -3288,13 +3360,15 @@ void PluginCatalogActivity::fetchPage(const int newPage) {
     return;
   }
 
+  beginBrowseNetwork();
   const bool fetched = fetchBrowseResponse();
+  if (finishBrowseCancellation()) return;
   const bool authFailed = state == State::NO_TOKEN;
   if (!fetched) {
     forceCacheRefresh = false;
     if (!authFailed && canCache && manifest.cacheStaleFallback && tryLoadCachedPage(newPage, true)) {
       if (!parseBrowseResponse()) return;
-      if (!preparePreviews()) return;
+      if (!preparePreviews(false)) return;
       state = State::BROWSING;
       activeNav().reset(nativeFooterActive() ? contentSelectionOffset() : 0);
       requestUpdate();
@@ -4070,21 +4144,22 @@ HttpDownloader::DownloadError PluginCatalogActivity::downloadBundle(const Item& 
   std::string base = item.base;
   // Canonical plugin catalogs retain the universal base/files. Resolve an
   // alternative from the cached SD feed only for the selected install.
-  const bool canonicalPackage =
-      manifest.itemsPath == "plugins" && manifest.idPath == "name" && manifest.versionPath == "version" &&
-      manifest.bundleBasePath == "base" && manifest.bundleFilesPath == "files" &&
-      manifest.compatFamilyPath == "compatibility.firmware_family" &&
-      manifest.compatApiMinPath == "compatibility.plugin_api_min" &&
-      manifest.compatRequiresPath == "compatibility.requires";
+  const bool canonicalPackage = manifest.itemsPath == "plugins" && manifest.idPath == "name" &&
+                                manifest.versionPath == "version" && manifest.bundleBasePath == "base" &&
+                                manifest.bundleFilesPath == "files" &&
+                                manifest.compatFamilyPath == "compatibility.firmware_family" &&
+                                manifest.compatApiMinPath == "compatibility.plugin_api_min" &&
+                                manifest.compatRequiresPath == "compatibility.requires";
   if (canonicalPackage) {
     HalFile catalog;
-    if (Storage.openFileForRead("PCAT", browseSourcePath.empty() ? BROWSE_TMP_PATH : browseSourcePath.c_str(), catalog)) {
-      const auto selected = pluginvariants::fromCatalog(
-          catalog, item.id, item.version, item.base, item.files, devicehardware::psramBytes(),
-          devicehardware::model(), firmwareidentity::PLUGIN_CAPABILITIES);
+    if (Storage.openFileForRead("PCAT", browseSourcePath.empty() ? BROWSE_TMP_PATH : browseSourcePath.c_str(),
+                                catalog)) {
+      const auto selected = pluginvariants::fromCatalog(catalog, item.id, item.version, item.base, item.files,
+                                                        devicehardware::psramBytes(), devicehardware::model(),
+                                                        firmwareidentity::PLUGIN_CAPABILITIES);
       if (!selected.base.empty()) base = selected.base;
-      LOG_INF("PCAT", "Selected package variant %s for %s",
-              selected.id.empty() ? "universal" : selected.id.c_str(), item.id.c_str());
+      LOG_INF("PCAT", "Selected package variant %s for %s", selected.id.empty() ? "universal" : selected.id.c_str(),
+              item.id.c_str());
     }
   }
   if (!base.empty() && base.back() != '/') base += '/';
@@ -4695,6 +4770,19 @@ bool PluginCatalogActivity::handleCustomInput() {
     return true;
   }
 
+  if (state == State::LOADING && mappedInput.hasTouch() && browseActionTapped(ACTION_CANCEL)) {
+    onBackButton();
+    return true;
+  }
+  if (state == State::ERROR) {
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+      onBackButton();
+    } else if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) || browseActionTapped(ACTION_REFRESH)) {
+      retryBrowse();
+    }
+    return true;
+  }
+
   if (state == State::NO_TOKEN) {
     // Back first: a header back tap is also a screen tap, which means sign in here.
     int tx = 0;
@@ -4749,10 +4837,12 @@ void PluginCatalogActivity::retryBrowse() {
     enterCatalog();
     return;
   }
+  const bool missingRemoteLists =
+      manifest.browseLists.empty() && (!manifest.browseListsUrl.empty() || !manifest.capabilityListsUrl.empty());
   if (state == State::NO_TOKEN && manifest.hasDeviceCode()) {
     startDeviceAuth();
-  } else if ((!manifest.browseListsUrl.empty() && manifest.browseLists.empty()) || wantsListPicker()) {
-    if (!manifest.browseListsUrl.empty() && manifest.browseLists.empty()) browseListsRemoteAttempted = false;
+  } else if (missingRemoteLists || wantsListPicker()) {
+    if (missingRemoteLists) browseListsRemoteAttempted = false;
     startBrowse();
   } else {
     beginLoading();
@@ -5200,10 +5290,11 @@ void PluginCatalogActivity::drawFooter() {
       labels = mappedInput.mapLabels(tr(STR_BACK), canSignIn ? tr(STR_PLUGIN_SIGN_IN) : tr(STR_RETRY), "", "");
       break;
     }
+    case State::LOADING:
     case State::DOWNLOADING:
       labels = mappedInput.mapLabels(tr(STR_CANCEL), "", "", "");
       break;
-    default:  // CHECK_WIFI / LOADING / AUTH / DONE (and child-activity handoffs)
+    default:  // CHECK_WIFI / AUTH / DONE (and child-activity handoffs)
       labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
       break;
   }
@@ -5226,10 +5317,41 @@ void PluginCatalogActivity::render(RenderLock&& lock) {
   CatalogActivity::render(std::move(lock));
 }
 
+void PluginCatalogActivity::buildBrowseActionScreen(UiScreen& screen, bool retry) {
+  const auto& theme = screen.theme();
+  fui::TextStyle centered = theme.bodyText;
+  centered.align = fui::TextAlign::Center;
+  centered.maxLines = 3;
+  const int16_t lh = screen.target().lineHeight(centered.font);
+  const int16_t gap = theme.spaceMd;
+  const int16_t textH = retry ? 3 * lh : lh;
+  const int16_t buttonH = std::max<int16_t>(theme.rowHeight, theme.minTouchSize);
+  const auto body = screen.body();
+  const int blockH = textH + gap + buttonH;
+  if (body.height > blockH) screen.spacer((body.height - blockH) / 2);
+  screen.target().text(screen.takeTop(textH, gap), retry ? errorMessage.c_str() : statusMessage.c_str(), centered);
+  const auto area = screen.takeTop(buttonH);
+  if (mappedInput.hasTouch()) {
+    fui::ButtonProps button;
+    button.label = retry ? tr(STR_RETRY) : tr(STR_CANCEL);
+    button.action = retry ? ACTION_REFRESH : ACTION_CANCEL;
+    button.styles = theme.button;
+    button.styles.normal.border = fui::Paint::solid(fui::Color::Black);
+    button.styles.normal.borderWidth = 1;
+    button.radius = theme.controlRadius;
+    const int16_t w = area.width / 2;
+    screen.button(button, fui::Rect{static_cast<int16_t>(area.x + (area.width - w) / 2), area.y, w, area.height});
+  }
+}
+
 void PluginCatalogActivity::buildScreen(UiScreen& screen) {
   const bool listState = state == State::BROWSING || state == State::LIST_PICKER;
   const std::string title = listState ? browsingHeaderLabel() : catalogTitle;
   screenHeader(screen, title.c_str());
+  if (state == State::LOADING || state == State::ERROR) {
+    buildBrowseActionScreen(screen, state == State::ERROR);
+    return;
+  }
   if (buildStatusScreen(screen, /*boldError=*/true, /*showDownloadTotal=*/true)) return;
 
   switch (state) {
@@ -5748,8 +5870,7 @@ void PluginCatalogActivity::rebuildRowItems() {
 #endif
       switch (plugin.deviceKind) {
         case PluginLocations::DeviceKind::None:
-          addRow(plugin.title.c_str(), subtitle ? subtitle : tr(STR_PLUGIN_WEB_ONLY),
-                 version);
+          addRow(plugin.title.c_str(), subtitle ? subtitle : tr(STR_PLUGIN_WEB_ONLY), version);
           break;
         case PluginLocations::DeviceKind::Catalog:
           addRow(plugin.title.c_str(), subtitle, version ? version : ">");

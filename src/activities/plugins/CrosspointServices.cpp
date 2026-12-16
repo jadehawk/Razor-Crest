@@ -1,16 +1,14 @@
 #if CROSSPOINT_DESSEN_APPS
 #include "CrosspointServices.h"
 
-#include <freeink/DessenNetBatch.h>
-
 #include <Bitmap.h>
 #include <BookKey.h>
 #include <Crypto.h>  // freeink::content::Crypto, RsaKeyPairDer
 #include <DeviceSecret.h>
 #include <Epub.h>
+#include <FontCacheManager.h>
 #include <FreeInkUIGfxRenderer.h>
 #include <FsHelpers.h>
-#include <FontCacheManager.h>
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <HalFrontlight.h>  // declares the `Frontlight` singleton
@@ -20,6 +18,8 @@
 #include <HalPowerManager.h>  // declares the `powerManager` singleton
 #include <HalStorage.h>
 #include <I18n.h>  // I18N, Language, LANGUAGE_CODES
+#include <KOReaderCredentialStore.h>
+#include <KOReaderSyncClient.h>
 #include <LibraryBuilder.h>
 #include <LibraryIndexFile.h>
 #include <LibraryText.h>
@@ -32,6 +32,7 @@
 #include <WolfsslCrypto.h>  // freeink::content::WolfsslCrypto
 #include <Xtc.h>
 #include <esp_wifi.h>
+#include <freeink/DessenNetBatch.h>
 #include <qrcode.h>
 #include <sdk/dessen_abi.h>
 #include <strings.h>
@@ -43,16 +44,15 @@
 #include <ctime>
 #include <string_view>
 
-#include "DessenReadingStats.h"
+#include "DessenCoverPlaceholder.h"
 #include "DessenKosyncPolicy.h"
-#include <KOReaderCredentialStore.h>
-#include <KOReaderSyncClient.h>
+#include "DessenReadingStats.h"
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
 #include "components/UITheme.h"
-#include "DessenCoverPlaceholder.h"
 #include "network/HttpDownloader.h"
 #include "sync/SyncEngine.h"
+#include "util/BookCacheUtils.h"
 #include "util/BookProgress.h"
 #include "util/DeviceHardwareProfile.h"
 #include "util/FirmwareIdentity.h"
@@ -60,7 +60,6 @@
 #include "util/PluginLocations.h"
 #include "util/ReadingHistoryMigration.h"
 #include "util/ReadingHistorySource.h"
-#include "util/BookCacheUtils.h"
 #include "util/ScreenshotUtil.h"
 
 extern GfxRenderer renderer;
@@ -70,9 +69,12 @@ using freeink::content::RsaKeyPairDer;
 using freeink::content::WolfsslCrypto;
 
 namespace {
+// Razor-Crest network result: TLS reserve or request staging allocation failed.
+constexpr int NET_ERR_MEMORY = -9;
+
 bool tlsHeapAvailable() {
   const uint32_t minBlock = HalMemory::getPsramHeap().totalBytes > 0 ? HttpDownloader::MIN_TLS_MAX_ALLOC_PSRAM
-                                                                   : HttpDownloader::MIN_TLS_MAX_ALLOC;
+                                                                     : HttpDownloader::MIN_TLS_MAX_ALLOC;
   return ESP.getFreeHeap() >= HttpDownloader::MIN_TLS_FREE_HEAP && ESP.getMaxAllocHeap() >= minBlock;
 }
 
@@ -142,7 +144,8 @@ int writeShelfRow(char* out, uint32_t cap, std::string_view path, std::string_vi
   constexpr size_t SERIES_MAX = 100;
   if (series.size() > SERIES_MAX) series = series.substr(0, utf8SafeTruncateBuffer(series.data(), SERIES_MAX));
   char percent[5];
-  const auto percentBytes = static_cast<size_t>(snprintf(percent, sizeof(percent), "%d", progress >= 0 && progress <= 100 ? progress : -1));
+  const auto percentBytes =
+      static_cast<size_t>(snprintf(percent, sizeof(percent), "%d", progress >= 0 && progress <= 100 ? progress : -1));
   const size_t baseBytes = path.size() + title.size() + author.size() + 4 + percentBytes;
   if (baseBytes > DSN_SHELF_RECORD_MAX) return DSN_ERR_TOO_BIG;
   if (baseBytes == DSN_SHELF_RECORD_MAX) series = {};
@@ -346,8 +349,8 @@ int CrosspointServices::resolve(const char* path, uint32_t maxLen) {
 int CrosspointServices::screenshot(const char* path) {
   if (!path) return 1;
   if (int e = resolve(path)) return e;
-  if (!permissions_.allows(path, DessenPermissions::Access::Write) ||
-      permissions_.isSharedCredential(path)) return DSN_ERR_DENIED;
+  if (!permissions_.allows(path, DessenPermissions::Access::Write) || permissions_.isSharedCredential(path))
+    return DSN_ERR_DENIED;
   // Never truncate an existing file. Apps stage a new image before publishing.
   if (Storage.exists(path)) return DSN_ERR_IO;
   if (!ScreenshotUtil::saveFramebufferAsBmp(path, renderer)) return DSN_ERR_IO;
@@ -360,12 +363,11 @@ int CrosspointServices::fsRename(const char* source, const char* dest) {
   if (int e = resolve(dest)) return e;
   if (!permissions_.allows(source, DessenPermissions::Access::Read) ||
       !permissions_.allows(source, DessenPermissions::Access::Delete) ||
-      !permissions_.allows(dest, DessenPermissions::Access::Write) ||
-      permissions_.isSharedCredential(source) || permissions_.isSharedCredential(dest))
+      !permissions_.allows(dest, DessenPermissions::Access::Write) || permissions_.isSharedCredential(source) ||
+      permissions_.isSharedCredential(dest))
     return DSN_ERR_DENIED;
   HalFile file;
-  if (Storage.exists(dest) || !Storage.openFileForRead("DSN", source, file) || file.isDirectory())
-    return DSN_ERR_IO;
+  if (Storage.exists(dest) || !Storage.openFileForRead("DSN", source, file) || file.isDirectory()) return DSN_ERR_IO;
   file.close();
   if (!Storage.rename(source, dest)) return DSN_ERR_IO;
   sleepImageChanged(source);
@@ -657,7 +659,8 @@ bool CrosspointServices::serviceReadingStats() {
       const auto document = syncEngine::documentId(request.key);
       state = document.empty() ? Status::IoError : request.provider.begin(document, request.anchorDay, true);
     } else {
-      state = request.provider.begin(request.key, request.anchorDay, request.prefixBytes == UINT64_MAX, request.prefixBytes);
+      state = request.provider.begin(request.key, request.anchorDay, request.prefixBytes == UINT64_MAX,
+                                     request.prefixBytes);
     }
     request.lastProgressLog = millis();
     LOG_INF("RHIST", "start bytes=%llu cpu_mhz=%u free=%u max_block=%u",
@@ -801,7 +804,8 @@ static std::string cachedBookThumbnail(const std::string& path, uint32_t height)
   const std::string_view prefix(pattern.data() + slash + 1, marker - slash - 1);
   const std::string_view suffix(pattern.data() + marker + 8, pattern.size() - marker - 8);
   HalFile dir;
-  if (!Storage.exists(directory.c_str()) || !Storage.openFileForRead("DSN", directory, dir) || !dir.isDirectory()) return {};
+  if (!Storage.exists(directory.c_str()) || !Storage.openFileForRead("DSN", directory, dir) || !dir.isDirectory())
+    return {};
   std::string best;
   uint32_t bestDistance = UINT32_MAX;
   for (HalFile entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
@@ -1187,8 +1191,10 @@ int CrosspointServices::kosyncAccount(uint8_t* out, uint32_t cap) {
   if (!crypto_ || !deviceSecret(secret)) return DSN_ERR_UNAVAILABLE;
   // App-scoped opaque account identity, not an authentication credential.
   std::string identity(reinterpret_cast<const char*>(secret), sizeof(secret));
-  identity += appName_; identity.push_back('\0');
-  identity += base; identity.push_back('\0');
+  identity += appName_;
+  identity.push_back('\0');
+  identity += base;
+  identity.push_back('\0');
   identity += KOREADER_STORE.getUsername();
   uint8_t digest[32];
   crypto_->sha256(reinterpret_cast<const uint8_t*>(identity.data()), identity.size(), digest);
@@ -1214,7 +1220,7 @@ int CrosspointServices::netStart(const char* head, const uint8_t* body, uint32_t
     const int ready = kosyncAccount(kosyncScope_, sizeof(kosyncScope_));
     if (ready != 8) return ready;
   } else if (space == request.npos ||
-      !permissions_.allowsUrl(request.substr(space + 1, end == request.npos ? end : end - space - 1))) {
+             !permissions_.allowsUrl(request.substr(space + 1, end == request.npos ? end : end - space - 1))) {
     return DSN_ERR_UNAVAILABLE;
   }
   if (bn > 8192 || cap > 32768) return DSN_ERR_TOO_BIG;
@@ -1230,8 +1236,8 @@ int CrosspointServices::netStart(const char* head, const uint8_t* body, uint32_t
   return dessen::kPending;
 }
 
-int CrosspointServices::netBatchStart(const uint8_t* plan, uint32_t planLen, const uint8_t* body,
-                                      uint32_t bodyLen, uint8_t* responses, uint32_t responseCap) {
+int CrosspointServices::netBatchStart(const uint8_t* plan, uint32_t planLen, const uint8_t* body, uint32_t bodyLen,
+                                      uint8_t* responses, uint32_t responseCap) {
   if (!permissions_.allowsNetwork()) return DSN_ERR_DENIED;
   // Empty buffers probe support without starting Wi-Fi or performing I/O.
   if (!planLen && !bodyLen && !responseCap) return 1;
@@ -1494,14 +1500,23 @@ bool CrosspointServices::exportNetworkRequest(std::unique_ptr<uint8_t[]>& data, 
   const bool configuredSync = !batch && net && std::string_view(first).starts_with(dessenKosync::PREFIX);
   const uint32_t a = first.size(), b = configuredSync ? sizeof(kosyncScope_) : net ? bodySize_ : dest_.size();
   if (!a || a > 1024 || b > (net ? 8192u : 255u)) return false;
-  const uint32_t fields[] = {(batch ? 4u : configuredSync ? 3u : net ? 1u : 2u) | (interactiveWifi_ ? 0x100u : 0u), a, b,
-                             net ? outOffset_ : 0u, net ? outCap_ : 0u};
+  const uint32_t fields[] = {(batch            ? 4u
+                              : configuredSync ? 3u
+                              : net            ? 1u
+                                               : 2u) |
+                                 (interactiveWifi_ ? 0x100u : 0u),
+                             a, b, net ? outOffset_ : 0u, net ? outCap_ : 0u};
   size = sizeof(fields) + a + b;
   data = makeUniqueNoThrow<uint8_t[]>(size);
   if (!data) return false;
   memcpy(data.get(), fields, sizeof(fields));
   memcpy(data.get() + sizeof(fields), first.data(), a);
-  if (b) memcpy(data.get() + sizeof(fields) + a, configuredSync ? kosyncScope_ : net ? body_ : reinterpret_cast<const uint8_t*>(dest_.data()), b);
+  if (b)
+    memcpy(data.get() + sizeof(fields) + a,
+           configuredSync ? kosyncScope_
+           : net          ? body_
+                          : reinterpret_cast<const uint8_t*>(dest_.data()),
+           b);
   return true;
 }
 
@@ -1524,14 +1539,17 @@ bool CrosspointServices::importNetworkRequest(const uint8_t* data, uint32_t size
         memcpy(detachedBody_.get(), second, b);
       }
       if (netBatchStart(data + sizeof(fields), a, detachedBody_.get(), b, nullptr, cap) != dessen::kPending ||
-          outCap_ != cap) return false;
+          outCap_ != cap)
+        return false;
     } else if (kind == 3) {
       uint8_t scope[8];
       if (b != sizeof(scope) || !std::string_view(first).starts_with(dessenKosync::PREFIX) ||
-          (first == dessenKosync::ACCOUNT || first == dessenKosync::SERVER) || kosyncAccount(scope, sizeof(scope)) != 8 ||
-          memcmp(scope, second, sizeof(scope))) return false;
+          (first == dessenKosync::ACCOUNT || first == dessenKosync::SERVER) ||
+          kosyncAccount(scope, sizeof(scope)) != 8 || memcmp(scope, second, sizeof(scope)))
+        return false;
       if (netStart(first.c_str(), nullptr, 0, nullptr, cap) != dessen::kPending ||
-          memcmp(kosyncScope_, second, sizeof(scope))) return false;
+          memcmp(kosyncScope_, second, sizeof(scope)))
+        return false;
     } else {
       if (std::string_view(first).starts_with(dessenKosync::PREFIX)) return false;
       if (b) {
@@ -1629,8 +1647,7 @@ int CrosspointServices::executeNet(std::string_view request, const uint8_t* body
       return DSN_ERR_INVALID;
     }
     auto value = line.substr(colon + 1);
-    if (std::any_of(value.begin(), value.end(),
-                    [](unsigned char c) { return (c < 32 && c != '\t') || c == 127; })) {
+    if (std::any_of(value.begin(), value.end(), [](unsigned char c) { return (c < 32 && c != '\t') || c == 127; })) {
       return DSN_ERR_INVALID;
     }
     value.remove_prefix(std::min(value.find_first_not_of(" \t"), value.size()));
@@ -1660,13 +1677,17 @@ int CrosspointServices::executeNet(std::string_view request, const uint8_t* body
   std::string configuredUrl;
   if (configuredSync) {
     if (!permissions_.allowsKosyncRead() || !dessenKosync::requestAllowed(request, bodySize) ||
-        !KOREADER_STORE.hasCredentials()) { return DSN_ERR_DENIED; }
+        !KOREADER_STORE.hasCredentials()) {
+      return DSN_ERR_DENIED;
+    }
     uint8_t scope[8];
     if (kosyncAccount(scope, sizeof(scope)) != 8 || memcmp(scope, kosyncScope_, sizeof(scope))) {
       return DSN_ERR_DENIED;
     }
     const auto base = KOREADER_STORE.getBaseUrl();
-    if (!DessenPermissions::validKosyncBase(base)) { return DSN_ERR_UNAVAILABLE; }
+    if (!DessenPermissions::validKosyncBase(base)) {
+      return DSN_ERR_UNAVAILABLE;
+    }
     configuredUrl = base + std::string(request.substr(dessenKosync::PREFIX.size()));
     url = configuredUrl;
     const auto& user = KOREADER_STORE.getUsername();
@@ -1694,7 +1715,7 @@ int CrosspointServices::executeNet(std::string_view request, const uint8_t* body
   if (url.size() >= 6 && strncasecmp(url.data(), "https:", 6) == 0 && !tlsHeapAvailable()) {
     LOG_ERR("DSN", "HTTP TLS heap guard: free=%u max_block=%u", static_cast<unsigned>(ESP.getFreeHeap()),
             static_cast<unsigned>(ESP.getMaxAllocHeap()));
-    return DSN_ERR_IO;
+    return NET_ERR_MEMORY;
   }
 
   // DNS and sockets require an initialized, connected network stack.
@@ -1705,11 +1726,11 @@ int CrosspointServices::executeNet(std::string_view request, const uint8_t* body
           static_cast<unsigned>(ESP.getMaxAllocHeap()));
   BoundedOutput response(cap - 4);
   const auto onData = [&](const uint8_t* bytes, size_t len) { return response.append(bytes, len); };
-  const int status = configuredSync
-      ? KOReaderSyncClient::readResource(std::string(request.substr(dessenKosync::PREFIX.size())), onData,
-                                       [&] { return networkCancelled_.load(std::memory_order_relaxed); })
-      : HttpDownloader::request(method.c_str(), std::string(url), headers, body, bodySize, onData,
-                                &networkCancelled_);
+  const int status = configuredSync ? KOReaderSyncClient::readResource(
+                                          std::string(request.substr(dessenKosync::PREFIX.size())), onData,
+                                          [&] { return networkCancelled_.load(std::memory_order_relaxed); })
+                                    : HttpDownloader::request(method.c_str(), std::string(url), headers, body, bodySize,
+                                                              onData, &networkCancelled_);
   LOG_INF("DSN", "HTTP finished: status=%d output_error=%d bytes=%u", status, response.error,
           static_cast<unsigned>(response.size()));
   if (status == 0 || response.error) {
@@ -1745,7 +1766,6 @@ int CrosspointServices::executeNetBatch() {
   }
   const uint8_t* body = body_;
   uint8_t* out = out_;
-  std::unique_ptr<uint8_t[]> copiedBody;
 #ifndef BOARD_HAS_PSRAM
   if (networkDetached_) {
     // Preserve the proven single-request TLS heap behavior. Do not reserve
@@ -1757,28 +1777,32 @@ int CrosspointServices::executeNetBatch() {
     detachedResponseSize_ = 0;
     LOG_INF("DSN", "HTTP batch staged start: requests=%u cap=%u", static_cast<unsigned>(batch.count),
             static_cast<unsigned>(batch.responseCap));
-    const int result = dessen::netbatch::executeStaged(batch, [&](const auto& entry) {
-      LOG_INF("DSN", "HTTP batch request %u: retained=%u body=%u", ++requestIndex,
-              static_cast<unsigned>(used), static_cast<unsigned>(entry.bodySize));
-      const int code = executeNet(entry.head, entry.bodySize ? body + entry.bodyOffset : nullptr,
-                                  entry.bodySize, nullptr, entry.responseCap, true);
-      return dessen::netbatch::StagedResponse{code, detachedResponse_.get(), detachedResponseSize_};
-    }, [&](const auto& response) {
-      const uint32_t nextSize = used + 4 + response.size;
-      auto next = makeUniqueNoThrow<uint8_t[]>(nextSize);
-      if (!next) {
-        LOG_ERR("DSN", "HTTP batch response allocation failed: %u", static_cast<unsigned>(nextSize));
-        return false;
-      }
-      if (used) memcpy(next.get(), packed.get(), used);
-      dessen::netbatch::write32(next.get() + used, static_cast<uint32_t>(response.code));
-      if (response.size) memcpy(next.get() + used + 4, response.data, response.size);
-      packed = std::move(next);
-      used = nextSize;
-      detachedResponse_.reset();
-      detachedResponseSize_ = 0;
-      return true;
-    }, [&] { return networkCancelled_.load(std::memory_order_relaxed); });
+    const int result = dessen::netbatch::executeStaged(
+        batch,
+        [&](const auto& entry) {
+          LOG_INF("DSN", "HTTP batch request %u: retained=%u body=%u", ++requestIndex, static_cast<unsigned>(used),
+                  static_cast<unsigned>(entry.bodySize));
+          const int code = executeNet(entry.head, entry.bodySize ? body + entry.bodyOffset : nullptr, entry.bodySize,
+                                      nullptr, entry.responseCap, true);
+          return dessen::netbatch::StagedResponse{code, detachedResponse_.get(), detachedResponseSize_};
+        },
+        [&](const auto& response) {
+          const uint32_t nextSize = used + 4 + response.size;
+          auto next = makeUniqueNoThrow<uint8_t[]>(nextSize);
+          if (!next) {
+            LOG_ERR("DSN", "HTTP batch response allocation failed: %u", static_cast<unsigned>(nextSize));
+            return false;
+          }
+          if (used) memcpy(next.get(), packed.get(), used);
+          dessen::netbatch::write32(next.get() + used, static_cast<uint32_t>(response.code));
+          if (response.size) memcpy(next.get() + used + 4, response.data, response.size);
+          packed = std::move(next);
+          used = nextSize;
+          detachedResponse_.reset();
+          detachedResponseSize_ = 0;
+          return true;
+        },
+        [&] { return networkCancelled_.load(std::memory_order_relaxed); });
     detachedResponse_.reset();
     detachedResponseSize_ = 0;
     if (result >= 0) {
@@ -1789,18 +1813,33 @@ int CrosspointServices::executeNetBatch() {
     return result;
   }
 #endif
+  std::unique_ptr<uint8_t[]> copiedBody;
+  HalMemory::PsramBuffer copiedBodyPsram;
   if (bodySize_) {
-    // A guest may deliberately reuse its input body as its response buffer.
-    copiedBody = makeUniqueNoThrow<uint8_t[]>(bodySize_);
-    if (!copiedBody) return DSN_ERR_IO;
-    memcpy(copiedBody.get(), body_, bodySize_);
-    body = copiedBody.get();
+    // Preserve aliased guest inputs without consuming the internal TLS reserve on PSRAM boards.
+    uint8_t* staged = nullptr;
+    if (HalMemory::getPsramHeap().totalBytes > 0) {
+      copiedBodyPsram = HalMemory::allocatePsram(bodySize_);
+      staged = copiedBodyPsram.get();
+    } else {
+      copiedBody = makeUniqueNoThrow<uint8_t[]>(bodySize_);
+      staged = copiedBody.get();
+    }
+    if (!staged) {
+      LOG_ERR("DSN", "HTTP batch body allocation failed: %u bytes", static_cast<unsigned>(bodySize_));
+      return NET_ERR_MEMORY;
+    }
+    memcpy(staged, body_, bodySize_);
+    body = staged;
   }
   LOG_INF("DSN", "HTTP batch start: requests=%u", static_cast<unsigned>(batch.count));
-  const int result = dessen::netbatch::execute(batch, out, [&](const auto& entry, uint8_t* response) {
-    return executeNet(entry.head, entry.bodySize ? body + entry.bodyOffset : nullptr,
-                      entry.bodySize, response, entry.responseCap, false);
-  }, [&] { return networkCancelled_.load(std::memory_order_relaxed); });
+  const int result = dessen::netbatch::execute(
+      batch, out,
+      [&](const auto& entry, uint8_t* response) {
+        return executeNet(entry.head, entry.bodySize ? body + entry.bodyOffset : nullptr, entry.bodySize, response,
+                          entry.responseCap, false);
+      },
+      [&] { return networkCancelled_.load(std::memory_order_relaxed); });
   LOG_INF("DSN", "HTTP batch finished: result=%d", result);
   return result;
 }
@@ -1818,7 +1857,8 @@ bool CrosspointServices::serviceAsyncWork() {
 #ifndef BOARD_HAS_PSRAM
   // The guest has already released RAM. Reconnect only for an explicitly
   // authorized logical Wi-Fi session; preserve offline behavior otherwise.
-  if (networkDetached_ && (pending_ == Op::WifiStart || pending_ == Op::Net || pending_ == Op::NetBatch || pending_ == Op::Fetch)) {
+  if (networkDetached_ &&
+      (pending_ == Op::WifiStart || pending_ == Op::Net || pending_ == Op::NetBatch || pending_ == Op::Fetch)) {
     if (wifiPhase_ != WifiPhase::Idle || WiFi.status() != WL_CONNECTED) {
       if (wifiPhase_ == WifiPhase::Idle) {
         radioOwned_ = true;

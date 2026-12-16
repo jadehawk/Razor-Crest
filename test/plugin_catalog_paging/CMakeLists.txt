@@ -2,3 +2,7 @@ add_executable(PluginCatalogPagingTest PluginCatalogPagingTest.cpp)
 target_include_directories(PluginCatalogPagingTest PRIVATE ${REPO_ROOT}/src/activities/plugins)
 target_link_libraries(PluginCatalogPagingTest PRIVATE crosspoint_test_common GTest::gtest_main)
 gtest_discover_tests(PluginCatalogPagingTest)
+
+add_executable(CatalogRequestBudgetTest CatalogRequestBudgetTest.cpp)
+target_include_directories(CatalogRequestBudgetTest PRIVATE ${REPO_ROOT}/src/activities/plugins)
+add_test(NAME CatalogRequestBudgetTest COMMAND CatalogRequestBudgetTest)

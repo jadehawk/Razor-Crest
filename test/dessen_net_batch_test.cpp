@@ -1,10 +1,10 @@
-#include "../dessen/freeink/DessenNetBatch.h"
-
 #include <cassert>
 #include <cstring>
 #include <iostream>
 #include <string>
 #include <vector>
+
+#include "../dessen/freeink/DessenNetBatch.h"
 
 using namespace dessen::netbatch;
 
@@ -40,27 +40,64 @@ int main() {
     response[4] = 42;
     return 1;
   };
-  assert(execute(plan, out, send, [] {return false;}) == 18);
+  assert(execute(plan, out, send, [] { return false; }) == 18);
   assert(calls == 2 && read32(out) == 1 && read32(out + 9) == 1 && out[17] == 42);
   calls = 0;
-  assert(execute(plan, out, [&](const Entry&, uint8_t* response) {
-    ++calls; response[0] = 1; response[1] = 145; return 0;
-  }, [] {return false;}) == 12);
+  assert(execute(
+             plan, out,
+             [&](const Entry&, uint8_t* response) {
+               ++calls;
+               response[0] = 1;
+               response[1] = 145;
+               return 0;
+             },
+             [] { return false; }) == 12);
   assert(calls == 1 && read32(out + 8) == static_cast<uint32_t>(DSN_BATCH_SKIPPED));
   calls = 0;
-  assert(execute(plan, out, [&](const Entry&, uint8_t*) {++calls; return DSN_ERR_IO;}, [] {return false;}) == 8);
+  assert(execute(
+             plan, out,
+             [&](const Entry&, uint8_t*) {
+               ++calls;
+               return DSN_ERR_IO;
+             },
+             [] { return false; }) == 8);
   assert(calls == 1 && read32(out) == static_cast<uint32_t>(DSN_ERR_IO) &&
          read32(out + 4) == static_cast<uint32_t>(DSN_BATCH_SKIPPED));
+  // The firmware-specific TLS memory error must survive packing unchanged.
+  constexpr int netErrMemory = -9;
   calls = 0;
-  assert(execute(plan, out, send, [&] {return calls > 0;}) == 13);
+  assert(execute(
+             plan, out,
+             [&](const Entry&, uint8_t*) {
+               ++calls;
+               return netErrMemory;
+             },
+             [] { return false; }) == 8);
+  assert(calls == 1 && read32(out) == static_cast<uint32_t>(netErrMemory) &&
+         read32(out + 4) == static_cast<uint32_t>(DSN_BATCH_SKIPPED));
+  calls = 0;
+  assert(execute(plan, out, send, [&] { return calls > 0; }) == 13);
   assert(calls == 1 && read32(out + 9) == static_cast<uint32_t>(DSN_BATCH_SKIPPED));
   calls = 0;
-  assert(execute(plan, out, [&](const Entry&, uint8_t* response) {
-    ++calls; response[0] = 0; response[1] = 200; std::memset(response + 4, 7, 40); return 40;
-  }, [] {return false;}) == 52);
+  assert(execute(
+             plan, out,
+             [&](const Entry&, uint8_t* response) {
+               ++calls;
+               response[0] = 0;
+               response[1] = 200;
+               std::memset(response + 4, 7, 40);
+               return 40;
+             },
+             [] { return false; }) == 52);
   assert(calls == 1 && read32(out) == 40 && read32(out + 48) == static_cast<uint32_t>(DSN_BATCH_NO_SPACE));
   calls = 0;
-  assert(execute(plan, out, [&](const Entry&, uint8_t*) {++calls; return 999;}, [] {return false;}) == 8);
+  assert(execute(
+             plan, out,
+             [&](const Entry&, uint8_t*) {
+               ++calls;
+               return 999;
+             },
+             [] { return false; }) == 8);
   assert(calls == 1 && read32(out) == static_cast<uint32_t>(DSN_ERR_TOO_BIG));
   // The detached firmware path must not reserve any response memory before
   // the first transport, and must retain only the actual prior records.
@@ -72,46 +109,74 @@ int main() {
     return true;
   };
   calls = 0;
-  assert(executeStaged(plan, [&](const Entry& e) {
-    assert(packed.size() == (calls == 0 ? 0u : 9u));
-    const int code = send(e, response);
-    return StagedResponse{code, response, 5};
-  }, append, [] {return false;}) == 18);
-  assert(calls == 2 && packed.size() == 18 && read32(packed.data()) == 1 &&
-         read32(packed.data() + 9) == 1 && packed[17] == 42);
-  packed.clear(); calls = 0;
-  assert(executeStaged(plan, [&](const Entry&) {
-    ++calls; response[0] = 1; response[1] = 145;
-    return StagedResponse{0, response, 4};
-  }, append, [] {return false;}) == 12);
+  assert(executeStaged(
+             plan,
+             [&](const Entry& e) {
+               assert(packed.size() == (calls == 0 ? 0u : 9u));
+               const int code = send(e, response);
+               return StagedResponse{code, response, 5};
+             },
+             append, [] { return false; }) == 18);
+  assert(calls == 2 && packed.size() == 18 && read32(packed.data()) == 1 && read32(packed.data() + 9) == 1 &&
+         packed[17] == 42);
+  packed.clear();
+  calls = 0;
+  assert(executeStaged(
+             plan,
+             [&](const Entry&) {
+               ++calls;
+               response[0] = 1;
+               response[1] = 145;
+               return StagedResponse{0, response, 4};
+             },
+             append, [] { return false; }) == 12);
   assert(calls == 1 && read32(packed.data() + 8) == static_cast<uint32_t>(DSN_BATCH_SKIPPED));
-  packed.clear(); calls = 0;
-  assert(executeStaged(plan, [&](const Entry&) {
-    ++calls; return StagedResponse{DSN_ERR_IO, nullptr, 0};
-  }, append, [] {return false;}) == 8);
+  packed.clear();
+  calls = 0;
+  assert(executeStaged(
+             plan,
+             [&](const Entry&) {
+               ++calls;
+               return StagedResponse{DSN_ERR_IO, nullptr, 0};
+             },
+             append, [] { return false; }) == 8);
   assert(calls == 1 && read32(packed.data()) == static_cast<uint32_t>(DSN_ERR_IO) &&
          read32(packed.data() + 4) == static_cast<uint32_t>(DSN_BATCH_SKIPPED));
-  packed.clear(); calls = 0;
-  assert(executeStaged(plan, [&](const Entry& e) {
-    return StagedResponse{send(e, response), response, 5};
-  }, append, [&] {return calls > 0;}) == 13);
+  packed.clear();
+  calls = 0;
+  assert(executeStaged(
+             plan, [&](const Entry& e) { return StagedResponse{send(e, response), response, 5}; }, append,
+             [&] { return calls > 0; }) == 13);
   assert(calls == 1 && read32(packed.data() + 9) == static_cast<uint32_t>(DSN_BATCH_SKIPPED));
-  packed.clear(); calls = 0;
-  assert(executeStaged(plan, [&](const Entry&) {
-    ++calls; response[0] = 0; response[1] = 200; std::memset(response + 4, 7, 40);
-    return StagedResponse{40, response, 44};
-  }, append, [] {return false;}) == 52);
+  packed.clear();
+  calls = 0;
+  assert(executeStaged(
+             plan,
+             [&](const Entry&) {
+               ++calls;
+               response[0] = 0;
+               response[1] = 200;
+               std::memset(response + 4, 7, 40);
+               return StagedResponse{40, response, 44};
+             },
+             append, [] { return false; }) == 52);
   assert(calls == 1 && read32(packed.data()) == 40 &&
          read32(packed.data() + 48) == static_cast<uint32_t>(DSN_BATCH_NO_SPACE));
-  packed.clear(); calls = 0;
-  assert(executeStaged(plan, [&](const Entry&) {
-    ++calls; return StagedResponse{999, response, 4};
-  }, append, [] {return false;}) == 8);
+  packed.clear();
+  calls = 0;
+  assert(executeStaged(
+             plan,
+             [&](const Entry&) {
+               ++calls;
+               return StagedResponse{999, response, 4};
+             },
+             append, [] { return false; }) == 8);
   assert(calls == 1 && read32(packed.data()) == static_cast<uint32_t>(DSN_ERR_TOO_BIG));
-  packed.clear(); calls = 0;
-  assert(executeStaged(plan, [&](const Entry& e) {
-    return StagedResponse{send(e, response), response, 5};
-  }, [](const StagedResponse&) {return false;}, [] {return false;}) == DSN_ERR_IO);
+  packed.clear();
+  calls = 0;
+  assert(executeStaged(
+             plan, [&](const Entry& e) { return StagedResponse{send(e, response), response, 5}; },
+             [](const StagedResponse&) { return false; }, [] { return false; }) == DSN_ERR_IO);
   assert(calls == 1);  // allocation failure never replays a request or sends later writes
   assert(!plan.parse(raw.data(), raw.size() - 1, 8, 112));
   assert(!plan.parse(raw.data(), raw.size(), 7, 112));
