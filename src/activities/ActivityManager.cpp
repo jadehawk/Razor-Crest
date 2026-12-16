@@ -203,6 +203,17 @@ void ActivityManager::loop() {
     return;
   }
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Playback is serviced even when no player activity exists. Only media
+  // surfaces repaint on periodic position changes, never the reader page.
+  if (AudiobookSession::instance().tick() && currentActivity &&
+      (currentActivity->name == "Audiobook" ||
+       (currentActivity->name == "FrontlightPanel" &&
+        static_cast<FrontlightPanelActivity*>(currentActivity.get())->showsAudiobookControls()))) {
+    requestUpdate();
+  }
+#endif
+
   // Radio shutdown can defer a screen change after the outgoing activity has released its resources.
   if (currentActivity && pendingAction == PendingAction::None) {
     if (!currentActivity->isHomeActivity() && mappedInput.wasHomeGesture()) {
@@ -580,11 +591,24 @@ void ActivityManager::popActivity() {
   pendingAction = PendingAction::Pop;
 }
 
-bool ActivityManager::preventAutoSleep() const { return currentActivity && currentActivity->preventAutoSleep(); }
+bool ActivityManager::preventAutoSleep() const {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (AudiobookSession::instance().isPlaying()) return true;
+#endif
+  return currentActivity && currentActivity->preventAutoSleep();
+}
 
 bool ActivityManager::requiresExclusiveStorageLoop() const {
   return currentActivity && currentActivity->requiresExclusiveStorageLoop();
 }
+
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+bool ActivityManager::hasAudiobookActivity() const {
+  return (currentActivity && currentActivity->name == "Audiobook") ||
+         std::any_of(stackActivities.begin(),stackActivities.end(),
+                     [](const auto& activity){return activity->name=="Audiobook";});
+}
+#endif
 
 bool ActivityManager::isReaderActivity() const {
   return std::any_of(stackActivities.begin(), stackActivities.end(),
@@ -657,6 +681,9 @@ ScreenshotInfo ActivityManager::getScreenshotInfo() const {
 }
 
 void ActivityManager::prepareForSleep() {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  AudiobookSession::instance().release();
+#endif
   RenderLock lock;
   for (const auto& activity : stackActivities) activity->prepareForSleep();
   if (currentActivity) currentActivity->prepareForSleep();

@@ -3,10 +3,8 @@
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
 #include "activities/Activity.h"
 #include "components/UiAppHost.h"
-#include <HalMemory.h>
-#include <HalAudio.h>
-#include <atomic>
-#include <string>
+#include "AudiobookSession.h"
+#include "util/ButtonNavigator.h"
 
 class AudiobookActivity final : public Activity, private UiAppHost {
  public:
@@ -16,59 +14,56 @@ class AudiobookActivity final : public Activity, private UiAppHost {
   void loop() override;
   void render(RenderLock&&) override;
   void onExit() override;
-  void prepareForSleep() override;
-  bool preventAutoSleep() override { return audio.isPlaying(); }
+  bool preventAutoSleep() override { return session.isPlaying(); }
   int controlCenterVolume() const override { return volume.load(); }
   void setControlCenterVolume(uint8_t value) override;
-  void controlCenterTick() override;
   void controlCenterClosed() override;
   void pauseForAudioRouteChange() { pause(); }
   bool playbackHealthProbesEnabled() const { return playbackHealthProbes.load(); }
   void setPlaybackHealthProbes(bool enabled);
  private:
-  enum class State { Empty, Loading, Paused, Playing, Finished, Failed };
+  using State = AudiobookSession::State;
   enum Row { Library, AudioOutput, PlayPause, Back30, Forward30, PrevChapter, NextChapter,
              ChapterPicker, RowCount };
   static constexpr freeink::ui::ActionId ACTION_CONTROL=1, ACTION_SEEK=2;
-  HalAudio audio;
-  std::string path, title, author, narrator, outputName;
-  HalMemory::PsramBuffer coverPixels, coverGrayPixels;
-  uint16_t coverWidth=0, coverHeight=0;
-  bool restorePending=true;
-  std::atomic<State> state{State::Empty};
-  std::atomic<uint32_t> duration{0}, position{0};
-  std::atomic<unsigned> chapter{0}, chapters{0};
-  std::atomic<unsigned> indexing{0};
+  // Borrow session snapshots; destroying the screen never destroys playback.
+  AudiobookSession& session=AudiobookSession::instance();
+  const HalAudio& audio=session.audio;
+  const std::string& path=session.path;
+  const std::string& title=session.title;
+  const std::string& author=session.author;
+  const std::string& narrator=session.narrator;
+  std::string& outputName=session.outputName;
+  const HalMemory::PsramBuffer& coverPixels=session.coverPixels;
+  const HalMemory::PsramBuffer& coverGrayPixels=session.coverGrayPixels;
+  const uint16_t& coverWidth=session.coverWidth;
+  const uint16_t& coverHeight=session.coverHeight;
+  std::atomic<State>& state=session.state;
+  const std::atomic<uint32_t>& duration=session.duration;
+  const std::atomic<uint32_t>& position=session.position;
+  const std::atomic<unsigned>& chapter=session.chapter;
+  const std::atomic<unsigned>& chapters=session.chapters;
+  const std::atomic<unsigned>& indexing=session.indexing;
+  const std::atomic<uint8_t>& volume=session.volume;
+  const std::atomic<unsigned>& outputState=session.outputState;
+  const std::atomic<bool>& outputUnresponsive=session.outputUnresponsive;
+  std::atomic<bool>& playbackHealthProbes=session.playbackHealthProbes;
+  ButtonNavigator volumeButtons{200, 500};
   char loadingText[40]{};
-  std::atomic<uint8_t> volume{50};
-  // Render task sees a snapshot, never the UART control state.
-  std::atomic<unsigned> outputState{0};
-  std::atomic<bool> outputUnresponsive{false};
-  // Temporary session diagnostic; never persisted to SD.
-  std::atomic<bool> playbackHealthProbes{true};
-  uint32_t lastUpdate=0,lastSave=0;
-  uint32_t savedPosition=UINT32_MAX;
-  uint8_t savedVolume=255;
+  void adjustVolume(int delta);
   void buildScreen(UiScreen&);
   static void screenFn(UiScreen&,void*);
   void activateIndex(int);
   void chooseChapter();
   void restoreLastBook();
-  void rememberLastBook();
-  void loadBookMedia(CompressedAudio::Format);
   void browse();
   void chooseAudioOutput();
   void updateAudioOutput();
   void restoreAudioOutput();
   void connectStartupHeadphones(const std::string& address,const std::string& name);
-  void servicePlayback(bool redraw);
   void openBook(const std::string&);
-  void play();
   void pause();
   void seekTo(uint32_t);
   void updateChapter();
-  void loadProgress();
-  void saveProgress();
-  std::string progressPath() const;
 };
 #endif

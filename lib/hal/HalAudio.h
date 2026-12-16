@@ -7,7 +7,7 @@
 #include <CompressedAudio.h>
 #include <HalStorage.h>
 
-// Activity-owned playback: all control methods run on the application task.
+// Playback owner may outlive an activity; all control methods run on the application task.
 class HalAudio {
  public:
   ~HalAudio();

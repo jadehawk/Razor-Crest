@@ -117,6 +117,9 @@ class ActivityManager {
   bool preventAutoSleep() const;
   bool requiresExclusiveStorageLoop() const;
   bool isReaderActivity() const;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  bool hasAudiobookActivity() const;
+#endif
   // Bluetooth page turner (lib/BlePageTurner): the book in front, whether it has painted a page, and
   // a page or chapter turn from a remote. False when no book in front took the turn.
   bool isForegroundReader() const;

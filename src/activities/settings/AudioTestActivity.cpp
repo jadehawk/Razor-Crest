@@ -1,4 +1,5 @@
 #include "AudioTestActivity.h"
+#include "AudiobookSession.h"
 
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
 #include <cstdio>
@@ -9,6 +10,11 @@ namespace {
 constexpr char WAV_PATH[] = "/audio-test.wav";
 constexpr char MP3_PATH[] = "/audio-test.mp3";
 constexpr char MP4_PATH[] = "/audio-test.mp4";
+}
+
+void AudioTestActivity::onEnter() {
+  AudiobookSession::instance().release();
+  UiListActivity::onEnter();
 }
 
 void AudioTestActivity::buildScreen(UiScreen& screen) {

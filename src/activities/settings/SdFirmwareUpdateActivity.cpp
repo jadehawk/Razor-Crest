@@ -1,4 +1,5 @@
 #include "SdFirmwareUpdateActivity.h"
+#include "AudiobookSession.h"
 
 #include <Arduino.h>
 #include <BoardConfig.h>
@@ -17,6 +18,9 @@
 #include "network/FirmwareFlasher.h"
 
 void SdFirmwareUpdateActivity::onEnter() {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  AudiobookSession::instance().release();
+#endif
   Activity::onEnter();
   // Build-identity marker — confirms which firmware build owns the SD update flow.
   LOG_INF("FW", "SdFirmwareUpdateActivity build=%s %s recovery=%d", __DATE__, __TIME__, recoveryMode ? 1 : 0);

@@ -1,4 +1,5 @@
 #include "AudiobookActivity.h"
+#include "AudiobookCoverCache.h"
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
 #include <ArduinoJson.h>
 #include <AudiobookMetadata.h>
@@ -16,6 +17,7 @@
 #include "activities/home/FileBrowserActivity.h"
 #include "components/UITheme.h"
 #include "components/icons/listIcons.h"
+#include "components/icons/AudiobookTransportIcons.h"
 
 namespace fui=freeink::ui;
 namespace {
@@ -23,12 +25,17 @@ constexpr char PROGRESS_DIR[]="/.crosspoint/audiobooks";
 constexpr char AUDIO_PREFS[]="/.crosspoint/audiobooks/audio-settings.json";
 constexpr char BT_DEVICES[]="/.crosspoint/audiobooks/bluetooth-devices.json";
 constexpr char LAST_BOOK[]="/.crosspoint/audiobooks/last-book.json";
-// Compact row-major 1-bit transport glyphs; set bit is ink.
-constexpr uint8_t PLAY_ICON[]={0x00,0x00,0x00,0x00,0x00,0x00,0x02,0x00,0x00,0x03,0x00,0x00,0x03,0xc0,0x00,0x03,0xe0,0x00,0x03,0xf8,0x00,0x03,0xfc,0x00,0x03,0xfe,0x00,0x03,0xff,0x80,0x03,0xff,0xc0,0x03,0xff,0xf0,0x03,0xff,0xf0,0x03,0xff,0xc0,0x03,0xff,0x80,0x03,0xfe,0x00,0x03,0xfc,0x00,0x03,0xf8,0x00,0x03,0xe0,0x00,0x03,0xc0,0x00,0x03,0x00,0x00,0x02,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00};
-constexpr uint8_t PAUSE_ICON[]={0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x07,0xc3,0xe0,0x07,0xc3,0xe0,0x07,0xc3,0xe0,0x07,0xc3,0xe0,0x07,0xc3,0xe0,0x07,0xc3,0xe0,0x07,0xc3,0xe0,0x07,0xc3,0xe0,0x07,0xc3,0xe0,0x07,0xc3,0xe0,0x07,0xc3,0xe0,0x07,0xc3,0xe0,0x07,0xc3,0xe0,0x07,0xc3,0xe0,0x07,0xc3,0xe0,0x07,0xc3,0xe0,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00};
-constexpr uint8_t NEXT_ICON[]={0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x06,0x00,0x00,0x07,0x00,0x38,0x07,0x80,0x38,0x07,0xc0,0x38,0x07,0xf0,0x38,0x07,0xf8,0x38,0x07,0xfc,0x38,0x07,0xfe,0x38,0x07,0xff,0xb8,0x07,0xff,0xb8,0x07,0xfe,0x38,0x07,0xfc,0x38,0x07,0xf8,0x38,0x07,0xf0,0x38,0x07,0xc0,0x38,0x07,0x80,0x38,0x07,0x00,0x38,0x06,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00};
-constexpr uint8_t PREV_ICON[]={0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x60,0x1c,0x00,0xe0,0x1c,0x01,0xe0,0x1c,0x03,0xe0,0x1c,0x0f,0xe0,0x1c,0x1f,0xe0,0x1c,0x3f,0xe0,0x1c,0x7f,0xe0,0x1d,0xff,0xe0,0x1d,0xff,0xe0,0x1c,0x7f,0xe0,0x1c,0x3f,0xe0,0x1c,0x1f,0xe0,0x1c,0x0f,0xe0,0x1c,0x03,0xe0,0x1c,0x01,0xe0,0x1c,0x00,0xe0,0x00,0x00,0x60,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00};
 
+
+
+// replaceFile reserves .bak as the last complete generation. The HAL's
+// bounded read opens the exact path, so recover that generation if publication
+// was interrupted before the new main file appeared.
+bool readAudioJson(const std::string& path,std::string& data) {
+  if(Storage.exists(path.c_str()))return Storage.readFileToString("AUDIO",path,4096,data);
+  const auto backup=path+".bak";
+  return Storage.exists(backup.c_str())&&Storage.readFileToString("AUDIO",backup,4096,data);
+}
 
 bool writeAudioJson(const char* path, const JsonDocument& doc) {
   if(!Storage.ensureDirectoryExists(PROGRESS_DIR))return false;
@@ -56,17 +63,19 @@ enum class StartupOutput : unsigned { Speaker, Reconnect, Ask };
 struct AudioPreferences {
   StartupOutput startup=StartupOutput::Ask;
   bool known=false;
+  uint8_t volume=50;
   std::string address;
   std::string name;
 };
 AudioPreferences readAudioPreferences() {
   AudioPreferences prefs;
   std::string data;
-  if(!Storage.readFileToString("AUDIO",AUDIO_PREFS,4096,data))return prefs;
+  if(!readAudioJson(AUDIO_PREFS,data))return prefs;
   JsonDocument doc;
   if(deserializeJson(doc,data))return prefs;
   const auto mode=doc["startupOutput"]|2u;
   if(mode<=2)prefs.startup=static_cast<StartupOutput>(mode);
+  prefs.volume=static_cast<uint8_t>(std::min(100u,doc["volume"]|50u));
   prefs.known=doc["lastOutput"].is<const char*>();
   if(!strcmp(doc["lastOutput"]|"","bluetooth")){
     const char* address=doc["lastAddress"]|"";
@@ -81,6 +90,7 @@ AudioPreferences readAudioPreferences() {
 bool writeAudioPreferences(const AudioPreferences& prefs) {
   JsonDocument doc;
   doc["startupOutput"]=static_cast<unsigned>(prefs.startup);
+  doc["volume"]=prefs.volume;
   if(prefs.known){
     doc["lastOutput"]=prefs.address.empty()?"speaker":"bluetooth";
     if(!prefs.address.empty()){doc["lastAddress"]=prefs.address;doc["lastName"]=prefs.name;}
@@ -99,15 +109,13 @@ void rememberAudioOutput(const char* address=nullptr,const char* name=nullptr) {
 }
 bool findSavedHeadphone(AudioPreferences& prefs) {
   std::string data;
-  if(!Storage.readFileToString("AUDIO",BT_DEVICES,4096,data))return false;
+  if(!readAudioJson(BT_DEVICES,data))return false;
   JsonDocument doc;
   if(deserializeJson(doc,data))return false;
   for(JsonObjectConst entry:doc["devices"].as<JsonArrayConst>()){
     const char* address=entry["address"]|"";
     if(!bt::validHeadphoneAddress(address))continue;
-    // Migrate old builds with no route preference: offer the most recently
-    // saved device, but never reconnect it automatically without consent.
-    if(prefs.known&&prefs.address!=address)continue;
+    if(prefs.address!=address)continue;
     prefs.address=address;
     const char* name=entry["name"]|"";
     prefs.name=std::string(*name?name:address).substr(0,63);
@@ -138,7 +146,6 @@ class HeadphoneActivity final : public UiListActivity {
     std::snprintf(versionText,sizeof(versionText),"%s",bt::headphoneFirmwareVersion());
   }
   void loop() override {
-    player.controlCenterTick();
     const auto current=output();
     const bool ready=bt::headphoneReady();
     const unsigned remaining=bt::audioRecoveryCooldownSeconds();
@@ -151,7 +158,6 @@ class HeadphoneActivity final : public UiListActivity {
   bool preventAutoSleep() override { return player.preventAutoSleep(); }
   int controlCenterVolume() const override { return player.controlCenterVolume(); }
   void setControlCenterVolume(uint8_t value) override { player.setControlCenterVolume(value); }
-  void controlCenterTick() override { player.controlCenterTick(); }
   void controlCenterClosed() override { player.controlCenterClosed(); }
  private:
   AudiobookActivity& player;
@@ -208,7 +214,7 @@ class HeadphoneActivity final : public UiListActivity {
   }
   void loadRecent() {
     std::string data;
-    if(!Storage.readFileToString("AUDIO",BT_DEVICES,4096,data))return;
+    if(!readAudioJson(BT_DEVICES,data))return;
     JsonDocument doc;
     if(deserializeJson(doc,data))return;
     for(JsonObjectConst entry:doc["devices"].as<JsonArrayConst>()){
@@ -533,14 +539,15 @@ class HeadphoneActivity final : public UiListActivity {
 
 void AudiobookActivity::onEnter() {
   Activity::onEnter();
+  session.begin();
   resetUi();
   app.setScreen(&AudiobookActivity::screenFn,this);
-  requestUpdate();
+  if(!session.restorePending)requestUpdate();
 }
 
 void AudiobookActivity::restoreLastBook() {
   std::string data;
-  if(!Storage.readFileToString("AUDIO",LAST_BOOK,4096,data))return;
+  if(!readAudioJson(LAST_BOOK,data))return;
   JsonDocument doc;
   if(deserializeJson(doc,data))return;
   std::string selected=doc["path"]|"";
@@ -557,11 +564,9 @@ void AudiobookActivity::restoreLastBook() {
 void AudiobookActivity::restoreAudioOutput() {
   auto prefs=readAudioPreferences();
   if(prefs.startup==StartupOutput::Speaker)return;
-  if(prefs.known&&prefs.address.empty())return;
+  if(!prefs.known||prefs.address.empty())return;
   if(!findSavedHeadphone(prefs))return;
-  // Legacy saved-device lists are not proof of last output. Ask once rather
-  // than automatically routing sound to a historical peer.
-  if(prefs.known&&prefs.startup==StartupOutput::Reconnect){
+  if(prefs.startup==StartupOutput::Reconnect){
     connectStartupHeadphones(prefs.address,prefs.name);return;
   }
   auto prompt=makeUniqueNoThrow<ConfirmationActivity>(renderer,mappedInput,"Reconnect headphones?",
@@ -569,7 +574,8 @@ void AudiobookActivity::restoreAudioOutput() {
   if(!prompt)return;
   startActivityForResult(std::move(prompt),[this,prefs](const ActivityResult& result){
     if(result.isCancelled){
-      bt::selectLocalSpeaker(false);updateAudioOutput();return;
+      if(bt::selectLocalSpeaker(false))rememberAudioOutput();
+      updateAudioOutput();return;
     }
     connectStartupHeadphones(prefs.address,prefs.name);
   });
@@ -588,16 +594,53 @@ void AudiobookActivity::connectStartupHeadphones(const std::string& address,cons
   requestUpdate();
 }
 
-void AudiobookActivity::rememberLastBook() {
+void AudiobookSession::rememberLastBook() {
   JsonDocument doc;doc["path"]=path;
   if(!writeAudioJson(LAST_BOOK,doc))LOG_ERR("AUDIO","Last audiobook save failed");
 }
 
-void AudiobookActivity::loadBookMedia(CompressedAudio::Format format) {
+void AudiobookSession::loadBookMedia(CompressedAudio::Format format) {
   HalFile src;
   if(!Storage.openFileForRead("AUDIO",path,src))return;
+  const auto dir=bookDirectory();
+  const auto cache=dir+"/cover.gray4";
+  const auto meta=dir+"/metadata.json";
+  const auto size=src.fileSize64(); const auto mtime=src.modificationTime();
+  std::string cached;
+  if(readAudioJson(meta,cached)){
+    JsonDocument doc;
+    if(!deserializeJson(doc,cached)&&doc["version"].as<int>()==2&&path==(doc["path"]|"")&&
+       doc["size"].is<uint64_t>()&&size==doc["size"].as<uint64_t>()&&
+       doc["mtime"].is<uint32_t>()&&mtime==doc["mtime"].as<uint32_t>()&&
+       doc["title"].is<const char*>()&&doc["author"].is<const char*>()&&doc["narrator"].is<const char*>()&&
+       doc["width"].is<unsigned>()&&doc["height"].is<unsigned>()&&doc["noCover"].is<bool>()){
+      const unsigned w=doc["width"]|0u,h=doc["height"]|0u;
+      HalMemory::PsramBuffer b,g;
+      const bool noCover=doc["noCover"].as<bool>();
+      bool valid=noCover&&!w&&!h;
+      if(!noCover&&audiobookcache::validDimensions(w,h)&&doc["checksum"].is<uint32_t>()){
+        const size_t bw=audiobookcache::monoStride(w)*h,gray=audiobookcache::grayStride(w)*h;
+        b=HalMemory::allocatePsram(bw);g=HalMemory::allocatePsram(gray);
+        HalFile f;
+        const auto coverFile=Storage.exists(cache.c_str())?cache:cache+".bak";
+        valid=b&&g&&Storage.openFileForRead("AUDIO",coverFile,f)&&f.fileSize64()==gray&&
+          f.read(g.get(),gray)==static_cast<int>(gray)&&
+          audiobookcache::checksum(g.get(),gray)==doc["checksum"].as<uint32_t>();
+        if(valid)audiobookcache::toMono(g.get(),b.get(),w,h);
+      }
+      if(valid){
+        RenderLock lock;
+        title=doc["title"]|title.c_str();author=doc["author"]|"";narrator=doc["narrator"]|"";
+        coverPixels=std::move(b);coverGrayPixels=std::move(g);coverWidth=w;coverHeight=h;
+        LOG_INF("AUDIO","Media cache hit");return;
+      }
+    }
+  }
+  bool metadataReadOk=true;
   auto metadata=AudiobookMetadata::read(format,src.fileSize64(),[&](uint64_t at,uint8_t* dst,size_t n){
-    return src.seek64(at)?src.read(dst,n):-1;
+    const int got=src.seek64(at)?src.read(dst,n):-1;
+    if(got<=0||static_cast<size_t>(got)>n)metadataReadOk=false;
+    return got;
   });
   LOG_INF("AUDIO","Embedded cover: bytes=%u format=%u",static_cast<unsigned>(metadata.coverBytes),static_cast<unsigned>(metadata.cover));
   HalMemory::PsramBuffer pixels, grayPixels;
@@ -641,7 +684,7 @@ void AudiobookActivity::loadBookMedia(CompressedAudio::Format format) {
           const size_t stride=(width+7)/8;
           pixels=HalMemory::allocatePsram(stride*height);
           const size_t grayStride=(width+1)/2;
-          if(bmp.getBpp()>=8) grayPixels=HalMemory::allocatePsram(grayStride*height);
+          grayPixels=HalMemory::allocatePsram(grayStride*height);
           if(grayPixels) memset(grayPixels.get(),0,grayStride*height);
           auto row=HalMemory::allocatePsram(width+bmp.getRowBytes());
           if(pixels&&row){
@@ -650,7 +693,7 @@ void AudiobookActivity::loadBookMedia(CompressedAudio::Format format) {
               if(bmp.readRowGray(y,row.get(),row.get()+width)!=BmpReaderError::Ok){pixels.reset();break;}
               for(int x=0;x<width;++x){
                 if(row[x]<128)pixels[y*stride+x/8]|=0x80>>(x&7);
-                if(grayPixels) grayPixels[y*grayStride+x/2]|=((255-row[x]+8)/17)<<((x&1)?0:4);
+                if(grayPixels) audiobookcache::pack(grayPixels.get()+y*grayStride,x,audiobookcache::ink(row[x]));
               }
             }
           }else pixels.reset();
@@ -659,9 +702,31 @@ void AudiobookActivity::loadBookMedia(CompressedAudio::Format format) {
     }
     Storage.remove(imagePath);Storage.remove(bmpPath);
   }
+  // Publish pixels first, then their manifest. The checksum rejects a mixed
+  // generation if power is lost between the two safe replacements.
+  if(metadataReadOk&&Storage.ensureDirectoryExists(dir.c_str())){
+    JsonDocument doc;doc["version"]=2;doc["path"]=path;doc["size"]=size;doc["mtime"]=mtime;
+    doc["title"]=metadata.title.empty()?title:metadata.title;
+    doc["author"]=metadata.author;doc["narrator"]=metadata.narrator;
+    bool publish=false;
+    if(pixels&&grayPixels){
+      const auto tmp=cache+".tmp";HalFile f;
+      const size_t n=audiobookcache::grayStride(width)*height;
+      if(Storage.openFileForWrite("AUDIO",tmp,f)){
+        const bool written=f.write(grayPixels.get(),n)==n;f.flush();const bool closed=f.close();
+        publish=written&&closed&&Storage.replaceFile(tmp.c_str(),cache.c_str());
+        if(!publish)Storage.remove(tmp.c_str());
+      }
+      doc["width"]=width;doc["height"]=height;doc["noCover"]=false;
+      doc["checksum"]=audiobookcache::checksum(grayPixels.get(),n);
+    }else if(!metadata.coverBytes){
+      doc["width"]=0;doc["height"]=0;doc["noCover"]=true;publish=true;
+    }
+    if(publish&&writeAudioJson(meta.c_str(),doc))LOG_INF("AUDIO","Media cache saved");
+  }
   if(src)src.close();
   {
-    RenderLock lock(*this);
+    RenderLock lock;
     if(!metadata.title.empty())title=std::move(metadata.title);
     author=std::move(metadata.author);narrator=std::move(metadata.narrator);
     coverGrayPixels=pixels?std::move(grayPixels):HalMemory::PsramBuffer{};
@@ -763,11 +828,11 @@ void AudiobookActivity::buildScreen(UiScreen& screen) {
     centered(r,speedLabels[i],style);
   }
   const auto transport=screen.takeBottom(static_cast<int16_t>(rowH+14),gap+6);
-  control(slot(transport,0,5),nullptr,PrevChapter,ready&&nch&&pos>0,false,PREV_ICON,true);
+  control(slot(transport,0,5),nullptr,PrevChapter,ready&&nch&&pos>0,false,audiobook_icons::PREV_ICON,true);
   control(slot(transport,1,5),"-30s",Back30,ready&&pos>0,false,nullptr,true);
-  control(slot(transport,2,5),nullptr,PlayPause,ready&&out!=1,true,st==State::Playing?PAUSE_ICON:PLAY_ICON);
+  control(slot(transport,2,5),nullptr,PlayPause,ready&&out!=1,true,st==State::Playing?audiobook_icons::PAUSE_ICON:audiobook_icons::PLAY_ICON);
   control(slot(transport,3,5),"+30s",Forward30,ready&&pos<end,false,nullptr,true);
-  control(slot(transport,4,5),nullptr,NextChapter,ready&&ch<nch,false,NEXT_ICON,true);
+  control(slot(transport,4,5),nullptr,NextChapter,ready&&ch<nch,false,audiobook_icons::NEXT_ICON,true);
   // Time labels and book-wide scrubber (release commits a seek).
   auto timing=screen.takeBottom(rowH,gap);
   char elapsed[24],remaining[24],total[20];formatTime(elapsed,sizeof(elapsed),pos);formatTime(total,sizeof(total),end-pos);
@@ -822,85 +887,53 @@ void AudiobookActivity::buildScreen(UiScreen& screen) {
 }
 
 
-std::string AudiobookActivity::progressPath() const {
+std::string AudiobookSession::bookDirectory() const {
   uint64_t hash=14695981039346656037ULL;
   for(unsigned char c:path){hash^=c;hash*=1099511628211ULL;}
-  char key[32];std::snprintf(key,sizeof(key),"/%016llx.json",static_cast<unsigned long long>(hash));
+  char key[32];std::snprintf(key,sizeof(key),"/books/%016llx",static_cast<unsigned long long>(hash));
   return std::string(PROGRESS_DIR)+key;
 }
 
-void AudiobookActivity::loadProgress() {
-  savedPosition=UINT32_MAX;savedVolume=255;
+std::string AudiobookSession::progressPath() const { return bookDirectory()+"/progress.json"; }
+
+void AudiobookSession::loadProgress() {
+  savedPosition=UINT32_MAX;
   position=0;
   std::string json;
-  if(!Storage.readFileToString("AUDIO",progressPath(),4096,json))return;
+  if(!readAudioJson(progressPath(),json))return;
   JsonDocument doc;
   if(deserializeJson(doc,json))return;
   const char* oldPath=doc["path"]|"";
-  if(path!=oldPath||doc["size"].as<uint64_t>()!=audio.bookSize()||
-      doc["mtime"].as<uint32_t>()!=audio.bookMtime())return;
+  if(path!=oldPath||!doc["size"].is<uint64_t>()||doc["size"].as<uint64_t>()!=audio.bookSize()||
+      !doc["mtime"].is<uint32_t>()||doc["mtime"].as<uint32_t>()!=audio.bookMtime()||
+      !doc["positionMs"].is<uint32_t>())return;
   position=std::min(doc["positionMs"].as<uint32_t>(),duration.load());
-  volume=std::min<uint8_t>(100,doc["volume"]|uint8_t(50));
-  savedPosition=position.load();savedVolume=volume.load();
+  savedPosition=position.load();
 }
 
-void AudiobookActivity::saveProgress() {
+void AudiobookSession::saveProgress() {
   if(path.empty()||!duration.load()||!audio.bookSize()||state==State::Loading)return;
-  const auto pos=position.load();const auto vol=volume.load();
-  if(savedPosition==pos&&savedVolume==vol)return;
-  if(!Storage.ensureDirectoryExists(PROGRESS_DIR))return;
+  const auto pos=position.load();
+  if(savedPosition==pos)return;
+  if(!Storage.ensureDirectoryExists(bookDirectory().c_str()))return;
   JsonDocument doc;
   doc["path"]=path;doc["size"]=audio.bookSize();doc["mtime"]=audio.bookMtime();
-  doc["positionMs"]=pos;doc["volume"]=vol;
-  std::string data;
-  if(!serializeJson(doc,data)||data.size()>4096)return;
-  const auto dest=progressPath(),tmp=dest+".tmp";
-  HalFile file;
-  if(!Storage.openFileForWrite("AUDIO",tmp,file))return;
-  const bool written=file.write(data.data(),data.size())==data.size();
-  file.flush();
-  const bool closed=file.close();
-  if(!written||!closed||!Storage.replaceFile(tmp.c_str(),dest.c_str())){
-    Storage.remove(tmp.c_str());LOG_ERR("AUDIO","Audiobook progress save failed");return;
+  doc["positionMs"]=pos;
+  if(!writeAudioJson(progressPath().c_str(),doc)){
+    LOG_ERR("AUDIO","Audiobook progress save failed");return;
   }
-  savedPosition=pos;savedVolume=vol;
-}
-
-void AudiobookActivity::updateChapter() {
-  unsigned current=0;
-  for(size_t i=0;i<audio.chapterCount();++i){
-    if(audio.chapterMs(i)>position.load())break;
-    current=static_cast<unsigned>(i+1);
-  }
-  chapter=current;
-}
-
-void AudiobookActivity::updateAudioOutput() {
-  bt::pollHeadphones();
-  const bool unresponsive=bt::headphoneUnresponsive();
-  const unsigned next=!bt::headphoneSelected()?0:bt::headphoneConnected()?2:1;
-  if(next!=outputState.load()||unresponsive!=outputUnresponsive.load()){
-    outputUnresponsive=unresponsive;
-    outputState=next;
-    if(next==1&&state==State::Playing)pause();
-    requestUpdate();
-  }
+  savedPosition=pos;
 }
 
 namespace {
-// Only the audiobook picker needs to service an active media session.
+// Pickers borrow the player controls; the session is serviced globally.
 class AudioLibraryPicker final : public FileBrowserActivity {
  public:
   AudioLibraryPicker(GfxRenderer& renderer,MappedInputManager& input,AudiobookActivity& player)
       :FileBrowserActivity(renderer,input,"/",Mode::PickAudio),player(player){}
-  void loop() override {
-    player.controlCenterTick();
-    FileBrowserActivity::loop();
-  }
   bool preventAutoSleep() override { return player.preventAutoSleep(); }
   int controlCenterVolume() const override { return player.controlCenterVolume(); }
   void setControlCenterVolume(uint8_t value) override { player.setControlCenterVolume(value); }
-  void controlCenterTick() override { player.controlCenterTick(); }
   void controlCenterClosed() override { player.controlCenterClosed(); }
  private:
   AudiobookActivity& player;
@@ -911,16 +944,9 @@ class AudioChapterPicker final : public UiListActivity {
   AudioChapterPicker(GfxRenderer& renderer,MappedInputManager& input,AudiobookActivity& player,
                      const HalAudio& audio,unsigned current)
       :UiListActivity("AudioChapters",renderer,input),player(player),audio(audio),page(current?(current-1)/PageSize:0){}
-  // This list is part of the player session. The activity stack keeps the
-  // parent alive; service its control task even when its screen is hidden.
-  void loop() override {
-    player.controlCenterTick();
-    UiListActivity::loop();
-  }
   bool preventAutoSleep() override { return player.preventAutoSleep(); }
   int controlCenterVolume() const override { return player.controlCenterVolume(); }
   void setControlCenterVolume(uint8_t value) override { player.setControlCenterVolume(value); }
-  void controlCenterTick() override { player.controlCenterTick(); }
   void controlCenterClosed() override { player.controlCenterClosed(); }
  private:
   static constexpr unsigned PageSize=12;
@@ -930,7 +956,10 @@ class AudioChapterPicker final : public UiListActivity {
   fui::ListItem items[PageSize+2]{};
   char labels[PageSize][24]{},times[PageSize][24]{};
   const char* headerTitle() const override{return "Audiobook chapters";}
-  unsigned visible() const{return std::min<unsigned>(PageSize,static_cast<unsigned>(audio.chapterCount())-page*PageSize);}
+  unsigned visible() const{
+    const auto count=static_cast<unsigned>(audio.chapterCount()),first=page*PageSize;
+    return first<count?std::min<unsigned>(PageSize,count-first):0;
+  }
   int listCount() const override{return static_cast<int>(visible())+2;}
   void buildScreen(UiScreen& screen) override{
     const auto& m=UITheme::getInstance().getMetrics();
@@ -968,14 +997,14 @@ class AudioChapterPicker final : public UiListActivity {
 
 void AudiobookActivity::chooseChapter(){
   if(!audio.chapterCount()||state==State::Loading)return;
-  servicePlayback(false);
+  session.tick();
   updateChapter();
   auto picker=makeUniqueNoThrow<AudioChapterPicker>(renderer,mappedInput,*this,audio,chapter.load());
   if(!picker)return;
   startActivityForResult(std::move(picker),[this](const ActivityResult& result){
     // The stream may have advanced or failed while the list was open.
     // Dismissing the list never restarts a session or clears a failure.
-    servicePlayback(false);
+    session.tick();
     updateChapter();
     if(!result.isCancelled)if(const auto* chosen=std::get_if<IntervalResult>(&result.data)){
       const unsigned current=chapter.load();
@@ -985,7 +1014,7 @@ void AudiobookActivity::chooseChapter(){
 }
 
 void AudiobookActivity::chooseAudioOutput() {
-  servicePlayback(false);
+  session.tick();
   auto picker=makeUniqueNoThrow<HeadphoneActivity>(renderer,mappedInput,*this);
   if(!picker)return;
   startActivityForResult(std::move(picker),[this](const ActivityResult& result){
@@ -994,16 +1023,16 @@ void AudiobookActivity::chooseAudioOutput() {
       if(auto* name=std::get_if<KeyboardResult>(&result.data))outputName=name->text;
       else if(!bt::headphoneSelected())outputName.clear();
     }
-    servicePlayback(false);
+    session.tick();
   });
 }
 
 void AudiobookActivity::browse() {
-  servicePlayback(false);
+  session.tick();
   auto picker=makeUniqueNoThrow<AudioLibraryPicker>(renderer,mappedInput,*this);
   if(!picker)return;
   startActivityForResult(std::move(picker),[this](const ActivityResult& result){
-    servicePlayback(false);
+    session.tick();
     if(result.isCancelled)return;
     if(auto* selected=std::get_if<FilePathResult>(&result.data)){
       if(selected->path!=path||!duration.load())openBook(selected->path);
@@ -1011,71 +1040,35 @@ void AudiobookActivity::browse() {
   });
 }
 
+void AudiobookSession::begin() {
+  if(engaged)return;
+  engaged=true;
+  volume=readAudioPreferences().volume;
+  savedVolume=volume.load();
+}
+
+void AudiobookSession::persistVolume() {
+  if(savedVolume==volume.load())return;
+  auto prefs=readAudioPreferences();prefs.volume=volume.load();
+  if(writeAudioPreferences(prefs))savedVolume=volume.load();
+}
+
+void AudiobookSession::rememberOutput() {
+  if(bt::headphoneConnected()){
+    LOG_INF("AUDIO","Bluetooth playback health probes: %s",playbackHealthProbes.load()?"ON":"OFF (diagnostic)");
+    rememberAudioOutput(bt::audioBus().headphonePeerAddress,outputName.c_str());
+  }else if(!bt::headphoneSelected())rememberAudioOutput();
+}
+
 void AudiobookActivity::openBook(const std::string& selected) {
-  pause();
-  audio.stop();
-  {
-    RenderLock lock(*this);
-    path=selected;
-    title=path.substr(path.find_last_of('/')+1);
-    const auto dot=title.find_last_of('.');if(dot!=std::string::npos)title.resize(dot);
-    author.clear();narrator.clear();coverPixels.reset();coverGrayPixels.reset();coverWidth=coverHeight=0;
-    duration=position=0;chapter=chapters=0;indexing=0;
-    state=State::Loading;
-  }
-  requestUpdateAndWait();
-  const auto format=FsHelpers::checkFileExtension(std::string_view(path),".mp3")?CompressedAudio::Format::Mp3:CompressedAudio::Format::Mp4;
-  uint32_t lastIndexDraw=millis();
-  if(!audio.openBook(path.c_str(),format,[this,&lastIndexDraw](unsigned pct){
-        indexing=pct;
-        if(millis()-lastIndexDraw>=1000){lastIndexDraw=millis();requestUpdate(true);}
-      })||!audio.bookDurationMs()){
-    state=State::Failed;requestUpdate();return;
-  }
-  loadBookMedia(format);
-  duration=audio.bookDurationMs();chapters=audio.chapterCount();
-  loadProgress();updateChapter();rememberLastBook();
-  state=position.load()>=duration.load()?State::Finished:State::Paused;
-  lastSave=lastUpdate=millis();
-  requestUpdate();
+  session.openBook(selected,[this](bool wait){if(wait)requestUpdateAndWait();else requestUpdate(true);});
 }
-
-void AudiobookActivity::play() {
-  updateAudioOutput();
-  if(!duration.load()||state==State::Loading||outputState.load()==1)return;
-  if(position.load()>=duration.load())position=0;
-  state=State::Loading;requestUpdateAndWait();
-  if(audio.resumeBook(position.load(),volume.load())){
-    state=State::Playing;lastSave=lastUpdate=millis();
-    if(bt::headphoneConnected()){
-      LOG_INF("AUDIO","Bluetooth playback health probes: %s",playbackHealthProbesEnabled()?"ON":"OFF (diagnostic)");
-      rememberAudioOutput(bt::audioBus().headphonePeerAddress,outputName.c_str());
-    }
-    else if(!bt::headphoneSelected())rememberAudioOutput();
-  }else state=State::Failed;
-  updateChapter();saveProgress();requestUpdate();
-}
-
-void AudiobookActivity::pause() {
-  if(state==State::Playing){
-    const bool finished=!audio.isPlaying()&&audio.playbackSucceeded();
-    position=audio.pauseBook();
-    if(finished){position=duration.load();state=State::Finished;}
-    else state=State::Paused;
-    updateChapter();
-  }
-  saveProgress();
-}
-
+void AudiobookActivity::pause() { session.pause(); }
 void AudiobookActivity::seekTo(uint32_t ms) {
-  if(!duration.load())return;
-  const bool resume=state==State::Playing;
-  pause();
-  position=std::min(ms,duration.load());
-  state=position.load()>=duration.load()?State::Finished:State::Paused;
-  updateChapter();saveProgress();
-  if(resume&&state!=State::Finished)play();
+  session.seekTo(ms,[this](bool wait){if(wait)requestUpdateAndWait();else requestUpdate(true);});
 }
+void AudiobookActivity::updateChapter() { session.updateChapter(); }
+void AudiobookActivity::updateAudioOutput() { if(session.updateAudioOutput())requestUpdate(); }
 
 void AudiobookActivity::activateIndex(int i) {
   if(i<0||i>=RowCount||state==State::Loading)return;
@@ -1084,66 +1077,41 @@ void AudiobookActivity::activateIndex(int i) {
   if(i==Library){browse();return;}
   if(i==AudioOutput){chooseAudioOutput();return;}
   if(duration.load()){
-    if(state==State::Playing)position=audio.bookPositionMs();
+    if(session.isPlaying())session.position=audio.bookPositionMs();
     const auto pos=position.load();
+    const auto redraw=[this](bool wait){if(wait)requestUpdateAndWait();else requestUpdate(true);};
     switch(i){
-      case PlayPause: if(state==State::Playing)pause();else play();break;
+      case PlayPause: session.togglePlayback(redraw);break;
       case Back30: seekTo(pos>30000?pos-30000:0);break;
       case Forward30: seekTo(static_cast<uint32_t>(std::min<uint64_t>(duration.load(),uint64_t(pos)+30000)));break;
-      case PrevChapter: {
-        updateChapter();unsigned ch=chapter.load();
-        if(ch){uint32_t start=audio.chapterMs(ch-1);
-          if(ch>1&&pos-start<3000)start=audio.chapterMs(ch-2);
-          seekTo(start);
-        }break;
-      }
-      case NextChapter: {
-        updateChapter();unsigned ch=chapter.load();
-        if(ch<audio.chapterCount())seekTo(audio.chapterMs(ch));
-        break;
-      }
+      case PrevChapter: session.previousChapter(redraw);break;
+      case NextChapter: session.nextChapter(redraw);break;
       default: break;
     }
   }
   requestUpdate();
 }
 
-void AudiobookActivity::setControlCenterVolume(uint8_t value) {
-  volume=std::min<uint8_t>(100,value);
-  audio.setVolume(volume.load());
+void AudiobookActivity::adjustVolume(int delta) {
+  const int current = volume.load();
+  const auto next = static_cast<uint8_t>(std::clamp(current + delta, 0, 100));
+  if (next != current) session.setVolume(next);
 }
-void AudiobookActivity::controlCenterTick() { servicePlayback(false); }
-void AudiobookActivity::controlCenterClosed() {
-  if(state==State::Playing)position=audio.bookPositionMs();
-  LOG_INF("AUDIO","Control center volume=%u%%",static_cast<unsigned>(volume.load()));
-  saveProgress();
-}
+
+void AudiobookActivity::setControlCenterVolume(uint8_t value) { session.setVolume(value); }
+void AudiobookActivity::controlCenterClosed() { session.checkpoint(); }
 void AudiobookActivity::setPlaybackHealthProbes(bool enabled) {
   playbackHealthProbes=enabled;
   LOG_INF("AUDIO","Bluetooth playback health probes: %s",enabled?"ON":"OFF (diagnostic, events still monitored)");
 }
-void AudiobookActivity::servicePlayback(bool redraw) {
-  bt::serviceHeadphoneHealth(state!=State::Playing||playbackHealthProbesEnabled());
-  updateAudioOutput();
-  if(state==State::Playing){
-    const auto now=millis();
-    if(!audio.isPlaying()){
-      bool ok=audio.playbackSucceeded();position=audio.pauseBook();
-      if(ok)position=duration.load();
-      state=ok?State::Finished:State::Failed;updateChapter();saveProgress();requestUpdate();
-    }else{
-      position=audio.bookPositionMs();
-      if(now-lastUpdate>=5000){lastUpdate=now;updateChapter();if(redraw)requestUpdate();}
-      if(now-lastSave>=30000){lastSave=now;saveProgress();}
-    }
-  }
-}
 
 void AudiobookActivity::loop() {
-  if(restorePending){restorePending=false;restoreLastBook();if(duration.load())restoreAudioOutput();return;}
-  servicePlayback(true);
+  if(session.restorePending){session.begin();session.restorePending=false;restoreLastBook();if(duration.load())restoreAudioOutput();requestUpdate();return;}
   if(mappedInput.wasReleased(MappedInputManager::Button::Back)){finish();return;}
   if(mappedInput.wasReleased(MappedInputManager::Button::Confirm)){activateIndex(PlayPause);return;}
+  // Use the physical side keys, independent of reader page-turn settings.
+  volumeButtons.onPressAndContinuous({MappedInputManager::Button::Up}, [this] { adjustVolume(5); });
+  volumeButtons.onPressAndContinuous({MappedInputManager::Button::Down}, [this] { adjustVolume(-5); });
   if(mappedInput.wasReleased(MappedInputManager::Button::Left)){activateIndex(Back30);return;}
   if(mappedInput.wasReleased(MappedInputManager::Button::Right)){activateIndex(Forward30);return;}
   const auto touch=routeTouch(mappedInput,false,true);
@@ -1158,6 +1126,5 @@ void AudiobookActivity::loop() {
   }
 }
 
-void AudiobookActivity::prepareForSleep(){pause();audio.stop();bt::selectLocalSpeaker(false);}
-void AudiobookActivity::onExit(){closeRouting();pause();audio.stop();bt::selectLocalSpeaker(false);Activity::onExit();}
+void AudiobookActivity::onExit(){closeRouting();session.checkpoint();Activity::onExit();}
 #endif

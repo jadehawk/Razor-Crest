@@ -19,6 +19,11 @@
 #include "components/icons/listIcons.h"
 #include "components/icons/readerToolbarIcons.h"
 #include "util/SlideSwitch.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "activities/settings/AudiobookActivity.h"
+#include "components/icons/AudiobookTransportIcons.h"
+#include <Memory.h>
+#endif
 
 namespace fui = freeink::ui;
 
@@ -31,6 +36,7 @@ constexpr fui::ActionId ACTION_WARMTH_STEP = 5;
 constexpr fui::ActionId ACTION_TILE = 6;  // value = tile index
 constexpr fui::ActionId ACTION_VOLUME = 7;
 constexpr fui::ActionId ACTION_VOLUME_STEP = 8;
+constexpr fui::ActionId ACTION_AUDIOBOOK = 9;
 
 // iOS-style geometry. The panel is a card hanging from the top of the screen:
 // a grabber, full-width slider pills, then a row of quick-setting icons. The chrome
@@ -71,6 +77,10 @@ void FrontlightPanelActivity::onEnter() {
   lightOn = Frontlight.isOn();
   lightOnChanged = false;
   if (media) volume=static_cast<uint8_t>(std::clamp(media->controlCenterVolume(),0,100));
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  const auto& audiobook = AudiobookSession::instance();
+  audiobookControls = mappedInput.hasTouch() && !media && audiobook.hasBook() && !activityManager.hasAudiobookActivity();
+#endif
 
   // Seed the touch tile's restore mode from the live setting, so toggling off
   // and back on within this session returns to the mode the user had.
@@ -111,6 +121,9 @@ void FrontlightPanelActivity::persistLightSettings() {
 void FrontlightPanelActivity::onExit() {
   persistLightSettings();
   if (media) media->controlCenterClosed();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (audiobookControls) AudiobookSession::instance().checkpoint();
+#endif
   Activity::onExit();
 }
 
@@ -142,6 +155,29 @@ void FrontlightPanelActivity::onVolumeEvent(const fui::ActionEvent& event, void*
 
 void FrontlightPanelActivity::onVolumeStepEvent(const fui::ActionEvent& event, void* user) {
   static_cast<FrontlightPanelActivity*>(user)->adjustVolume(event.value);
+}
+
+void FrontlightPanelActivity::runAudiobookControl(int index) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if(!audiobookControls)return;
+  auto& audiobook=AudiobookSession::instance();
+  switch(index){
+    case 0: audiobook.previousChapter();break;
+    case 1: audiobook.togglePlayback();break;
+    case 2: audiobook.nextChapter();break;
+    case 3: {
+      // Keep the reader and its position on the activity stack. Back from
+      // the full player returns to this sheet, then to the same reader.
+      auto player=makeUniqueNoThrow<AudiobookActivity>(renderer,mappedInput);
+      if (player) startActivityForResult(std::move(player), nullptr);
+      return;
+    }
+    default:return;
+  }
+  requestUpdate();
+#else
+  (void)index;
+#endif
 }
 
 void FrontlightPanelActivity::adjustVolume(int delta) {
@@ -269,6 +305,7 @@ void FrontlightPanelActivity::loop() {
     if (touch) {
       if (touch.event.action == ACTION_VOLUME) onVolumeEvent(touch.event, this);
       else if (touch.event.action == ACTION_VOLUME_STEP) onVolumeStepEvent(touch.event, this);
+      else if (touch.event.action == ACTION_AUDIOBOOK && touch.snap.touchReleased) runAudiobookControl(touch.event.value);
       if (touch.event.dragPermille >= 0) draggingSlider = true;
       return;
     }
@@ -334,6 +371,7 @@ int FrontlightPanelActivity::computePanelBottom() const {
     y += tokens.spaceSm;
   }
   if (media) y += lineHeight + tokens.spaceMd + kSliderRowHeight + 2 * tokens.spaceMd;
+  if (audiobookControls) y += kQuickControlSize + tokens.spaceMd;
   // Icons are touch targets, so a buttons-only board gets no row and the
   // sheet is exactly the frontlight controls.
   if (mappedInput.hasTouch()) y += kQuickControlSize;
@@ -426,6 +464,31 @@ void FrontlightPanelActivity::buildPanelScreen(UiScreen& screen) {
   }
 
   if (media) addSliderRow(screen, "Volume", volume, ACTION_VOLUME, ACTION_VOLUME_STEP, false);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (audiobookControls) {
+    const auto& audiobook = AudiobookSession::instance();
+    const bool playing = audiobook.isPlaying();
+    const fui::Rect row = screen.takeTop(kQuickControlSize, theme.spaceMd);
+    const fui::BitmapRef icons[] = {
+        {audiobook_icons::PREV_ICON, 24, 24, fui::BitmapFormat::BW1, true},
+        {playing ? audiobook_icons::PAUSE_ICON : audiobook_icons::PLAY_ICON, 24, 24, fui::BitmapFormat::BW1, true},
+        {audiobook_icons::NEXT_ICON, 24, 24, fui::BitmapFormat::BW1, true},
+        fui::bitmapFromIcon(icon_book_headphones_24)};
+    const bool enabled[] = {audiobook.currentChapter() > 0, audiobook.canPlay() || playing,
+                            audiobook.currentChapter() < audiobook.chapterCount(), true};
+    for (int i = 0; i < 4; ++i) {
+      const int left = row.width * i / 4, right = row.width * (i + 1) / 4;
+      const fui::Rect rect{static_cast<int16_t>(row.x + left + 3), row.y,
+                           static_cast<int16_t>(right - left - 6), row.height};
+      const auto ink = fui::Paint::solid(enabled[i] ? fui::Color::Black : fui::Color::LightGray);
+      screen.target().stroke(rect, ink, 2, theme.controlRadius);
+      const fui::Rect iconRect{static_cast<int16_t>(rect.x + (rect.width - 24) / 2),
+                               static_cast<int16_t>(rect.y + (rect.height - 24) / 2), 24, 24};
+      screen.target().bitmap(iconRect, icons[i], fui::BitmapMode::Center, ink, fui::Rotation::None);
+      if (enabled[i]) screen.frame().hit(rect, ACTION_AUDIOBOOK, static_cast<int16_t>(i), fui::InputTouch);
+    }
+  }
+#endif
 
   // Match the reader toolbar's equal icon slots; the full slot is the touch target.
   if (mappedInput.hasTouch()) {

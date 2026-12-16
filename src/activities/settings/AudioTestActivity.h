@@ -8,6 +8,7 @@ class AudioTestActivity final : public UiListActivity {
  public:
   AudioTestActivity(GfxRenderer& renderer, MappedInputManager& input)
       : UiListActivity("AudioTest", renderer, input) {}
+  void onEnter() override;
   void onExit() override;
   void prepareForSleep() override;
   void loop() override;

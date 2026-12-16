@@ -19,6 +19,8 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
   uint8_t warmth = 50;
   uint8_t volume = 0;
   Activity* const media;
+  bool audiobookControls = false;
+  void runAudiobookControl(int index);
   bool lightOn = false;
   // lightOn is seeded from the live hardware state (Frontlight.isOn()), which
   // legitimately diverges from the saved SETTINGS.frontlightOn preference —
@@ -83,4 +85,5 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
   void render(RenderLock&&) override;
   bool handleHomeGesture() override;
   bool preventAutoSleep() override { return media && media->preventAutoSleep(); }
+  bool showsAudiobookControls() const { return audiobookControls; }
 };

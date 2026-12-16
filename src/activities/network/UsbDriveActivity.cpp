@@ -1,4 +1,7 @@
 #include "UsbDriveActivity.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "activities/settings/AudiobookSession.h"
+#endif
 
 #include <Arduino.h>
 #include <Bitmap.h>
@@ -67,6 +70,9 @@ bool drawUsbGrayscale(const std::string& path, GfxRenderer& renderer) {
 }  // namespace
 
 void UsbDriveActivity::onEnter() {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  AudiobookSession::instance().release();
+#endif
   Activity::onEnter();
   {
     RenderLock lock;

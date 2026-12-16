@@ -64,6 +64,7 @@
 #endif
 #include "activities/reader/KOReaderSyncActivity.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
+#include "activities/settings/AudiobookSession.h"
 #include "components/UITheme.h"
 #include "components/themes/ThemePackRegistry.h"
 #include "components/icons/hiResIcons.h"
@@ -243,6 +244,9 @@ static void armSilentReboot(const uint32_t target) {
 // running in that case.
 static void silentRestartTo(const uint32_t target, const char* targetName) {
   if (deepSleepInProgress) return;  // sleeping supersedes the heap-defrag reboot
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  AudiobookSession::instance().release();
+#endif
   armSilentReboot(target);
   LOG_DBG("MAIN", "Silent restart (target=%s)", targetName);
   // E-ink retains the previous frame until the target's first paint lands
@@ -673,6 +677,9 @@ void enterDeepSleep(bool fromTimeout = false) {
   // Go dark before Bluetooth shutdown, sleep-image downloads, and screen rendering.
   // Keep the saved frontlight preference for restore-on-wake.
   Frontlight.setOn(false);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  AudiobookSession::instance().release();
+#endif
   APP_STATE.lastSleepFromReader = activityManager.isReaderActivity();
   APP_STATE.lastSleepCoverFallback = false;
 

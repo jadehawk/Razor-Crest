@@ -1,4 +1,5 @@
 #include "OtaUpdateActivity.h"
+#include "AudiobookSession.h"
 
 #include <BoardConfig.h>
 #include <GfxRenderer.h>
@@ -77,6 +78,9 @@ void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
 }
 
 void OtaUpdateActivity::onEnter() {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  AudiobookSession::instance().release();
+#endif
   Activity::onEnter();
   state = CHANNEL_SELECTION;
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
