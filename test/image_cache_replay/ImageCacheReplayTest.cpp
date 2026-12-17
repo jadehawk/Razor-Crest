@@ -283,3 +283,20 @@ TEST_F(ImageCacheReplayTest, StreamedReadsEndOnFramebufferByteBoundaries) {
   }
 }
 }  // namespace
+
+TEST_F(ImageCacheReplayTest, ScaledCachePreflightUsesPhysicalBounds) {
+  ImageBlock block("image.png", "", 20, 12);
+  renderer.scale = 1.5f;
+  config.maxWidth = 30;
+  config.maxHeight = 18;
+  auto cache = expectedCache([](int, int) { return 0; });
+  FileTest::files[config.cachePath] = cache;
+  EXPECT_TRUE(block.hasValidCache(renderer, 3, 5));
+  EXPECT_FALSE(block.needsDecode(renderer, 3, 5));
+  renderer.scale = 1.0f;
+  EXPECT_FALSE(block.hasValidCache(renderer, 3, 5));
+  renderer.scale = 1.5f;
+  cache.pop_back();
+  FileTest::files[config.cachePath] = cache;
+  EXPECT_TRUE(block.needsDecode(renderer, 3, 5));
+}

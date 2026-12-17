@@ -58,7 +58,10 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
   if (BoardConfig::isMetalioEInk4Plus()) {
     // The shortcut key runs the actions chosen for it, like the Home key.
     const bool down = gpio.isPressed(HalGPIO::BTN_CONFIRM);
-    const bool held = down && !shortcutLongFired && gpio.getHeldTime() >= SHORTCUT_BUTTON_LONG_PRESS_MS;
+    const auto now = millis();
+    if (down && !shortcutWasDown) shortcutPressedAt = now;
+    shortcutWasDown = down;
+    const bool held = down && !shortcutLongFired && now - shortcutPressedAt >= SHORTCUT_BUTTON_LONG_PRESS_MS;
     if (held) shortcutLongFired = true;
     const bool tapped = gpio.wasReleased(HalGPIO::BTN_CONFIRM) && !shortcutLongFired;
     if (!down) shortcutLongFired = false;

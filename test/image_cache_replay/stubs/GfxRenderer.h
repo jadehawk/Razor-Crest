@@ -1,4 +1,5 @@
 #pragma once
+#include <cmath>
 #include <cstdint>
 
 #include "Arduino.h"
@@ -20,9 +21,19 @@ class GfxRenderer {
   int physicalHeight = 480;
   unsigned placeholders = 0;
 
-  // Host tests render at physical scale (1:1).
-  struct PhysicalScope { explicit PhysicalScope(const GfxRenderer&) {} };
-  void physicalRect(int&, int&, int&, int&) const {}
+  // Default host rendering is 1:1, but cache preflight can test scaled bounds.
+  float scale = 1.0f;
+  struct PhysicalScope {
+    explicit PhysicalScope(const GfxRenderer&) {}
+  };
+  void physicalRect(int& x, int& y, int& w, int& h) const {
+    const auto scalePixel = [&](int n) { return static_cast<int>(std::lround(n * scale)); };
+    const int right = scalePixel(x + w), bottom = scalePixel(y + h);
+    x = scalePixel(x);
+    y = scalePixel(y);
+    w = right - x;
+    h = bottom - y;
+  }
 
   uint8_t* getWriteTarget() const { return target; }
   int getWriteOriginY() const { return originY; }
