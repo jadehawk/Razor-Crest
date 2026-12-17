@@ -2713,7 +2713,8 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     ~FullToneScope() { display.setOverlayFullTone(false); }
   } fullToneScope;
   display.setOverlayFullTone(pageHasImages);
-  const bool pageHasImagesNeedingDecode = pageHasImages && page->hasImagesNeedingDecode();
+  const bool pageHasImagesNeedingDecode =
+      pageHasImages && page->hasImagesNeedingDecode(renderer, orientedMarginLeft, orientedMarginTop);
   const bool manualRefreshPending = forcedRefreshPending;
   forcedRefreshPending = false;
   const bool cleanImageBasePending = manualRefreshPending || pagesUntilFullRefresh <= 1;

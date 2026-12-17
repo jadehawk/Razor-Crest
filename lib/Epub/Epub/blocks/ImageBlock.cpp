@@ -377,7 +377,7 @@ bool renderFromCache(GfxRenderer& renderer, const std::string& cachePath, int x,
 
 }  // namespace
 
-bool ImageBlock::hasValidCache() const {
+bool ImageBlock::hasValidCache(const GfxRenderer& renderer, int x, int y) const {
   const auto cachePath = getCachePath(imagePath);
   HalFile cacheFile;
   if (!Storage.openFileForRead("IMG", cachePath, cacheFile)) {
@@ -385,10 +385,14 @@ bool ImageBlock::hasValidCache() const {
   }
 
   uint16_t cachedWidth, cachedHeight;
-  return readValidCacheHeader(cacheFile, width, height, cachedWidth, cachedHeight);
+  int physicalWidth = width, physicalHeight = height;
+  renderer.physicalRect(x, y, physicalWidth, physicalHeight);
+  return readValidCacheHeader(cacheFile, physicalWidth, physicalHeight, cachedWidth, cachedHeight);
 }
 
-bool ImageBlock::needsDecode() const { return !imageFailedThisRender(imagePath) && !hasValidCache(); }
+bool ImageBlock::needsDecode(const GfxRenderer& renderer, int x, int y) const {
+  return !imageFailedThisRender(imagePath) && !hasValidCache(renderer, x, y);
+}
 
 void ImageBlock::clearRenderFailures() { failedImageCount = 0; }
 

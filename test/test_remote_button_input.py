@@ -58,7 +58,8 @@ harness = r"""
 #include "MappedInputManager.h"
 class GfxRenderer {};
 namespace BoardConfig {
-  bool isMetalioEInk4Plus() { return false; }
+  bool metalioPlus = false;
+  bool isMetalioEInk4Plus() { return metalioPlus; }
   enum class InputStyle { DigitalButtons, DigitalConfirmPowerHold };
   struct {
     InputStyle inputStyle = InputStyle::DigitalButtons;
@@ -426,7 +427,37 @@ void checkPowerClicks() {
   checkSleepDispatch(input, gpio);
 }
 
+void checkShortcutTiming() {
+  BoardConfig::metalioPlus = true;
+  HalGPIO gpio;
+  GfxRenderer renderer;
+  MappedInputManager input(gpio, renderer);
+  SETTINGS.shortPwrBtn = SETTINGS.doublePwrBtn = CrossPointSettings::IGNORE;
+  SETTINGS.shortcutButtonTapAction = static_cast<int>(HomeButtonAction::Home);
+  SETTINGS.shortcutButtonDoubleTapAction = static_cast<int>(HomeButtonAction::Ignore);
+  SETTINGS.shortcutButtonLongPressAction = static_cast<int>(HomeButtonAction::Sync);
+  auto frame = [&](unsigned long now, bool held, bool pressed, bool released) {
+    clockMs = now;
+    gpio.button = HalGPIO::BTN_CONFIRM;
+    gpio.held = held;
+    gpio.pressed = pressed;
+    gpio.released = released;
+    input.update();
+    return input.homeButtonAction();
+  };
+  // Stub SDK reports 900 ms from the first key in a chord.
+  assert(frame(20000, true, true, false) == HomeButtonAction::Ignore);
+  assert(frame(20499, true, false, false) == HomeButtonAction::Ignore);
+  assert(frame(20500, true, false, false) == HomeButtonAction::Sync);
+  assert(frame(20501, true, false, false) == HomeButtonAction::Ignore);
+  assert(frame(20510, false, false, true) == HomeButtonAction::Ignore);
+  assert(frame(21000, true, true, false) == HomeButtonAction::Ignore);
+  assert(frame(21050, false, false, true) == HomeButtonAction::Home);
+  BoardConfig::metalioPlus = false;
+}
+
 int main() {
+  checkShortcutTiming();
   for (const bool x4Pro : {false, true}) {
     BoardConfig::x4Pro = x4Pro;
     checkRemoteButtons();

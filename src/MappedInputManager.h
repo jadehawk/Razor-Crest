@@ -200,6 +200,8 @@ class MappedInputManager {
   // Metalio E-Ink4-Plus side shortcut key (BOOT, read as BTN_CONFIRM).
   mutable HomeButtonInput shortcutButtonInput;
   mutable bool shortcutLongFired = false;
+  mutable bool shortcutWasDown = false;
+  mutable unsigned long shortcutPressedAt = 0;
   mutable PowerButtonInput powerButtonInput;
   mutable PowerButtonClickInput powerButtonClickInput;
   mutable bool powerSingleClickFrame = false;
