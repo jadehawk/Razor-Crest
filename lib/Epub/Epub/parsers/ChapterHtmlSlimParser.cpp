@@ -2966,14 +2966,9 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
   // Closing a footnote link — create entry from collected text and href
   if (self->insideFootnoteLink && self->depth == self->footnoteLinkDepth) {
     if (self->currentFootnote.number[0] != '\0' && self->currentFootnote.href[0] != '\0') {
-      FootnoteEntry entry;
-      strncpy(entry.number, self->currentFootnote.number, sizeof(entry.number) - 1);
-      entry.number[sizeof(entry.number) - 1] = '\0';
-      strncpy(entry.href, self->currentFootnote.href, sizeof(entry.href) - 1);
-      entry.href[sizeof(entry.href) - 1] = '\0';
-      int wordIndex =
+      const int wordIndex =
           self->wordsExtractedInBlock + (self->currentTextBlock ? static_cast<int>(self->currentTextBlock->size()) : 0);
-      self->pendingFootnotes.push_back({wordIndex, entry});
+      if (!self->queueFootnote(wordIndex)) return;
     }
     self->insideFootnoteLink = false;
     self->currentFootnoteLinkId = 0;
@@ -3407,11 +3402,11 @@ void ChapterHtmlSlimParser::breakPageCarryingLines(const size_t carry, const siz
   if (!nextPage) {
     LOG_ERR("EHP", "OOM: Page (%zu bytes)", sizeof(Page));
     layoutOom = true;
+    requestStop();
     return;
   }
   std::unique_ptr<PageElement> carried[MAX_CARRIED_LINES];
   uint32_t carriedOffsets[MAX_CARRIED_LINES] = {};
-  std::vector<PageLink> carriedLinks;
   int16_t carriedTop = 0;
   const int16_t carriedBottom = currentPageNextY;
   for (size_t i = 0; i < carry; ++i) {
@@ -3424,8 +3419,15 @@ void ChapterHtmlSlimParser::breakPageCarryingLines(const size_t carry, const siz
     auto& links = currentPage->links;
     for (auto it = links.begin(); it != links.end();) {
       if (it->y + it->height > carriedTop) {
-        if (carriedLinks.empty()) carriedLinks.reserve(links.size());
-        carriedLinks.push_back(*it);
+        it->y = static_cast<int16_t>(it->y - carriedTop);
+        // Transfer ownership directly; the next page has room for every link
+        // from the old page. No temporary vector or href allocation is needed.
+        if (!nextPage->links.append(std::move(*it))) {
+          LOG_ERR("EHP", "Cannot carry page link");
+          layoutOom = true;
+          requestStop();
+          return;
+        }
         it = links.erase(it);
       } else {
         ++it;
@@ -3433,8 +3435,8 @@ void ChapterHtmlSlimParser::breakPageCarryingLines(const size_t carry, const siz
     }
     auto& footnotes = currentPage->footnotes;
     for (auto it = footnotes.begin(); it != footnotes.end();) {
-      const auto refersToNote = [&it](const PageLink& link) { return strcmp(link.href, it->href) == 0; };
-      if (std::any_of(carriedLinks.begin(), carriedLinks.end(), refersToNote)) {
+      const auto refersToNote = [&it](const PageLink& link) { return strcmp(link.href(), it->href) == 0; };
+      if (std::any_of(nextPage->links.begin(), nextPage->links.end(), refersToNote)) {
         if (nextPage->footnotes.empty()) nextPage->footnotes.reserve(footnotes.size());
         nextPage->addFootnote(it->number, it->href);
         if (std::none_of(links.begin(), links.end(), refersToNote)) {
@@ -3464,10 +3466,59 @@ void ChapterHtmlSlimParser::breakPageCarryingLines(const size_t carry, const siz
     currentPageNextY = static_cast<int16_t>(carriedBottom - carriedTop);
     noteContent(0, currentPageNextY);
   }
-  for (const PageLink& link : carriedLinks) {
-    currentPage->addLink(link.href, link.x, static_cast<int16_t>(link.y - carriedTop), link.width, link.height);
-  }
   paragraphLinesOnPage = static_cast<uint8_t>(paragraphLines);
+}
+
+bool ChapterHtmlSlimParser::queueFootnote(const int wordIndex) {
+  if (pendingFootnoteCount == pendingFootnoteCapacity) {
+    const size_t capacity = pendingFootnoteCapacity ? pendingFootnoteCapacity * 2 : 8;
+    auto entries = makeUniqueNoThrow<PendingFootnote[]>(capacity);
+    if (!entries) {
+      LOG_ERR("EHP", "OOM: pending footnote records (%zu bytes)", capacity * sizeof(PendingFootnote));
+      layoutOom = true;
+      requestStop();
+      return false;
+    }
+    for (size_t i = 0; i < pendingFootnoteCount; ++i) entries[i] = std::move(pendingFootnotes[i]);
+    pendingFootnotes = std::move(entries);
+    pendingFootnoteCapacity = capacity;
+  }
+
+  const size_t numberBytes = strlen(currentFootnote.number) + 1;
+  const size_t hrefBytes = strlen(currentFootnote.href) + 1;
+  auto text = makeUniqueNoThrow<char[]>(numberBytes + hrefBytes);
+  if (!text) {
+    LOG_ERR("EHP", "OOM: pending footnote text (%zu bytes)", numberBytes + hrefBytes);
+    layoutOom = true;
+    requestStop();
+    return false;
+  }
+  memcpy(text.get(), currentFootnote.number, numberBytes);
+  memcpy(text.get() + numberBytes, currentFootnote.href, hrefBytes);
+  auto& note = pendingFootnotes[pendingFootnoteCount++];
+  note.wordIndex = wordIndex;
+  note.text = std::move(text);
+  return true;
+}
+
+void ChapterHtmlSlimParser::transferPendingFootnotes(const int throughWordIndex) {
+  size_t consumed = 0;
+  while (consumed < pendingFootnoteCount && pendingFootnotes[consumed].wordIndex <= throughWordIndex) {
+    auto& note = pendingFootnotes[consumed++];
+    currentPage->addFootnote(note.number(), note.href());
+    note.text.reset();
+  }
+  if (consumed == 0) return;
+  for (size_t i = consumed; i < pendingFootnoteCount; ++i) {
+    pendingFootnotes[i - consumed] = std::move(pendingFootnotes[i]);
+  }
+  pendingFootnoteCount -= consumed;
+  // Release large index-paragraph buffers once drained; keep a small buffer
+  // for the usual case of a few links at a time.
+  if (pendingFootnoteCount == 0 && pendingFootnoteCapacity > 8) {
+    pendingFootnotes.reset();
+    pendingFootnoteCapacity = 0;
+  }
 }
 
 void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const uint32_t visibleOffset) {
@@ -3482,7 +3533,13 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
   const int contentHeight = lineHeight + std::max(0, renderer.getLineHeight(lineFontId) - spacedHeight);
 
   if (!currentPage) {
-    currentPage.reset(new Page());
+    currentPage = makeUniqueNoThrow<Page>();
+    if (!currentPage) {
+      LOG_ERR("EHP", "OOM: Page (%zu bytes)", sizeof(Page));
+      layoutOom = true;
+      requestStop();
+      return;
+    }
     currentPageNextY = 0;
     currentPageVisibleOffsetSet = false;
   }
@@ -3497,12 +3554,7 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
 
   // Track cumulative words to assign footnotes to the page containing their anchor
   wordsExtractedInBlock += line->wordCount();
-  auto footnoteIt = pendingFootnotes.begin();
-  while (footnoteIt != pendingFootnotes.end() && footnoteIt->first <= wordsExtractedInBlock) {
-    currentPage->addFootnote(footnoteIt->second.number, footnoteIt->second.href);
-    ++footnoteIt;
-  }
-  pendingFootnotes.erase(pendingFootnotes.begin(), footnoteIt);
+  transferPendingFootnotes(wordsExtractedInBlock);
 
   // Apply horizontal left inset (margin + padding) as x position offset
   const int16_t xOffset = line->getBlockStyle().leftInset();
@@ -3510,12 +3562,20 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
     if (!currentPage->addLink(link.href, static_cast<int16_t>(xOffset + link.x),
                               static_cast<int16_t>(currentPageNextY + rubyShift - link.topLift), link.width,
                               static_cast<int16_t>(baseLineHeight + link.topLift))) {
+      if (currentPage->links.allocationFailed()) {
+        LOG_ERR("EHP", "OOM: page link href");
+        layoutOom = true;
+        requestStop();
+        return;
+      }
       LOG_DBG("EHP", "Dropped page link: %.48s", link.href);
     }
   }
   auto pageLine = makeUniqueNoThrow<PageLine>(std::move(line), xOffset, currentPageNextY);
   if (!pageLine) {
     LOG_ERR("EHP", "OOM: PageLine");
+    layoutOom = true;
+    requestStop();
     return;
   }
   currentPage->elements.push_back(std::move(pageLine));
@@ -3544,7 +3604,13 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine, const bool par
   }
 
   if (!currentPage) {
-    currentPage.reset(new Page());
+    currentPage = makeUniqueNoThrow<Page>();
+    if (!currentPage) {
+      LOG_ERR("EHP", "OOM: Page (%zu bytes)", sizeof(Page));
+      layoutOom = true;
+      requestStop();
+      return;
+    }
     currentPageNextY = 0;
     currentPageVisibleOffsetSet = false;
   }
@@ -3579,12 +3645,7 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine, const bool par
     // Fallback: transfer any remaining pending footnotes to current page.
     // Normally addLineToPage handles this via word-index tracking, but this catches
     // edge cases where a footnote's word index equals the exact block size.
-    if (!pendingFootnotes.empty() && currentPage) {
-      for (const auto& [idx, fn] : pendingFootnotes) {
-        currentPage->addFootnote(fn.number, fn.href);
-      }
-      pendingFootnotes.clear();
-    }
+    if (currentPage) transferPendingFootnotes(INT_MAX);
 
     if (!paragraphEnd) return;
 

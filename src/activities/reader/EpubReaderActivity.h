@@ -124,7 +124,7 @@ class EpubReaderActivity final : public ReaderActivity {
 
   // Footnote support
   std::vector<FootnoteEntry> currentPageFootnotes;
-  std::vector<PageLink> currentPageLinks;
+  PageLinkList currentPageLinks;
   int currentPageLinkMarginLeft = 0;
   int currentPageLinkMarginTop = 0;
   struct SavedPosition {

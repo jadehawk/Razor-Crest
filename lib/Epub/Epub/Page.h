@@ -127,8 +127,8 @@ class Page {
   std::vector<std::unique_ptr<PageElement>> elements;
   std::vector<FootnoteEntry> footnotes;
   static constexpr uint16_t MAX_FOOTNOTES_PER_PAGE = 16;
-  std::vector<PageLink> links;
-  static constexpr uint16_t MAX_LINKS_PER_PAGE = 32;
+  PageLinkList links;
+  static constexpr uint16_t MAX_LINKS_PER_PAGE = PageLinkList::CAPACITY;
 
   // Zero-based visible-codepoint offset where this page starts. Not part of the serialized page
   // body (it lives in the section's visible-offset LUT); Section::loadPage* fills it in from the
@@ -147,21 +147,7 @@ class Page {
   }
 
   bool addLink(const char* href, int16_t x, int16_t y, int16_t width, int16_t height) {
-    if (!href || width <= 0 || height <= 0 || links.size() >= MAX_LINKS_PER_PAGE) {
-      return false;
-    }
-    const size_t hrefLen = strnlen(href, sizeof(PageLink::href));
-    if (hrefLen == 0 || hrefLen == sizeof(PageLink::href)) {
-      return false;
-    }
-    links.emplace_back();
-    auto& link = links.back();
-    memcpy(link.href, href, hrefLen + 1);
-    link.x = x;
-    link.y = y;
-    link.width = width;
-    link.height = height;
-    return true;
+    return links.add(href, x, y, width, height);
   }
 
   void render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) const;

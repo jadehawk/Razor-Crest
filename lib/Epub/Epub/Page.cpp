@@ -345,7 +345,9 @@ bool Page::serialize(HalFile& file) const {
   serialization::writePod(file, linkCount);
   for (uint16_t i = 0; i < linkCount; i++) {
     const auto& link = links[i];
-    if (file.write(link.href, sizeof(link.href)) != sizeof(link.href)) {
+    char href[FOOTNOTE_HREF_LEN];
+    link.copyCacheHref(href);
+    if (file.write(href, sizeof(href)) != sizeof(href)) {
       LOG_ERR("PGE", "Failed to write link %u", i);
       return false;
     }
@@ -443,20 +445,20 @@ std::unique_ptr<Page> Page::deserialize(HalFile& file) {
     LOG_ERR("PGE", "Invalid link count %u", linkCount);
     return nullptr;
   }
-  page->links.resize(linkCount);
   for (uint16_t i = 0; i < linkCount; i++) {
-    auto& link = page->links[i];
-    if (file.read(link.href, sizeof(link.href)) != sizeof(link.href)) {
+    char href[FOOTNOTE_HREF_LEN];
+    if (file.read(href, sizeof(href)) != sizeof(href)) {
       LOG_ERR("PGE", "Failed to read link %u", i);
       return nullptr;
     }
-    link.href[sizeof(link.href) - 1] = '\0';
-    serialization::readPod(file, link.x);
-    serialization::readPod(file, link.y);
-    serialization::readPod(file, link.width);
-    serialization::readPod(file, link.height);
-    if (link.href[0] == '\0' || link.width <= 0 || link.height <= 0) {
-      LOG_ERR("PGE", "Invalid link geometry %u", i);
+    href[sizeof(href) - 1] = '\0';
+    int16_t x = 0, y = 0, width = 0, height = 0;
+    serialization::readPod(file, x);
+    serialization::readPod(file, y);
+    serialization::readPod(file, width);
+    serialization::readPod(file, height);
+    if (!page->addLink(href, x, y, width, height)) {
+      LOG_ERR("PGE", "Invalid link or OOM reading link %u", i);
       return nullptr;
     }
   }

@@ -29,7 +29,7 @@ void EpubReaderFootnoteSelectActivity::buildFootnoteLinks() {
   // and footnote entries share the same href, so we can cross-reference them.
   for (const auto& footnote : page->footnotes) {
     const auto link = std::find_if(page->links.begin(), page->links.end(), [&footnote](const PageLink& candidate) {
-      return strcmp(candidate.href, footnote.href) == 0;
+      return strcmp(candidate.href(), footnote.href) == 0;
     });
     if (link != page->links.end()) {
       footnoteLinks.push_back({&*link, &footnote});

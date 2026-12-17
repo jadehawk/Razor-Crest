@@ -445,9 +445,9 @@ TEST_P(ChapterHtmlSlimParserTest, KeepsCssVerticalAlignAndInternalLinkMetadata) 
       std::string(verticalAlign).find("super") != std::string::npos ? EpdFontFamily::SUP : EpdFontFamily::SUB;
   EXPECT_NE(static_cast<uint8_t>(style) & static_cast<uint8_t>(expectedStyle), 0u);
 
-  ASSERT_EQ(parser.pendingFootnotes.size(), 1u);
-  const FootnoteEntry& footnote = parser.pendingFootnotes.front().second;
-  EXPECT_STREQ(footnote.href, expectedHref);
+  ASSERT_EQ(parser.pendingFootnoteCount, 1u);
+  EXPECT_STREQ(parser.pendingFootnotes[0].href(), expectedHref);
+  EXPECT_STREQ(parser.pendingFootnotes[0].number(), "1");
   ASSERT_EQ(parser.currentTextBlock->wordLinkIds.size(), 1u);
   EXPECT_EQ(parser.currentTextBlock->wordLinkIds.front(), linkId);
   EXPECT_TRUE(parser.currentTextBlock->linkTargetMatches(linkId, expectedHref));
@@ -455,6 +455,58 @@ TEST_P(ChapterHtmlSlimParserTest, KeepsCssVerticalAlignAndInternalLinkMetadata) 
 
 INSTANTIATE_TEST_SUITE_P(CssVerticalAlign, ChapterHtmlSlimParserTest,
                          ::testing::Values("vertical-align: super", "vertical-align: sub"));
+
+TEST_F(ChapterHtmlSlimParserTest, LinkHeavyIndexKeepsPendingFootnotesCompactAndOrdered) {
+  // Match the 123 cross-references in one paragraph of the reported index.
+  static_assert(sizeof(ChapterHtmlSlimParser::PendingFootnote) <= 2 * sizeof(void*));
+  for (int i = 0; i < 123; ++i) {
+    const std::string href = "chapter.xhtml#reference-" + std::to_string(i);
+    const std::string number = std::to_string(i);
+    const XML_Char* attributes[] = {"href", href.c_str(), nullptr};
+    ChapterHtmlSlimParser::startElement(&parser, "a", attributes);
+    ChapterHtmlSlimParser::characterData(&parser, number.c_str(), number.size());
+    ChapterHtmlSlimParser::endElement(&parser, "a");
+    ChapterHtmlSlimParser::characterData(&parser, " ", 1);
+  }
+  ASSERT_EQ(parser.pendingFootnoteCount, 123u);
+  EXPECT_EQ(parser.pendingFootnoteCapacity, 128u);
+  for (size_t i = 0; i < parser.pendingFootnoteCount; ++i) {
+    EXPECT_STREQ(parser.pendingFootnotes[i].number(), std::to_string(i).c_str());
+    EXPECT_STREQ(parser.pendingFootnotes[i].href(), ("chapter.xhtml#reference-" + std::to_string(i)).c_str());
+  }
+
+  // Drain the queue in page-sized groups, retaining order and ownership.
+  size_t transferred = 0;
+  while (parser.pendingFootnoteCount) {
+    parser.currentPage = std::make_unique<Page>();
+    const size_t count = std::min<size_t>(8, parser.pendingFootnoteCount);
+    parser.transferPendingFootnotes(parser.pendingFootnotes[count - 1].wordIndex);
+    ASSERT_EQ(parser.currentPage->footnotes.size(), count);
+    for (const auto& note : parser.currentPage->footnotes) {
+      EXPECT_STREQ(note.number, std::to_string(transferred).c_str());
+      EXPECT_STREQ(note.href, ("chapter.xhtml#reference-" + std::to_string(transferred++)).c_str());
+    }
+  }
+  EXPECT_EQ(transferred, 123u);
+  EXPECT_EQ(parser.pendingFootnoteCapacity, 0u);
+  EXPECT_FALSE(parser.pendingFootnotes);
+  EXPECT_FALSE(parser.layoutOom);
+}
+
+TEST_F(ChapterHtmlSlimParserTest, PendingFootnotePreservesMaximumLengthLabelAndHref) {
+  const std::string label(FOOTNOTE_NUMBER_LEN - 1, 'n');
+  const std::string href = "#" + std::string(FOOTNOTE_HREF_LEN - 2, 'h');
+  strcpy(parser.currentFootnote.number, label.c_str());
+  strcpy(parser.currentFootnote.href, href.c_str());
+  ASSERT_TRUE(parser.queueFootnote(1));
+  parser.currentPage = std::make_unique<Page>();
+  parser.transferPendingFootnotes(1);
+  ASSERT_EQ(parser.currentPage->footnotes.size(), 1u);
+  EXPECT_STREQ(parser.currentPage->footnotes[0].number, label.c_str());
+  EXPECT_STREQ(parser.currentPage->footnotes[0].href, href.c_str());
+  EXPECT_EQ(parser.pendingFootnoteCount, 0u);
+  EXPECT_EQ(parser.pendingFootnoteCapacity, 8u);
+}
 
 TEST_F(ChapterHtmlSlimParserTest, ParagraphWithHiddenAttributeShouldBeSkipped) {
   const XML_Char* attributes[] = {"hidden", "hidden", nullptr};
@@ -2446,6 +2498,65 @@ TEST_F(ChapterHtmlSlimParserTest, PassesIndentSettingsToNewTextBlock) {
     ASSERT_NE(parser.currentTextBlock, nullptr);
     EXPECT_EQ(parser.currentTextBlock->paragraphIndentSpaces, 5);
   }
+}
+
+TEST_F(ChapterWidowOrphanTest, FullPageMovesOnlyCarriedLinksWithoutCopyingTheirHrefs) {
+  paragraph(1);
+  paragraph(1);
+  parser.currentPageNextY = 32;
+  parser.recentLineCount = 2;
+  parser.recentLineOffsets[0] = 0;
+  parser.recentLineOffsets[1] = 10;
+  for (int i = 0; i < 30; ++i) {
+    const std::string href = "#index-" + std::to_string(i);
+    ASSERT_TRUE(parser.currentPage->addLink(href.c_str(), 0, 0, 8, 16));
+  }
+  ASSERT_TRUE(parser.currentPage->addLink("#carried-one", 0, 16, 8, 16));
+  ASSERT_TRUE(parser.currentPage->addLink("#carried-two", 8, 16, 8, 16));
+  const char* first = parser.currentPage->links[30].href();
+  const char* second = parser.currentPage->links[31].href();
+  ASSERT_TRUE(parser.canCarry(1));
+  parser.breakPageCarryingLines(1, 1, 20);
+  ASSERT_EQ(pages.size(), 1u);
+  EXPECT_EQ(pages[0]->links.size(), 30u);
+  ASSERT_EQ(parser.currentPage->links.size(), 2u);
+  EXPECT_EQ(parser.currentPage->links[0].href(), first);
+  EXPECT_EQ(parser.currentPage->links[1].href(), second);
+  EXPECT_EQ(parser.currentPage->links[0].y, 0);
+  EXPECT_EQ(parser.currentPage->links[1].y, 0);
+  EXPECT_FALSE(parser.layoutOom);
+}
+
+TEST_F(ChapterHtmlSlimParserTest, FullPageLinkCacheRoundTripPreservesLegacyRecordWidth) {
+  const ScopedTempDir tempDir;
+  const auto path = (tempDir.path() / "links.bin").string();
+  const std::string longest = "#" + std::string(FOOTNOTE_HREF_LEN - 2, 'h');
+  Page page;
+  ASSERT_TRUE(page.addLink(longest.c_str(), 0, 0, 8, 16));
+  for (size_t i = 1; i < Page::MAX_LINKS_PER_PAGE; ++i) {
+    const std::string href = "#index-" + std::to_string(i);
+    ASSERT_TRUE(page.addLink(href.c_str(), i, i + 1, 8, 16));
+  }
+  {
+    HalFile file;
+    ASSERT_TRUE(file.open(path.c_str(), "wb"));
+    ASSERT_TRUE(page.serialize(file));
+  }
+  HalFile input;
+  ASSERT_TRUE(input.open(path.c_str(), "rb"));
+  EXPECT_EQ(input.size(), 3 * sizeof(uint16_t) + Page::MAX_LINKS_PER_PAGE *
+                                               (FOOTNOTE_HREF_LEN + 4 * sizeof(int16_t)));
+  auto restored = Page::deserialize(input);
+  ASSERT_NE(restored, nullptr);
+  ASSERT_EQ(restored->links.size(), page.links.size());
+  for (size_t i = 0; i < page.links.size(); ++i) {
+    EXPECT_STREQ(restored->links[i].href(), page.links[i].href());
+    EXPECT_EQ(restored->links[i].x, page.links[i].x);
+    EXPECT_EQ(restored->links[i].y, page.links[i].y);
+    EXPECT_EQ(restored->links[i].width, page.links[i].width);
+    EXPECT_EQ(restored->links[i].height, page.links[i].height);
+  }
+  EXPECT_EQ(input.position(), input.size());
 }
 
 TEST_F(ChapterWidowOrphanTest, CarriedReferenceKeepsItsFootnote) {
