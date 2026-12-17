@@ -209,10 +209,14 @@ void WifiSelectionActivity::startWifiScan(const bool autoScan, const bool retry)
 #else
   WiFi.mode(WIFI_STA);
 #endif
+  scanRetriesLeft = SCAN_RETRIES;
+  requestScan();
+}
+
+void WifiSelectionActivity::requestScan() {
   WiFi.disconnect();
   delay(100);
-
-  // Start async scan
+  scanRequestedAt = millis();
   WiFi.scanNetworks(true);  // true = async scan
 }
 
@@ -237,7 +241,20 @@ void WifiSelectionActivity::processWifiScanResults() {
   }
 
   if (scanResult < 0) {
-    if (retryEmptyScan()) return;
+    // A refused scan is not an empty completed scan. Wait for the failed join
+    // to settle, then retry in place without restarting the radio or UI.
+    if (scanResult == WIFI_SCAN_FAILED) {
+      const unsigned long sinceRequest = millis() - scanRequestedAt;
+      if (scanRetriesLeft > 0 && sinceRequest < SCAN_REFUSED_WITHIN_MS) {
+        if (sinceRequest < SCAN_RETRY_DELAY_MS) return;
+        --scanRetriesLeft;
+        LOG_DBG("WIFI", "Scan failed, retrying (%u left)", static_cast<unsigned>(scanRetriesLeft));
+        requestScan();
+        return;
+      }
+    }
+    // A timed-out scan is not repeated. Completed empty results retain the
+    // separate bounded Razor-Crest retry path below.
     WiFi.scanDelete();
     networks.clear();
     realNetworkCount = 0;

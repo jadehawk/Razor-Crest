@@ -146,6 +146,7 @@ class EpubReaderActivity final : public ReaderActivity {
   int lastObservedSpineIndex = -1;
   int lastObservedPage = -1;
   int lastObservedPageCount = -1;
+  bool lastObservedAtEnd = false; // last checkpoint observation was confirmed book end
   // Chapter title shown in the status bar, cached per spine item.
   mutable int statusTitleSpine = -1;
   mutable std::string statusTitle;
@@ -298,6 +299,10 @@ class EpubReaderActivity final : public ReaderActivity {
   void getBookSeries(std::string& name, std::string& index) override;
   std::string getBookThumbBmpPath() const override { return epub ? epub->getThumbBmpPath() : ""; }
   int getProgressBasisPoints() const override;
+  // On the book's last page, with its chapter fully laid out (a partial layout's page total is an estimate).
+  bool onLastPageOfBook() const;
+  // The book percent at the end of the current page: as the status bar and toolbar show it.
+  int pageEndPercent() const;
   void renderBook() override;
   void onEndOfBookRendered() override;
 
@@ -318,6 +323,8 @@ class EpubReaderActivity final : public ReaderActivity {
   void onEndOfBookReplaced() override;
 
   bool skipLoopDelay() override;
+  // Auto page turn is reading without input, so it must not trip the sleep timeout.
+  bool preventAutoSleep() override { return automaticPageTurnActive; }
 
   ScreenshotInfo getScreenshotInfo() const override;
   CrossPointPosition getCurrentPosition() const;

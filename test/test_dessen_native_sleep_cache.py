@@ -63,7 +63,8 @@ class DessenNativeSleepCacheTests(unittest.TestCase):
         self.assertIn("MAX_EMPTY_SCAN_RETRIES = 2", header)
         self.assertIn("if (!retry) emptyScanRetries = 0;", src)
         self.assertIn("if (emptyScanRetries >= MAX_EMPTY_SCAN_RETRIES) return false;", src)
-        self.assertIn("if (retryEmptyScan()) return;", src)
+        self.assertIn("sinceRequest < SCAN_REFUSED_WITHIN_MS", src)
+        self.assertIn("if (sinceRequest < SCAN_RETRY_DELAY_MS) return;", src)
         self.assertIn("if (realNetworkCount == 0 && retryEmptyScan()) return;", src)
         self.assertIn("startWifiScan(autoConnecting && !manualRequested, true);", src)
 
