@@ -16,7 +16,9 @@ migration = settings[migration_start:settings.index("\n  }", migration_start) + 
 
 panel = (ROOT / "src/activities/util/FrontlightPanelActivity.cpp").read_text()
 preview_setup = panel[panel.index("    static constexpr fui::Rotation rotations[]"):panel.index("    const fui::Rect row = screen.takeTop(kQuickControlSize)")]
-preview_draw = panel[panel.index("      screen.target().bitmap(iconRect"):panel.index("      // A tile whose function")]
+preview_start = panel.index("    static constexpr fui::Rotation rotations[]")
+preview_draw = panel[panel.index("      screen.target().bitmap(iconRect", preview_start):
+                     panel.index("      // A tile whose function", preview_start)]
 reader = (ROOT / "src/activities/reader/ReaderUtils.h").read_text()
 detect_turn = reader[reader.index("struct FrontPageTurnButtons"):reader.index("struct TouchPageTurn")]
 
