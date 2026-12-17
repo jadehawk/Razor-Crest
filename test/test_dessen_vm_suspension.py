@@ -16,7 +16,7 @@ class SuspensionTests(unittest.TestCase):
         self.assertIn("wc_AesGcmDecrypt", APP)
         self.assertNotIn("file.write(memory", APP)
 
-    def test_guest_memory_returns_only_after_clean_reboot(self):
+    def test_non_psram_guest_memory_returns_only_after_clean_reboot(self):
         stage = APP.split("bool DessenAppActivity::resumeNetwork()",1)[1].split("bool DessenAppActivity::restoreContinuation()",1)[0]
         self.assertNotIn("makeUniqueNoThrow", stage)
         self.assertNotIn("host.attachMemory", stage)
@@ -34,7 +34,8 @@ class SuspensionTests(unittest.TestCase):
         self.assertLess(boot.index("memcmp(services->permissionDigest()"), boot.index("importNetworkRequest("))
         self.assertLess(boot.index("readSnapshot(REQUEST_SNAPSHOT"), boot.index("importNetworkRequest("))
         self.assertLess(boot.index("importNetworkRequest("), boot.index("startNetworkWork()"))
-        self.assertIn("haveResume = !haveNetwork", APP)
+        self.assertIn("haveNetwork = activeTicket.magic == NETWORK_MAGIC;", APP)
+        self.assertIn("haveResume = activeTicket.magic == RESUME_MAGIC;", APP)
         self.assertIn("activeTicket.key, true, 1", APP)
 
     def test_request_is_bounded_and_reauthorized(self):
@@ -78,7 +79,8 @@ class SuspensionTests(unittest.TestCase):
         self.assertIn("networkCancelled_.load", NET)
         transport = (ROOT/"src/network/HttpDownloader.cpp").read_text()
         self.assertIn("cancelFlag->load", transport)
-        self.assertIn("millis() - started >= 60000", transport)
+        self.assertIn("HTTP_TIMEOUT_MS = 60000", transport)
+        self.assertIn("http.setTimeout(HTTP_TIMEOUT_MS)", transport)
 
     def test_navigation_release_survives_running_redraw(self):
         loop = APP.split("void DessenAppActivity::loop()",1)[1].split("void DessenAppActivity::render(",1)[0]

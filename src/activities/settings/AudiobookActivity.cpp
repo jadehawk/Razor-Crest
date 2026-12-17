@@ -592,8 +592,25 @@ void AudiobookActivity::restoreAudioOutput() {
     connectStartupHeadphones(prefs.address,prefs.name);
   });
 }
+void AudiobookActivity::resumeAfterWifiRestart() {
+  if (!session.canPlay()) return;
+  const auto prefs = readAudioPreferences();
+  if (resumeBluetooth) {
+    auto target = prefs;
+    // This is an already requested playback, not a new startup preference.
+    // Do not silently play on the speaker if the selected headset is missing.
+    if (!findSavedHeadphone(target)) return;
+    connectStartupHeadphones(target.address, target.name);
+    if (!bt::headphoneConnected()) return;
+  } else {
+    // An earlier automatic speaker fallback must not overwrite the preferred headset.
+    session.automaticSpeaker = !prefs.address.empty();
+  }
+  LOG_INF("AUDIO", "Resuming playback after clean Wi-Fi heap recovery");
+  session.play([this](bool wait){if(wait)requestUpdateAndWait();else requestUpdate(true);}, false);
+}
+
 void AudiobookActivity::connectStartupHeadphones(const std::string& address,const std::string& name) {
-  session.cancelBootPreparation();
   const State previous=state.load();
   state=State::Loading;requestUpdateAndWait();
   const bool ok=bt::prepareHeadphoneMode()&&bt::connectHeadphones(address.c_str(),name.c_str());
@@ -1063,12 +1080,12 @@ bool AudiobookSession::wifiActive() const {
   return esp_wifi_get_mode(&mode)==ESP_OK && mode!=WIFI_MODE_NULL;
 }
 
-void AudiobookSession::initializeFeature(bool suppressWarmup) {
+void AudiobookSession::initializeFeature() {
   bt::audioRailRecoveryPermission()=[](){
     return !AudiobookSession::instance().networkPreparationActive();
   };
   enabled=readAudioPreferences().enabled;
-  if(featureEnabled()&&!suppressWarmup)scheduleBootPreparation();
+  // Feature availability is purely a preference. Start hardware on demand.
 }
 
 bool AudiobookSession::setFeatureEnabled(bool value) {
@@ -1076,8 +1093,7 @@ bool AudiobookSession::setFeatureEnabled(bool value) {
   auto prefs=readAudioPreferences();prefs.enabled=value;
   if(!writeAudioPreferences(prefs))return false;
   enabled=value;
-  if(value)scheduleBootPreparation();
-  else release(true);
+  if(!value)release(true);
   return true;
 }
 
@@ -1098,6 +1114,22 @@ void AudiobookSession::persistAudioSettings() {
 void AudiobookSession::recoveryTarget(std::string& address,std::string& name) {
   auto prefs=readAudioPreferences();
   if(findSavedHeadphone(prefs)){address=prefs.address;name=prefs.name;}
+}
+
+bool AudiobookSession::preparePlaybackRestart(bool bluetooth) {
+  checkpoint();
+  if (savedPosition != position.load() || savedVolume != volume.load() ||
+      savedSpeed != speedPercent.load()) return false;
+  // Verify last-book identity before handing off to the startup restore path.
+  std::string data;
+  if (!readAudioJson(LAST_BOOK, data)) return false;
+  JsonDocument doc;
+  if (deserializeJson(doc, data) || path != (doc["path"] | "")) return false;
+  if (bluetooth) {
+    const auto prefs = readAudioPreferences();
+    if (prefs.address != bt::audioBus().headphonePeerAddress) return false;
+  }
+  return true;
 }
 
 void AudiobookSession::rememberOutput() {
@@ -1153,7 +1185,14 @@ void AudiobookActivity::setPlaybackHealthProbes(bool enabled) {
 }
 
 void AudiobookActivity::loop() {
-  if(session.restorePending){session.begin();session.restorePending=false;restoreLastBook();if(duration.load())restoreAudioOutput();requestUpdate();return;}
+  if(session.restorePending){
+    session.begin();session.restorePending=false;restoreLastBook();
+    if(resumePlayback){
+      resumePlayback=false;
+      if(duration.load())resumeAfterWifiRestart();
+    }else if(duration.load())restoreAudioOutput();
+    requestUpdate();return;
+  }
   if(mappedInput.wasReleased(MappedInputManager::Button::Back)){finish();return;}
   if(mappedInput.wasReleased(MappedInputManager::Button::Confirm)){activateIndex(PlayPause);return;}
   // Use the physical side keys, independent of reader page-turn settings.

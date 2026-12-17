@@ -15,15 +15,13 @@ class AudiobookSession final {
   enum class State { Empty, Loading, Paused, Playing, Finished, Failed };
   enum class DisconnectPolicy : unsigned { Pause, Continue, RetryPause, RetryContinue };
   // Feature preference is initialized once after SD mount, before the homepage.
-  void initializeFeature(bool suppressWarmup = false);
+  void initializeFeature();
   void prepareForNetwork();
   bool networkPreparationActive() const;
   bool featureEnabled() const { return enabled.load(); }
   bool setFeatureEnabled(bool value);
-  void cancelBootPreparation();
-  bool isPreparingSpeaker() const { return preparingSpeaker.load(); }
   bool isRecovering() const { return recovering.load(); }
-  bool hasPendingResume() const { return (isRecovering() && resumeAfterRecovery.load()) || pendingWarmPlay.load(); }
+  bool hasPendingResume() const { return isRecovering() && resumeAfterRecovery.load(); }
   void setManualPairing(bool value) { manualPairing=value; }
   void setDisconnectPolicy(DisconnectPolicy value) { disconnectPolicy=value; }
   void cancelAudioRouteChange();
@@ -42,7 +40,7 @@ class AudiobookSession final {
   void checkpoint();
   void release(bool confirmSpeaker = false);
   bool tick();
-  void play(const Redraw& redraw = {});
+  void play(const Redraw& redraw = {}, bool allowRestart = true);
   void pause();
   void seekTo(uint32_t ms, const Redraw& redraw = {});
   void previousChapter(const Redraw& redraw = {});
@@ -56,14 +54,10 @@ class AudiobookSession final {
   HalMemory::PsramBuffer coverPixels, coverGrayPixels;
   uint16_t coverWidth=0, coverHeight=0;
   bool restorePending=true, engaged=false;
-  std::atomic<bool> enabled{false}, preparingSpeaker{false}, pendingWarmPlay{false};
-  bool warmupScheduled=false;
-  uint32_t warmupAt=0;
+  std::atomic<bool> enabled{false};
   std::atomic<uint32_t> networkPreparedAt{0};
   std::atomic<bool> networkPrepared{false};
   bool wifiActive() const;
-  bool serviceBootPreparation();
-  void scheduleBootPreparation();
   std::atomic<State> state{State::Empty};
   std::atomic<uint32_t> duration{0}, position{0};
   std::atomic<unsigned> chapter{0}, chapters{0}, indexing{0};
@@ -85,6 +79,7 @@ class AudiobookSession final {
   void begin();
   void persistAudioSettings();
   void rememberOutput();
+  bool preparePlaybackRestart(bool bluetooth);
   void openBook(const std::string& selected, const Redraw& redraw);
   void loadBookMedia(CompressedAudio::Format);
   void rememberLastBook();

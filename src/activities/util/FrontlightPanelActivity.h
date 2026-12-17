@@ -20,6 +20,7 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
   uint8_t volume = 0;
   Activity* const media;
   bool audiobookControls = false;
+  bool audiobookVolume = false;
   void runAudiobookControl(int index);
   bool lightOn = false;
   // lightOn is seeded from the live hardware state (Frontlight.isOn()), which
@@ -64,6 +65,8 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
   void adjustBrightness(int delta);
   void adjustWarmth(int delta);
   void adjustVolume(int delta);
+  void applyVolume(uint8_t value);
+  bool hasVolumeControl() const { return media || audiobookVolume; }
   void toggleLight();
   void runTile(int idx);
   // Copy the panel's live brightness/warmth/lightOn into SETTINGS and save if

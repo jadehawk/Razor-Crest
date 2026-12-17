@@ -16,7 +16,7 @@
 
 #include <cstdio>
 #include <utility>
-#ifndef BOARD_HAS_PSRAM
+#if !defined(BOARD_HAS_PSRAM) || FREEINK_DEVICE_METALIO_EINK4_PLUS
 #include <esp_attr.h>
 #include <esp_system.h>
 #include <wolfssl/wolfcrypt/aes.h>
@@ -29,6 +29,8 @@
 #include "StatsImportActivity.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
+#include "activities/util/ConfirmationActivity.h"
+#include "network/MetalioWifiDiagnostics.h"
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
 #include "util/ReadingHistoryMigration.h"
@@ -85,7 +87,7 @@ DessenAppActivity::DessenAppActivity(GfxRenderer& renderer, MappedInputManager& 
 #endif
 }
 
-#ifndef BOARD_HAS_PSRAM
+#if !defined(BOARD_HAS_PSRAM) || FREEINK_DEVICE_METALIO_EINK4_PLUS
 
 namespace {
 constexpr uint32_t SNAPSHOT_BLOCK = 256;
@@ -270,6 +272,11 @@ bool DessenAppActivity::suspendNetwork() {
 
 bool DessenAppActivity::resumeNetwork() {
   if (!suspended) return false;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // PSRAM can hold the restored guest while the station remains connected.
+  // Only the pre-join reset is necessary; do not reset a successful radio.
+  return restoreWifiContinuation();
+#else
   services->releaseNetworkRadio();
   activeTicket.magic = 0;
   activeTicket.responseOffset = services->networkResponseOffset();
@@ -298,6 +305,7 @@ bool DessenAppActivity::resumeNetwork() {
   clearTicket(activeTicket);
   discardSnapshot();
   return false;
+#endif
 }
 
 bool DessenAppActivity::restoreContinuation() {
@@ -318,6 +326,43 @@ bool DessenAppActivity::restoreContinuation() {
   Storage.remove(REQUEST_SNAPSHOT);
   return ok;
 }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+bool DessenAppActivity::restoreWifiContinuation() {
+  activeTicket.responseOffset = activeTicket.responseSize = 0;
+  activeTicket.result = services->networkResult();
+  haveResume = true;
+  auto restore = [this] {
+    if (!loadApp()) return false;
+    services->restoreNetworkBuffers(memory.get());
+    if (!restoreContinuation()) return false;
+    // Keep ownership until this activity exits, not just until restoration.
+    suspended = false;
+    discardSnapshot();
+    requestUpdate();
+    LOG_INF("DSN", "Metalio Wi-Fi recovery: guest restored without another restart");
+    return true;
+  };
+  if (RenderLock::heldByCurrentTask()) return restore();
+  RenderLock lock;
+  return restore();
+}
+
+bool DessenAppActivity::recoverWifiJoin(bool afterFailure) {
+  if (suspended || !memory || !services || !services->wifiJoinPending()) return false;
+  auto& audio = AudiobookSession::instance();
+  if (audio.isPlaying() || audio.isRecovering() || audio.hasPendingResume()) return false;
+  audio.prepareForNetwork();
+  const auto heap = HalMemory::getInternalHeap();
+  if (!afterFailure && heap.freeBytes >= 96 * 1024 && heap.largestBlockBytes >= 48 * 1024) return false;
+  if (!services->prepareWifiRestart(afterFailure)) return false;
+  LOG_INF("DSN", "Metalio Wi-Fi recovery: %s; internal free=%u largest=%u",
+          afterFailure ? "saved connection failed" : "heap pressure before join",
+          static_cast<unsigned>(heap.freeBytes), static_cast<unsigned>(heap.largestBlockBytes));
+  // This can only serialize an untransmitted standalone Wi-Fi join. If the
+  // snapshot cannot be made, the resident path/picker remains available.
+  return suspendNetwork();
+}
+#endif
 #else
 void DessenAppActivity::abandonResume() {}
 bool DessenAppActivity::takeResumePath(std::string&, bool&) {
@@ -328,7 +373,7 @@ bool DessenAppActivity::takeResumePath(std::string&, bool&) {
 
 DessenAppActivity::~DessenAppActivity() {
   stopNetworkWork();
-#ifndef BOARD_HAS_PSRAM
+#if !defined(BOARD_HAS_PSRAM) || FREEINK_DEVICE_METALIO_EINK4_PLUS
   if (services) services->cancelSuspendedNetwork();
   discardSnapshot();
   clearTicket(activeTicket);
@@ -350,12 +395,17 @@ void DessenAppActivity::onExit() {
   }
   stopNetworkWork();
   if (services) services->cancelReadingStats();
-#ifndef BOARD_HAS_PSRAM
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (services) services->releaseNetworkRadio();
+#endif
+#if !defined(BOARD_HAS_PSRAM) || FREEINK_DEVICE_METALIO_EINK4_PLUS
   if (suspended) {
     discardSnapshot();
     clearTicket(activeTicket);
     clearTicket(rebootTicket);
+#ifndef BOARD_HAS_PSRAM
     silentRestart();
+#endif
   }
 #endif
   Activity::onExit();
@@ -378,7 +428,21 @@ void DessenAppActivity::runNetworkWork(void* context) {
 
 bool DessenAppActivity::startNetworkWork() {
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  AudiobookSession::instance().prepareForNetwork();
+  auto& audio = AudiobookSession::instance();
+  audio.prepareForNetwork();
+  // Reject a new radio initialization before allocating the worker if audio
+  // is using the heap. Do not interrupt playback or silently restart it.
+  if (services->wifiJoinPending() &&
+      (audio.isPlaying() || audio.isRecovering() || audio.hasPendingResume()) &&
+      !MetalioWifiDiagnostics::canInitialize(MetalioWifiDiagnostics::WORKER_RESERVE)) {
+    const char* message = MetalioWifiDiagnostics::initializationFailureMessage();
+    LOG_ERR("DSN", "%s", message);
+    services->failNetwork();
+    auto notice = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, "Wi-Fi unavailable", message,
+                                                         tr(STR_BACK), tr(STR_OK_BUTTON), true);
+    if (notice) startActivityForResult(std::move(notice), [this](const ActivityResult&) { requestUpdate(); });
+    return false;
+  }
   const auto heap = HalMemory::getInternalHeap();
   LOG_INF("DSN", "Before network worker: internal free=%u largest=%u",
           static_cast<unsigned>(heap.freeBytes), static_cast<unsigned>(heap.largestBlockBytes));
@@ -458,7 +522,7 @@ void DessenAppActivity::onEnter() {
     return;
   }
   services->setHintContext(&renderer, &mappedInput);
-#ifndef BOARD_HAS_PSRAM
+#if !defined(BOARD_HAS_PSRAM) || FREEINK_DEVICE_METALIO_EINK4_PLUS
   if (haveLaunchRetry) {
     const bool valid =
         appPath == activeTicket.appPath && memcmp(services->permissionDigest(), activeTicket.manifestDigest, 32) == 0;
@@ -514,7 +578,7 @@ void DessenAppActivity::startAuthorizedApp() {
     allocationFailed = false;
 #endif
     if (loadApp()) {
-#ifndef BOARD_HAS_PSRAM
+#if !defined(BOARD_HAS_PSRAM) || FREEINK_DEVICE_METALIO_EINK4_PLUS
       if (haveResume && !restoreContinuation()) {
         lock.unlock();
         leaveApp();
@@ -613,7 +677,7 @@ void DessenAppActivity::openWifiPicker() {
     if (services->wifiPickerFinished(connected)) {
       if (startNetworkWork()) return;
     }
-#ifndef BOARD_HAS_PSRAM
+#if !defined(BOARD_HAS_PSRAM) || FREEINK_DEVICE_METALIO_EINK4_PLUS
     if (suspended && !resumeNetwork()) {
       lock.unlock();
       leaveApp();
@@ -627,6 +691,9 @@ void DessenAppActivity::openWifiPicker() {
     complete(false);
     return;
   }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  services->claimWifiPickerRadio();
+#endif
   startActivityForResult(std::move(picker), [complete](const ActivityResult& result) {
     complete(!result.isCancelled && std::holds_alternative<WifiResult>(result.data));
   });
@@ -654,11 +721,21 @@ void DessenAppActivity::loop() {
       return;
     }
     if (services->takeWifiPickerRequest()) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+      {
+        RenderLock lock;
+        if (recoverWifiJoin(true)) {
+          lock.unlock();
+          leaveApp();  // only reached if shutdown superseded the reboot
+          return;
+        }
+      }
+#endif
       openWifiPicker();
       return;
     }
     RenderLock lock;
-#ifndef BOARD_HAS_PSRAM
+#if !defined(BOARD_HAS_PSRAM) || FREEINK_DEVICE_METALIO_EINK4_PLUS
     if (suspended && !resumeNetwork()) {
       lock.unlock();
       leaveApp();
@@ -735,6 +812,13 @@ void DessenAppActivity::loop() {
           leaveApp();  // only reached if the reboot was superseded
         }
 #else
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+        if (recoverWifiJoin(false)) {
+          lock.unlock();
+          leaveApp();
+          return;
+        }
+#endif
         if (!startNetworkWork()) requestUpdate();
 #endif
       } else if (services->readingStatsBusy()) {

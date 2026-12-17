@@ -8,18 +8,10 @@
 #include <algorithm>
 #include <string_view>
 #include "activities/RenderLock.h"
+#include "SilentRestart.h"
+#include "network/MetalioWifiDiagnostics.h"
 
 namespace bt=freeink::metalio;
-
-void AudiobookSession::scheduleBootPreparation() {
-  warmupScheduled=true;warmupAt=millis();
-}
-
-void AudiobookSession::cancelBootPreparation() {
-  warmupScheduled=false;pendingWarmPlay=false;
-  if(isPreparingSpeaker())bt::cancelSpeakerWarmup();
-  preparingSpeaker=false;
-}
 
 bool AudiobookSession::networkPreparationActive() const {
   return (networkPrepared.load() && millis()-networkPreparedAt.load()<5000) || wifiActive();
@@ -27,45 +19,9 @@ bool AudiobookSession::networkPreparationActive() const {
 
 void AudiobookSession::prepareForNetwork() {
   networkPreparedAt=millis();networkPrepared=true;
-  if(warmupScheduled||isPreparingSpeaker()){
-    const bool requested=pendingWarmPlay.load();
-    cancelBootPreparation();
-    pendingWarmPlay=requested; // honor a queued Play once networking is idle
-  }
   // The playback task owns the stretch buffer while playing. Do not stop
   // audio, drop its connection or discard the decoder's PSRAM-backed index.
   if(!isPlaying()&&!isRecovering()&&state!=State::Loading)audio.releaseIdleBuffers();
-}
-
-bool AudiobookSession::serviceBootPreparation() {
-  if(!featureEnabled())return false;
-  if(!warmupScheduled&&!isPreparingSpeaker()&&!pendingWarmPlay.load())return false;
-  if(networkPreparationActive()){
-    if(warmupScheduled||isPreparingSpeaker()){
-      const bool requested=pendingWarmPlay.load();
-      cancelBootPreparation();pendingWarmPlay=requested;return true;
-    }
-    return false;
-  }
-  if(!warmupScheduled&&!isPreparingSpeaker()&&pendingWarmPlay.exchange(false)){
-    if(hasBook()&&state!=State::Loading)play();
-    return true;
-  }
-  auto result=bt::SpeakerWarmupResult::Pending;
-  if(warmupScheduled){
-    if(millis()-warmupAt<1000)return false;
-    warmupScheduled=false;
-    result=bt::beginSpeakerWarmup();
-    preparingSpeaker=result==bt::SpeakerWarmupResult::Pending;
-    if(isPreparingSpeaker())return true;
-  }else if(isPreparingSpeaker()){
-    result=bt::serviceSpeakerWarmup();
-    if(result==bt::SpeakerWarmupResult::Pending)return false;
-  }else return false;
-  preparingSpeaker=false;
-  const bool resume=pendingWarmPlay.exchange(false);
-  if(resume&&hasBook()&&state!=State::Loading)play();
-  return true;
 }
 
 void AudiobookSession::updateChapter() {
@@ -100,12 +56,11 @@ bool AudiobookSession::serviceRouteRecovery() {
   updateAudioOutput();
   if(resume && (result==bt::RouteRecoveryResult::Connected ||
       (automaticSpeaker&&(disconnectPolicy==DisconnectPolicy::Continue ||
-                          disconnectPolicy==DisconnectPolicy::RetryContinue))))play();
+                          disconnectPolicy==DisconnectPolicy::RetryContinue))))play({}, false);
   return true;
 }
 
 void AudiobookSession::cancelAudioRouteChange() {
-  cancelBootPreparation();
   pause();
   if(isRecovering())bt::cancelRouteRecovery();
   recovering=false;resumeAfterRecovery=false;automaticSpeaker=false;
@@ -161,17 +116,32 @@ void AudiobookSession::openBook(const std::string& selected,const Redraw& redraw
   if(redraw)redraw(false);
 }
 
-void AudiobookSession::play(const Redraw& redraw) {
+void AudiobookSession::play(const Redraw& redraw, bool allowRestart) {
   if(!featureEnabled())return;
   updateAudioOutput();
   if(!canPlay()||isPlaying())return;
-  if(isPreparingSpeaker()||warmupScheduled||(pendingWarmPlay.load()&&networkPreparationActive())){
-    if(state==State::Finished){position=0;state=State::Paused;}
-    pendingWarmPlay=true;
-    if(redraw)redraw(false);
-    return;
-  }
   if(position.load()>=duration.load())position=0;
+  // Wi-Fi can leave S31 internal heap fragmented even after the radio is off.
+  // Check before allocating playback buffers; a clean boot never repeats this.
+  if (allowRestart && MetalioWifiDiagnostics::initializedThisBoot() && !wifiActive()) {
+    auto heap = HalMemory::getInternalHeap();
+    if (heap.freeBytes < 96 * 1024 || heap.largestBlockBytes < 48 * 1024) {
+      audio.releaseIdleBuffers();
+      heap = HalMemory::getInternalHeap();
+    }
+    if (heap.freeBytes < 96 * 1024 || heap.largestBlockBytes < 48 * 1024) {
+      const bool bluetooth = bt::headphoneConnected();
+      LOG_INF("AUDIO", "Post-Wi-Fi playback recovery: internal free=%u largest=%u",
+              static_cast<unsigned>(heap.freeBytes), static_cast<unsigned>(heap.largestBlockBytes));
+      if (preparePlaybackRestart(bluetooth)) {
+        silentRestartToAudiobook(bluetooth);
+      } else {
+        LOG_ERR("AUDIO", "Playback recovery cancelled: could not verify saved session");
+        state=State::Failed; if(redraw)redraw(false);
+      }
+      return;
+    }
+  }
   state=State::Loading;if(redraw)redraw(true);
   if(audio.resumeBook(position.load(),volume.load(),speedPercent.load())){
     state=State::Playing;lastSave=lastUpdate=millis();
@@ -181,7 +151,7 @@ void AudiobookSession::play(const Redraw& redraw) {
 }
 
 void AudiobookSession::pause() {
-  resumeAfterRecovery=false;pendingWarmPlay=false;
+  resumeAfterRecovery=false;
   if(state==State::Playing){
     const bool finished=!audio.isPlaying()&&audio.playbackSucceeded();
     position=audio.pauseBook();
@@ -199,7 +169,7 @@ void AudiobookSession::seekTo(uint32_t ms,const Redraw& redraw) {
   position=std::min(ms,duration.load());
   state=position.load()>=duration.load()?State::Finished:State::Paused;
   updateChapter();saveProgress();
-  if(resume&&state!=State::Finished)play(redraw);
+  if(resume&&state!=State::Finished)play(redraw, false);
 }
 
 AudiobookSession& AudiobookSession::instance() {
@@ -229,7 +199,7 @@ void AudiobookSession::nextChapter(const Redraw& redraw) {
 }
 
 void AudiobookSession::togglePlayback(const Redraw& redraw) {
-  if(isPlaying()||isRecovering()||pendingWarmPlay.load())pause();else play(redraw);
+  if(isPlaying()||isRecovering())pause();else play(redraw);
   if(redraw)redraw(false);
 }
 
@@ -261,11 +231,10 @@ void AudiobookSession::checkpoint() {
 
 bool AudiobookSession::tick() {
   if(!featureEnabled())return false;
-  const bool prepared=serviceBootPreparation();
-  if(!engaged||isPreparingSpeaker())return prepared;
+  if(!engaged)return false;
   if(isRecovering())return serviceRouteRecovery();
   bt::serviceHeadphoneHealth(!isPlaying()||playbackHealthProbes.load());
-  bool changed=updateAudioOutput()||prepared;
+  bool changed=updateAudioOutput();
   if(isPlaying()){
     const auto now=millis();
     if(!audio.isPlaying()){
@@ -286,7 +255,6 @@ bool AudiobookSession::tick() {
 }
 
 void AudiobookSession::release(bool confirmSpeaker) {
-  cancelBootPreparation();
   if(!engaged)return;
   pause();checkpoint();
   if(isRecovering())bt::cancelRouteRecovery();

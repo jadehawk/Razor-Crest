@@ -79,7 +79,9 @@ void FrontlightPanelActivity::onEnter() {
   if (media) volume=static_cast<uint8_t>(std::clamp(media->controlCenterVolume(),0,100));
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   const auto& audiobook = AudiobookSession::instance();
-  audiobookControls = mappedInput.hasTouch() && !media && audiobook.featureEnabled() && audiobook.hasBook() && !activityManager.hasAudiobookActivity();
+  audiobookVolume = mappedInput.hasTouch() && !media && audiobook.featureEnabled() && audiobook.hasBook();
+  audiobookControls = audiobookVolume && !activityManager.hasAudiobookActivity();
+  if (audiobookVolume) volume = audiobook.currentVolume();
 #endif
 
   // Seed the touch tile's restore mode from the live setting, so toggling off
@@ -122,7 +124,7 @@ void FrontlightPanelActivity::onExit() {
   persistLightSettings();
   if (media) media->controlCenterClosed();
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  if (audiobookControls) AudiobookSession::instance().checkpoint();
+  if (audiobookVolume) AudiobookSession::instance().checkpoint();
 #endif
   Activity::onExit();
 }
@@ -148,9 +150,8 @@ void FrontlightPanelActivity::onWarmthEvent(const fui::ActionEvent& event, void*
 
 void FrontlightPanelActivity::onVolumeEvent(const fui::ActionEvent& event, void* user) {
   auto* self=static_cast<FrontlightPanelActivity*>(user);
-  if (!self->media || event.dragPermille<0) return;
-  self->volume=percentFromPermille(event.dragPermille);
-  self->media->setControlCenterVolume(self->volume);
+  if (!self->hasVolumeControl() || event.dragPermille<0) return;
+  self->applyVolume(percentFromPermille(event.dragPermille));
 }
 
 void FrontlightPanelActivity::onVolumeStepEvent(const fui::ActionEvent& event, void* user) {
@@ -180,12 +181,18 @@ void FrontlightPanelActivity::runAudiobookControl(int index) {
 #endif
 }
 
-void FrontlightPanelActivity::adjustVolume(int delta) {
-  if (!media) return;
-  const auto next=static_cast<uint8_t>(std::clamp(int(volume)+delta,0,100));
-  if (next==volume) return;
-  volume=next;media->setControlCenterVolume(next);
+void FrontlightPanelActivity::applyVolume(uint8_t value) {
+  if (!hasVolumeControl() || value == volume) return;
+  volume = value;
+  if (media) media->setControlCenterVolume(value);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  else if (audiobookVolume) AudiobookSession::instance().setVolume(value);
+#endif
   requestUpdate();
+}
+
+void FrontlightPanelActivity::adjustVolume(int delta) {
+  applyVolume(static_cast<uint8_t>(std::clamp(int(volume)+delta,0,100)));
 }
 
 void FrontlightPanelActivity::onToggleEvent(const fui::ActionEvent&, void* user) {
@@ -299,6 +306,13 @@ bool FrontlightPanelActivity::handleHomeGesture() {
 
 void FrontlightPanelActivity::loop() {
   if (media) media->controlCenterTick();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Returning from the full player may have changed volume with its side keys.
+  if (audiobookVolume && !draggingSlider && volume != AudiobookSession::instance().currentVolume()) {
+    volume = AudiobookSession::instance().currentVolume();
+    requestUpdate();
+  }
+#endif
   const auto touch = routeTouch(mappedInput, false, /*routeHeld=*/true);
   if (touch.routed) {
     if (app.invalidated()) requestUpdate();
@@ -370,7 +384,7 @@ int FrontlightPanelActivity::computePanelBottom() const {
     }
     y += tokens.spaceSm;
   }
-  if (media) y += lineHeight + tokens.spaceMd + kSliderRowHeight + 2 * tokens.spaceMd;
+  if (hasVolumeControl()) y += lineHeight + tokens.spaceMd + kSliderRowHeight + 2 * tokens.spaceMd;
   if (audiobookControls) y += kQuickControlSize + tokens.spaceMd;
   // Icons are touch targets, so a buttons-only board gets no row and the
   // sheet is exactly the frontlight controls.
@@ -463,7 +477,7 @@ void FrontlightPanelActivity::buildPanelScreen(UiScreen& screen) {
     screen.spacer(theme.spaceSm);
   }
 
-  if (media) addSliderRow(screen, "Volume", volume, ACTION_VOLUME, ACTION_VOLUME_STEP, false);
+  if (hasVolumeControl()) addSliderRow(screen, "Volume", volume, ACTION_VOLUME, ACTION_VOLUME_STEP, false);
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   if (audiobookControls) {
     const auto& audiobook = AudiobookSession::instance();

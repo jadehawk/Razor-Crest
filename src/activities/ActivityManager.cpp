@@ -402,15 +402,20 @@ void ActivityManager::goToSettings(const SettingsSection openSection) {
   replaceActivity(std::make_unique<SettingsListActivity>(renderer, mappedInput, openSection));
 }
 
-void ActivityManager::goToAudiobook() {
+bool ActivityManager::goToAudiobook(bool resumePlayback, bool resumeBluetooth) {
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  if (!AudiobookSession::instance().featureEnabled()) return;
-  auto player = makeUniqueNoThrow<AudiobookActivity>(renderer, mappedInput);
+  if (!AudiobookSession::instance().featureEnabled()) return false;
+  auto player = makeUniqueNoThrow<AudiobookActivity>(renderer, mappedInput, resumePlayback, resumeBluetooth);
   if (!player) {
     LOG_ERR("ACT", "OOM: audiobook activity");
-    return;
+    return false;
   }
   replaceActivity(std::move(player));
+  return true;
+#else
+  (void)resumePlayback;
+  (void)resumeBluetooth;
+  return false;
 #endif
 }
 

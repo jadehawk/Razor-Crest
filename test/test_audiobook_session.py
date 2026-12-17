@@ -10,7 +10,12 @@ STUBS = {
     "HalMemory.h": """#pragma once
 #include <memory>
 #include <cstdint>
-namespace HalMemory { using PsramBuffer=std::unique_ptr<uint8_t[]>; }
+namespace HalMemory {
+using PsramBuffer=std::unique_ptr<uint8_t[]>;
+struct Stats { unsigned freeBytes,largestBlockBytes; };
+inline Stats heap{106900,73716};
+inline Stats getInternalHeap(){return heap;}
+}
 """,
     "Arduino.h": """#pragma once
 #include <cstdint>
@@ -25,7 +30,9 @@ inline bool checkFileExtension(std::string_view path,std::string_view ext){
 }
 }
 """,
-    "Logging.h": "#pragma once\n#define LOG_ERR(...) ((void)0)\n",
+    "Logging.h": "#pragma once\n#define LOG_ERR(...) ((void)0)\n#define LOG_INF(...) ((void)0)\n",
+    "SilentRestart.h": "#pragma once\ninline unsigned audioRestarts=0; inline bool restartBluetooth=false; inline void silentRestartToAudiobook(bool bt){++audioRestarts;restartBluetooth=bt;}\n",
+    "network/MetalioWifiDiagnostics.h": "#pragma once\nnamespace MetalioWifiDiagnostics { inline bool initialized=false; inline bool initializedThisBoot(){return initialized;} }\n",
     "MetalioAudio.h": """#pragma once
 namespace freeink::metalio {
 inline bool selected=false,connected=false,unresponsive=false;
@@ -108,6 +115,8 @@ TEST = r'''
 #include <Arduino.h>
 #include <MetalioAudio.h>
 #include "activities/RenderLock.h"
+#include "SilentRestart.h"
+#include "network/MetalioWifiDiagnostics.h"
 #include <cassert>
 #include <cstdio>
 
@@ -116,10 +125,10 @@ static uint32_t saved=0;
 static unsigned saves=0,mediaLoads=0,remembered=0,volumeSaves=0;
 static bool wifiOn=false;
 bool AudiobookSession::wifiActive() const{return wifiOn;}
-void AudiobookSession::initializeFeature(bool suppressWarmup){if(featureEnabled()&&!suppressWarmup)scheduleBootPreparation();}
+void AudiobookSession::initializeFeature(){}
 bool AudiobookSession::setFeatureEnabled(bool value){
   if(value==featureEnabled())return true;
-  enabled=value;if(value)scheduleBootPreparation();else release(true);return true;
+  enabled=value;if(!value)release(true);return true;
 }
 void AudiobookSession::begin(){if(!engaged){engaged=true;volume=50;}}
 void AudiobookSession::loadBookMedia(CompressedAudio::Format){++mediaLoads;metadataReady=true;}
@@ -131,6 +140,8 @@ void AudiobookSession::saveProgress(){
 }
 void AudiobookSession::persistAudioSettings(){++volumeSaves;}
 void AudiobookSession::rememberOutput(){}
+static bool canSaveRestart=true;
+bool AudiobookSession::preparePlaybackRestart(bool){checkpoint();return canSaveRestart;}
 void AudiobookSession::recoveryTarget(std::string& a,std::string& n){a="001122334455";n="Test";}
 class AudiobookActivity {
  public:
@@ -144,16 +155,12 @@ int main(){
   auto& s=AudiobookSession::instance();
   assert(!s.hasBook()&&!s.isPlaying()&&!s.tick()&&!s.featureEnabled());
   nowMs=5000;assert(!s.tick()&&bt::warmStarts==0);
-  assert(s.setFeatureEnabled(true));nowMs+=999;assert(!s.tick()&&bt::warmStarts==0);
-  ++nowMs;assert(s.tick()&&s.isPreparingSpeaker()&&!s.isRecovering()&&!s.isPlaying()&&bt::warmStarts==1);
-  assert(s.setFeatureEnabled(false)&&!s.isPreparingSpeaker()&&bt::warmCancels==1);
-  assert(s.setFeatureEnabled(true));nowMs+=1000;assert(s.tick()&&s.isPreparingSpeaker());
-  bt::warmResult=bt::SpeakerWarmupResult::Ready;
-  assert(s.tick()&&!s.isPreparingSpeaker()&&!s.isPlaying()&&HalAudio::opens==0);
-  // Wi-Fi cancels an already running warmup; no idle restart afterward.
-  assert(s.setFeatureEnabled(false));bt::warmResult=bt::SpeakerWarmupResult::Pending;
-  assert(s.setFeatureEnabled(true));nowMs+=1000;assert(s.tick()&&s.isPreparingSpeaker());
-  s.prepareForNetwork();assert(!s.isPreparingSpeaker()&&s.networkPreparationActive());
+  assert(s.setFeatureEnabled(true));nowMs+=10000;
+  s.initializeFeature();
+  assert(!s.tick()&&bt::warmStarts==0&&HalAudio::opens==0);
+  assert(s.setFeatureEnabled(false)&&bt::warmStarts==0);
+  assert(s.setFeatureEnabled(true));s.prepareForNetwork();
+  assert(s.networkPreparationActive());
   wifiOn=true;nowMs+=6000;assert(s.networkPreparationActive()&&!s.tick());
   wifiOn=false;assert(!s.networkPreparationActive());
   {AudiobookActivity screen;screen.open("/book.m4b");}
@@ -237,15 +244,31 @@ int main(){
   {AudiobookActivity screen;screen.open("/book.m4b");}
   assert(s.hasBook()&&s.elapsedMs()==12000&&mediaLoads==2&&HalAudio::opens==2);
   assert(s.setFeatureEnabled(false)&&!s.hasBook()&&!s.featureEnabled());
-  assert(s.setFeatureEnabled(true));nowMs+=6000;bt::warmResult=bt::SpeakerWarmupResult::Pending;
-  assert(s.tick()&&s.isPreparingSpeaker());
+  assert(s.setFeatureEnabled(true));nowMs+=6000;assert(!s.tick());
   {AudiobookActivity screen;screen.open("/book.m4b");}
-  s.play();assert(s.hasPendingResume()&&!s.isPlaying());
-  s.pause();assert(!s.hasPendingResume());
-  s.play();s.prepareForNetwork();wifiOn=true;
-  assert(s.hasPendingResume()&&!s.isPlaying()&&!s.isPreparingSpeaker());
-  nowMs+=6000;s.tick();assert(s.hasPendingResume()&&!s.isPlaying());
-  wifiOn=false;assert(s.tick()&&s.isPlaying()&&!s.hasPendingResume());
+  assert(!s.isPlaying()&&bt::warmStarts==0);
+  s.play();assert(s.isPlaying()&&!s.hasPendingResume());
+  s.pause();assert(!s.isPlaying());s.prepareForNetwork();
+  wifiOn=true;nowMs+=6000;s.tick();assert(!s.isPlaying()&&bt::warmStarts==0);
+  wifiOn=false;s.play();assert(s.isPlaying());
+  // A post-Wi-Fi start uses a clean heap restart only when the radio is off
+  // and the measured heap is fragmented. Never restart an ongoing session.
+  using MetalioWifiDiagnostics::initialized;
+  initialized=true;HalMemory::heap={86808,25588};
+  auto oldResumes=HalAudio::resumes;
+  s.play();assert(s.isPlaying()&&audioRestarts==0&&HalAudio::resumes==oldResumes);
+  s.nextChapter();assert(s.isPlaying()&&audioRestarts==0); // in-session seek
+  s.pause();wifiOn=true;s.play();assert(s.isPlaying()&&audioRestarts==0);
+  s.pause();wifiOn=false;canSaveRestart=false;
+  s.play();assert(!s.isPlaying()&&audioRestarts==0);
+  canSaveRestart=true;s.play();assert(!s.isPlaying()&&audioRestarts==1&&!restartBluetooth);
+  bt::selected=bt::connected=true;s.play();assert(!s.isPlaying()&&audioRestarts==2&&restartBluetooth);
+  // Once booted into the player, the automatic resume is not recursive.
+  s.play({},false);assert(s.isPlaying()&&audioRestarts==2);
+  s.pause();HalMemory::heap={106900,73716};
+  s.play();assert(s.isPlaying()&&audioRestarts==2); // sufficiently healthy heap
+  s.pause();initialized=false;HalMemory::heap={86808,25588};
+  s.play();assert(s.isPlaying()&&audioRestarts==2); // fresh boot
   s.release();HalAudio::failOpen=true;
   {AudiobookActivity screen;screen.open("/book.m4b");}
   assert(!s.hasBook()&&!HalAudio::opened&&!s.isPlaying());

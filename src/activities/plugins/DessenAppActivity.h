@@ -78,6 +78,8 @@ class DessenAppActivity final : public Activity {
 #ifndef BOARD_HAS_PSRAM
   dessenlaunch::Recovery launchRecovery;
   bool allocationFailed = false;
+#endif
+#if !defined(BOARD_HAS_PSRAM) || FREEINK_DEVICE_METALIO_EINK4_PLUS
   bool suspendNetwork();
   bool resumeNetwork();
   bool restoreContinuation();
@@ -85,6 +87,10 @@ class DessenAppActivity final : public Activity {
   std::string snapshotPath;
   uint8_t snapshotKey[32]{};
   bool suspended = false;
+#endif
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  bool recoverWifiJoin(bool afterFailure);
+  bool restoreWifiContinuation();
 #endif
 };
 

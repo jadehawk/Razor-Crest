@@ -92,7 +92,7 @@ class ActivityManager {
   void goToUsbDrive();
   // openSection jumps straight into one group (End = the section list).
   void goToSettings(SettingsSection openSection = SettingsSection::End);
-  void goToAudiobook();
+  bool goToAudiobook(bool resumePlayback = false, bool resumeBluetooth = false);
   void goToFileBrowser(std::string path = {});
   bool goToLibrary();
   void goToBrowser();

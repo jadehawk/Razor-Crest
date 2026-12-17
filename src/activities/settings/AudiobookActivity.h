@@ -8,8 +8,10 @@
 
 class AudiobookActivity final : public Activity, private UiAppHost {
  public:
-  AudiobookActivity(GfxRenderer& renderer, MappedInputManager& input)
-      : Activity("Audiobook",renderer,input), UiAppHost(renderer) {}
+  AudiobookActivity(GfxRenderer& renderer, MappedInputManager& input,
+                    bool resumePlayback = false, bool resumeBluetooth = false)
+      : Activity("Audiobook",renderer,input), UiAppHost(renderer),
+        resumePlayback(resumePlayback), resumeBluetooth(resumeBluetooth) {}
   void onEnter() override;
   void loop() override;
   void render(RenderLock&&) override;
@@ -50,6 +52,7 @@ class AudiobookActivity final : public Activity, private UiAppHost {
   std::atomic<bool>& playbackHealthProbes=session.playbackHealthProbes;
   ButtonNavigator volumeButtons{200, 500};
   char loadingText[40]{};
+  bool resumePlayback=false, resumeBluetooth=false;
   void adjustVolume(int delta);
   void buildScreen(UiScreen&);
   static void screenFn(UiScreen&,void*);
@@ -60,6 +63,7 @@ class AudiobookActivity final : public Activity, private UiAppHost {
   void chooseAudioOutput();
   void updateAudioOutput();
   void restoreAudioOutput();
+  void resumeAfterWifiRestart();
   void connectStartupHeadphones(const std::string& address,const std::string& name);
   void openBook(const std::string&);
   void pause();

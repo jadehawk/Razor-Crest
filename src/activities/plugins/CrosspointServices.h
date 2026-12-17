@@ -1,6 +1,7 @@
 #pragma once
 #if CROSSPOINT_DESSEN_APPS
 
+#include <BoardConfig.h>
 #include <freeink/DessenServices.h>
 
 #include "DessenPermissions.h"
@@ -111,7 +112,12 @@ class CrosspointServices : public dessen::Services {
   bool takeWifiPickerRequest();
   // True means a detached request still needs its worker, false means completed.
   bool wifiPickerFinished(bool connected);
-#ifndef BOARD_HAS_PSRAM
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  bool wifiJoinPending() const;
+  bool prepareWifiRestart(bool retryFromPicker);
+  void claimWifiPickerRadio();
+#endif
+#if !defined(BOARD_HAS_PSRAM) || FREEINK_DEVICE_METALIO_EINK4_PLUS
   bool detachNetworkBuffers(const uint8_t* base, uint32_t size);
   void restoreNetworkBuffers(uint8_t* base);
   bool exportNetworkRequest(std::unique_ptr<uint8_t[]>& data, uint32_t& size) const;
@@ -194,7 +200,7 @@ class CrosspointServices : public dessen::Services {
   int pollSavedWifi();
   bool beginSavedWifi(const std::string& ssid);
   void finishSavedWifi(bool connected);
-#ifndef BOARD_HAS_PSRAM
+#if !defined(BOARD_HAS_PSRAM) || FREEINK_DEVICE_METALIO_EINK4_PLUS
   bool networkDetached_ = false;
   bool radioOwned_ = false;
   void completeSuspendedNetwork();

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <BoardConfig.h>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -74,6 +75,10 @@ class WifiSelectionActivity final : public Activity, private UiAppHost {
   // Connection result
   std::string connectedIP;
   std::string connectionError;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  bool radioStartBlocked = false;
+  void failRadioStart();
+#endif
 
   // Password to potentially save (from keyboard or saved credentials)
   std::string enteredPassword;

@@ -70,9 +70,9 @@ struct FakeWifi {
   }
   void setScanMethod(int){}
   void setSortMethod(int){}
-  void begin(const char* s,const char*){
+  int begin(const char* s,const char*){
     assert(resetBeforeBegin && radio==WIFI_STA && !automatic);
-    resetBeforeBegin=false;current=s;attempts.emplace_back(s);state=WL_DISCONNECTED;
+    resetBeforeBegin=false;current=s;attempts.emplace_back(s);state=WL_DISCONNECTED;return state;
   }
   int scanNetworks(bool async){assert(async&&!automatic);scanning=true;++scanCount;return WIFI_SCAN_RUNNING;}
   int scanComplete(){return scanResult;}
@@ -82,6 +82,7 @@ struct FakeWifi {
   int32_t RSSI(int i){return visible.at(i).second;}
 } WiFi;
 void esp_wifi_scan_stop(){WiFi.scanning=false;}
+namespace MetalioWifiDiagnostics { void snapshot(const char*){} }
 '''
 
 TESTS = r'''
@@ -159,7 +160,7 @@ int main(){
   { CrosspointServices s; s.interactiveWifi_=true;
     assert(s.requestWifiPicker() && s.takeWifiPickerRequest());
     assert(!s.wifiPickerFinished(false) && s.done_ && s.result_==DSN_ERR_IO); }
-#ifndef BOARD_HAS_PSRAM
+#if !defined(BOARD_HAS_PSRAM) || FREEINK_DEVICE_METALIO_EINK4_PLUS
   reset();
   { CrosspointServices s; s.interactiveWifi_=true; s.networkDetached_=true;
     assert(s.requestWifiPicker() && s.takeWifiPickerRequest());
@@ -170,6 +171,24 @@ int main(){
     assert(s.requestWifiPicker() && s.takeWifiPickerRequest());
     assert(!s.wifiPickerFinished(false) && s.done_ && !s.radioOwned_ && s.result_==DSN_ERR_IO); }
 #endif
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  reset();
+  { CrosspointServices s;
+    assert(!s.prepareWifiRestart(false));
+    s.pending_=CrosspointServices::Op::Net;assert(!s.prepareWifiRestart(true));
+    s.pending_=CrosspointServices::Op::WifiStart;
+    s.permissions_.allowed=false;assert(!s.prepareWifiRestart(false));
+    s.permissions_.allowed=true;s.networkCancelled_=true;assert(!s.prepareWifiRestart(false));
+    s.networkCancelled_=false;s.wifiPhase_=CrosspointServices::WifiPhase::Connecting;
+    assert(!s.prepareWifiRestart(true));
+    s.wifiPhase_=CrosspointServices::WifiPhase::Idle;
+    WiFi.state=WL_CONNECTED;assert(!s.prepareWifiRestart(false));
+    WiFi.state=WL_DISCONNECTED;
+    assert(s.prepareWifiRestart(false)&&!s.interactiveWifi_);
+    s.pending_=CrosspointServices::Op::WifiConnecting;
+    assert(s.prepareWifiRestart(true)&&s.interactiveWifi_&&s.pending_==CrosspointServices::Op::WifiStart);
+    s.networkDetached_=true;assert(!s.prepareWifiRestart(true)); }
+#endif
   std::cout<<"Saved Wi-Fi and interactive picker regression scenarios passed\n";
 }
 '''
@@ -178,11 +197,17 @@ def main():
     src = SOURCE.read_text(encoding="utf-8")
     hdr = HEADER.read_text(encoding="utf-8")
     methods = src.split("// One nonblocking connection state machine", 1)[1]
-    methods = "namespace {" + methods.split("namespace {", 1)[1].split("#ifndef BOARD_HAS_PSRAM", 1)[0]
-    fields = hdr.split("  enum class WifiPhase", 1)[1].split("#ifndef BOARD_HAS_PSRAM", 1)[0]
+    methods = "namespace {" + methods.split("namespace {", 1)[1].split("#if !defined(BOARD_HAS_PSRAM) || FREEINK_DEVICE_METALIO_EINK4_PLUS", 1)[0]
+    fields = hdr.split("  enum class WifiPhase", 1)[1].split("#if !defined(BOARD_HAS_PSRAM) || FREEINK_DEVICE_METALIO_EINK4_PLUS", 1)[0]
     declaration = "struct CrosspointServices {\n  enum class WifiPhase" + fields + r"""
     std::atomic<bool> networkCancelled_{false};
     bool done_=false,networkDetached_=false,radioOwned_=false;
+    enum class Op { None, WifiStart, WifiConnecting, Net };
+    Op pending_=Op::None;
+    struct Perm { bool allowed=true; bool allowsHandoff() const{return allowed;} } permissions_;
+    bool wifiJoinPending() const;
+    bool prepareWifiRestart(bool retryFromPicker);
+    void claimWifiPickerRadio();
     int result_=0;
     bool takeWifiPickerRequest();
     bool wifiPickerFinished(bool connected);
@@ -200,6 +225,9 @@ def main():
         subprocess.run([os.environ.get("CXX", "g++"), "-std=c++17", "-O0", str(cpp), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
         subprocess.run([os.environ.get("CXX", "g++"), "-std=c++17", "-O0", "-DBOARD_HAS_PSRAM", str(cpp), "-o", str(exe)], check=True)
+        subprocess.run([str(exe)], check=True)
+        subprocess.run([os.environ.get("CXX", "g++"), "-std=c++17", "-O0", "-DBOARD_HAS_PSRAM",
+                        "-DFREEINK_DEVICE_METALIO_EINK4_PLUS=1", str(cpp), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
 
 if __name__ == "__main__":

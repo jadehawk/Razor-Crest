@@ -20,6 +20,7 @@
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "network/MetalioWifiDiagnostics.h"
 #include "util/PluginEvents.h"
 
 namespace fui = freeink::ui;
@@ -111,6 +112,9 @@ void WifiSelectionActivity::onEnter() {
   selectedSSID.clear();
   connectedIP.clear();
   connectionError.clear();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  radioStartBlocked = false;
+#endif
   enteredPassword.clear();
   usedSavedPassword = false;
   savePromptSelection = 0;
@@ -198,8 +202,13 @@ void WifiSelectionActivity::startWifiScan(const bool autoScan, const bool retry)
   // Set WiFi mode to station
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   AudiobookSession::instance().prepareForNetwork();
-#endif
+  if (!WiFi.mode(WIFI_STA)) {
+    failRadioStart();
+    return;
+  }
+#else
   WiFi.mode(WIFI_STA);
+#endif
   WiFi.disconnect();
   delay(100);
 
@@ -481,6 +490,18 @@ void WifiSelectionActivity::showNetworkListFromAutoConnect() {
   requestUpdate();
 }
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+void WifiSelectionActivity::failRadioStart() {
+  radioStartBlocked = true;
+  autoConnecting = false;
+  connectionError = !MetalioWifiDiagnostics::canInitialize()
+                        ? MetalioWifiDiagnostics::initializationFailureMessage()
+                        : tr(STR_ERROR_GENERAL_FAILURE);
+  state = WifiSelectionState::CONNECTION_FAILED;
+  requestUpdate();
+}
+#endif
+
 void WifiSelectionActivity::attemptConnection() {
   state = autoConnecting ? WifiSelectionState::AUTO_CONNECTING : WifiSelectionState::CONNECTING;
   connectionStartTime = millis();
@@ -491,10 +512,21 @@ void WifiSelectionActivity::attemptConnection() {
   WiFi.persistent(false);  // Credentials are managed by WifiCredentialStore; suppress SDK NVS auto-connect
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   AudiobookSession::instance().prepareForNetwork();
-#endif
+  // If scanning left a station up, tear it down before testing the heap.
+  // Do not initialize an otherwise-off radio only to immediately destroy it.
+  if (WiFi.getMode() & WIFI_MODE_STA) {
+    WiFi.disconnect(true, true);
+    delay(100);
+  }
+  if (!MetalioWifiDiagnostics::canInitialize()) {
+    failRadioStart();
+    return;
+  }
+#else
   WiFi.mode(WIFI_STA);
   WiFi.disconnect(true, true);  // Abort any in-progress SDK auto-connect and clear NVS-saved SSID
   delay(100);
+#endif
 
   // Scan all channels so networks with multiple APs use the strongest matching
   // BSSID instead of the first match found by the framework's default fast scan.
@@ -513,11 +545,18 @@ void WifiSelectionActivity::attemptConnection() {
     LOG_ERR("WIFI", "Failed to read station MAC for hostname (err=%d)", static_cast<int>(macResult));
   }
 
-  if (selectedRequiresPassword && !enteredPassword.empty()) {
-    WiFi.begin(selectedSSID.c_str(), enteredPassword.c_str());
-  } else {
-    WiFi.begin(selectedSSID.c_str());
+  const auto beginStatus = selectedRequiresPassword && !enteredPassword.empty()
+                               ? WiFi.begin(selectedSSID.c_str(), enteredPassword.c_str())
+                               : WiFi.begin(selectedSSID.c_str());
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  LOG_INF("WIFID", "Manual WiFi.begin returned %d", static_cast<int>(beginStatus));
+  MetalioWifiDiagnostics::snapshot("Manual join begin");
+  if (beginStatus == WL_CONNECT_FAILED && !MetalioWifiDiagnostics::canInitialize()) {
+    failRadioStart();
+    return;
   }
+#endif
+  (void)beginStatus;
 }
 
 void WifiSelectionActivity::checkConnectionStatus() {
@@ -606,6 +645,9 @@ void WifiSelectionActivity::checkConnectionStatus() {
   const unsigned long timeoutMs = autoConnecting ? AUTO_CONNECTION_TIMEOUT_MS : CONNECTION_TIMEOUT_MS;
   if (millis() - connectionStartTime > timeoutMs) {
     LOG_INF("WIFI", "Join timed out: status=%d free=%u largest=%u", static_cast<int>(status), static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    MetalioWifiDiagnostics::snapshot("Manual join timeout");
+#endif
     WiFi.disconnect();
     connectionError = tr(STR_ERROR_CONNECTION_TIMEOUT);
     if (autoConnecting) {
@@ -762,6 +804,12 @@ void WifiSelectionActivity::loop() {
   if (state == WifiSelectionState::CONNECTION_FAILED) {
     if (mappedInput.wasPressed(MappedInputManager::Button::Back) ||
         mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+      if (radioStartBlocked) {
+        onComplete(false); // Resource pressure is not a bad password.
+        return;
+      }
+#endif
       // If we were auto-connecting or using a saved credential, offer to forget
       // the network
       if (autoConnecting || usedSavedPassword) {
@@ -1122,7 +1170,13 @@ void WifiSelectionActivity::renderConnectionFailed(const Rect* screen, const The
 
   UITheme::drawCenteredText(renderer, *screen, UI_12_FONT_ID, top - 20, tr(STR_CONNECTION_FAILED), true,
                             EpdFontFamily::BOLD);
-  UITheme::drawCenteredText(renderer, *screen, UI_10_FONT_ID, top + 20, connectionError.c_str());
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (connectionError == "Pause audiobook playback to connect to Wi-Fi.") {
+    UITheme::drawCenteredText(renderer, *screen, UI_10_FONT_ID, top + 20, "Pause audiobook playback");
+    UITheme::drawCenteredText(renderer, *screen, UI_10_FONT_ID, top + 20 + height, "to connect to Wi-Fi.");
+  } else
+#endif
+    UITheme::drawCenteredText(renderer, *screen, UI_10_FONT_ID, top + 20, connectionError.c_str());
 
   // Use centralized button hints
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_DONE), "", "");

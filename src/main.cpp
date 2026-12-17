@@ -183,13 +183,15 @@ constexpr uint32_t SILENT_REBOOT_TARGET_SETTINGS = 2;
 constexpr uint32_t SILENT_REBOOT_TARGET_JOIN_NETWORK = 3;
 constexpr uint32_t SILENT_REBOOT_TARGET_DESSEN = 4;
 constexpr uint32_t SILENT_REBOOT_TARGET_XTC_RECOVERY = 5;
-constexpr uint32_t SILENT_REBOOT_TARGET_MAX = SILENT_REBOOT_TARGET_XTC_RECOVERY;
+constexpr uint32_t SILENT_REBOOT_TARGET_AUDIOBOOK = 6;
+constexpr uint32_t SILENT_REBOOT_TARGET_MAX = SILENT_REBOOT_TARGET_AUDIOBOOK;
 constexpr uint32_t SILENT_REBOOT_LIGHT_ON = 1U << 0;
 constexpr uint32_t SILENT_REBOOT_READER_ORIENTATION_VALID = 1U << 1;
 constexpr uint32_t SILENT_REBOOT_READER_ORIENTATION_SHIFT = 2;
 constexpr uint32_t SILENT_REBOOT_READER_ORIENTATION_MASK = 0x3U;
 // Bits 1-3 belong to Razor-Crest's reader orientation snapshot.
 constexpr uint32_t SILENT_REBOOT_SUPPRESS_POWER = 1U << 4;
+constexpr uint32_t SILENT_REBOOT_AUDIOBOOK_BT = 1U << 5;
 
 // How the device is coming back to life, resolved once at boot. Both resume
 // flows suppress the splash and leave the panel holding its pre-boot frame; a
@@ -242,12 +244,13 @@ static void armSilentReboot(const uint32_t target) {
 
 // Returns instead of rebooting when sleep supersedes the reboot; callers keep
 // running in that case.
-static void silentRestartTo(const uint32_t target, const char* targetName) {
+static void silentRestartTo(const uint32_t target, const char* targetName, uint32_t extraPayload = 0) {
   if (deepSleepInProgress) return;  // sleeping supersedes the heap-defrag reboot
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   AudiobookSession::instance().release();
 #endif
   armSilentReboot(target);
+  silentRebootPayload |= extraPayload;
   LOG_DBG("MAIN", "Silent restart (target=%s)", targetName);
   // E-ink retains the previous frame until the target's first paint lands
   // (~2-3s). Without an overlay, users don't see the reboot and fire input
@@ -270,6 +273,12 @@ void silentRestartToReader() { silentRestartTo(SILENT_REBOOT_TARGET_READER, "rea
 void silentRestartToXtcReader() { silentRestartTo(SILENT_REBOOT_TARGET_XTC_RECOVERY, "xtc-recovery"); }
 
 void silentRestartToSettings() { silentRestartTo(SILENT_REBOOT_TARGET_SETTINGS, "settings"); }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+void silentRestartToAudiobook(bool bluetooth) {
+  silentRestartTo(SILENT_REBOOT_TARGET_AUDIOBOOK, "audiobook",
+                  bluetooth ? SILENT_REBOOT_AUDIOBOOK_BT : 0);
+}
+#endif
 
 #if CROSSPOINT_DESSEN_APPS
 void silentRestartToDessen(const std::string&) { silentRestartTo(SILENT_REBOOT_TARGET_DESSEN, "dessen"); }
@@ -914,6 +923,9 @@ void setup() {
   const uint8_t readerOrientation = static_cast<uint8_t>(
       (silentRebootPayload >> SILENT_REBOOT_READER_ORIENTATION_SHIFT) & SILENT_REBOOT_READER_ORIENTATION_MASK);
   const bool suppressRestartPower = isSilentReboot && (silentRebootPayload & SILENT_REBOOT_SUPPRESS_POWER) != 0;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  const bool resumeAudiobookBluetooth = isSilentReboot && (silentRebootPayload & SILENT_REBOOT_AUDIOBOOK_BT) != 0;
+#endif
   silentRebootMagic = 0;
   silentRebootTarget = 0;
   silentRebootPayload = 0;
@@ -921,6 +933,7 @@ void setup() {
   gpio.begin();
   powerManager.begin();
 
+#if !FREEINK_DEVICE_METALIO_EINK4_PLUS
   // Board TX-power ceiling. It can only be set once WiFi has started, so it is
   // applied on every STA/AP start rather than at each place that brings WiFi up.
   if (BoardConfig::ACTIVE.wifiMaxTxPower != 0) {
@@ -931,20 +944,16 @@ void setup() {
     WiFi.onEvent(applyTxCap, ARDUINO_EVENT_WIFI_STA_START);
     WiFi.onEvent(applyTxCap, ARDUINO_EVENT_WIFI_AP_START);
   }
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  // The AP dropped the S31 for missing ACKs (802.11 reason 34) seconds after
-  // joining and NTP replies went missing. Alongside the profile's 15 dBm TX cap:
-  // no modem sleep from station start (the web server only turns it off once it
-  // starts, after the NTP wait) and 802.11b/g/n only (the S31's 11ax runs on a
-  // pre-release driver). Set before the station connects.
+#else
+  // Metalio Plus applies its radio policy synchronously through the driver
+  // wrappers in MetalioWifiDiagnostics.cpp. Never mutate the station from
+  // the asynchronous STA_START callback: changing protocol can restart it.
   WiFi.onEvent(
-      [](arduino_event_id_t, arduino_event_info_t) {
-        esp_err_t err = esp_wifi_set_ps(WIFI_PS_NONE);
-        if (err != ESP_OK) LOG_ERR("WIFI", "Disabling power save failed: %d", err);
-        err = esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N);
-        if (err != ESP_OK) LOG_ERR("WIFI", "Limiting to 802.11b/g/n failed: %d", err);
+      [](arduino_event_id_t, arduino_event_info_t info) {
+        LOG_INF("WIFI", "STA disconnected: reason=%u",
+                static_cast<unsigned>(info.wifi_sta_disconnected.reason));
       },
-      ARDUINO_EVENT_WIFI_STA_START);
+      ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
 #endif
 
   const auto resumedTimerPower = consumeTimedPowerWake();
@@ -1032,7 +1041,7 @@ void setup() {
   }
   SETTINGS.loadFromFile();
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  AudiobookSession::instance().initializeFeature(isSilentReboot);
+  AudiobookSession::instance().initializeFeature();
 #endif
   if (restoreReaderOrientation && readerOrientation < CrossPointSettings::ORIENTATION_COUNT) {
     SETTINGS.orientation = readerOrientation;  // Restore the live reader layout without writing to SD.
@@ -1261,6 +1270,11 @@ void setup() {
       DessenAppActivity::abandonResume();
       activityManager.goHome(HomeMenuItem::NONE, false, true);
     }
+#endif
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_AUDIOBOOK &&
+             AudiobookSession::instance().featureEnabled()) {
+    if (!activityManager.goToAudiobook(true, resumeAudiobookBluetooth)) activityManager.goHome();
 #endif
   } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_SETTINGS) {
     // Back out of the WiFi rows and the user is where they left off, not on Home.

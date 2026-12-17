@@ -51,6 +51,7 @@
 #include "RecentBooksStore.h"
 #include "components/UITheme.h"
 #include "network/HttpDownloader.h"
+#include "network/MetalioWifiDiagnostics.h"
 #include "sync/SyncEngine.h"
 #include "util/BookCacheUtils.h"
 #include "util/BookProgress.h"
@@ -1136,6 +1137,10 @@ int CrosspointServices::wifiConnectStart() {
   if (!permissions_.allowsHandoff()) return DSN_ERR_UNAVAILABLE;
   return 0;
 #endif
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // A repeated logical join on a live station needs neither a worker nor a reboot.
+  if (WiFi.status() == WL_CONNECTED) return 0;
+#endif
   networkCancelled_.store(false, std::memory_order_relaxed);
   pending_ = Op::WifiStart;
   done_ = false;
@@ -1144,7 +1149,11 @@ int CrosspointServices::wifiConnectStart() {
 
 int CrosspointServices::wifiConnectInteractiveStart() {
   const int rc = wifiConnectStart();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  interactiveWifi_ = rc == dessen::kPending;
+#else
   interactiveWifi_ = rc >= 0 || rc == dessen::kPending;
+#endif
   return rc;
 }
 
@@ -1153,8 +1162,10 @@ bool CrosspointServices::requestWifiPicker() {
   interactiveWifi_ = false;  // One picker per foreground operation, never a loop.
   wifiPickerRequested_ = true;
   finishSavedWifi(false);
-#ifndef BOARD_HAS_PSRAM
+#if !defined(BOARD_HAS_PSRAM)
   releaseNetworkRadio();
+#elif FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (networkDetached_) releaseNetworkRadio();
 #endif
   LOG_INF("DSN", "Opening native Wi-Fi selection");
   return true;
@@ -1168,7 +1179,10 @@ bool CrosspointServices::takeWifiPickerRequest() {
 
 bool CrosspointServices::wifiPickerFinished(bool connected) {
   connected = connected && WiFi.status() == WL_CONNECTED;
-#ifndef BOARD_HAS_PSRAM
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (!connected && !networkDetached_) releaseNetworkRadio();
+#endif
+#if !defined(BOARD_HAS_PSRAM) || FREEINK_DEVICE_METALIO_EINK4_PLUS
   if (networkDetached_) {
     radioOwned_ = true;
     if (connected) return true;  // HTTP has not started; continue original request.
@@ -1181,6 +1195,30 @@ bool CrosspointServices::wifiPickerFinished(bool connected) {
   done_ = true;
   return false;
 }
+
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+bool CrosspointServices::wifiJoinPending() const {
+  return !done_ && !networkDetached_ && WiFi.status() != WL_CONNECTED &&
+         !networkCancelled_.load(std::memory_order_relaxed) &&
+         (pending_ == Op::WifiStart || pending_ == Op::WifiConnecting);
+}
+
+void CrosspointServices::claimWifiPickerRadio() {
+  // A child picker may bring the radio up before returning a result. Claim
+  // its new connection now so even a forced exit can release it.
+  if (WiFi.status() != WL_CONNECTED) radioOwned_ = true;
+}
+
+bool CrosspointServices::prepareWifiRestart(bool retryFromPicker) {
+  if (!wifiJoinPending() || !permissions_.allowsHandoff()) return false;
+  // The saved attempt has ended, or has not begun. Only a join (never HTTP)
+  // may be replayed across this recovery restart.
+  if (wifiPhase_ != WifiPhase::Idle) return false;
+  pending_ = Op::WifiStart;
+  if (retryFromPicker) interactiveWifi_ = true;
+  return true;
+}
+#endif
 
 int CrosspointServices::kosyncAccount(uint8_t* out, uint32_t cap) {
   if (!permissions_.allowsKosyncRead()) return DSN_ERR_DENIED;
@@ -1331,6 +1369,11 @@ constexpr unsigned long SAVED_WIFI_TOTAL_MS = 35000;
 bool CrosspointServices::beginSavedWifi(const std::string& ssid) {
   const auto cred = WIFI_STORE.findCredential(ssid);
   if (!cred) return false;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // startSavedWifi has already excluded an existing connected station.
+  // This plugin is starting/replacing the station, so it owns cleanup.
+  radioOwned_ = true;
+#endif
   // Abort any existing station attempt before setting new configuration.
   // On a clean boot there is no initialized station to disconnect.
   if (WiFi.getMode() & WIFI_MODE_STA) {
@@ -1342,7 +1385,12 @@ bool CrosspointServices::beginSavedWifi(const std::string& ssid) {
   WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
   WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
   LOG_INF("DSN", "Wi-Fi attempting saved network");
-  WiFi.begin(cred->ssid.c_str(), cred->password.c_str());
+  const auto beginStatus = WiFi.begin(cred->ssid.c_str(), cred->password.c_str());
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  LOG_INF("WIFID", "Saved WiFi.begin returned %d", static_cast<int>(beginStatus));
+  MetalioWifiDiagnostics::snapshot("Saved join begin");
+#endif
+  (void)beginStatus;
   wifiStart_ = millis();
   wifiPhase_ = WifiPhase::Connecting;
   return true;
@@ -1414,6 +1462,9 @@ int CrosspointServices::pollSavedWifi() {
     LOG_INF("DSN", "Saved Wi-Fi attempt ended: status=%d elapsed=%u free=%u max_block=%u",
             static_cast<int>(status), static_cast<unsigned>(millis() - wifiStart_),
             static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    MetalioWifiDiagnostics::snapshot("Saved join failed");
+#endif
     WiFi.disconnect();
     if (!wifiScanned_) {
       wifiScanned_ = true;
@@ -1456,9 +1507,12 @@ int CrosspointServices::pollSavedWifi() {
   return DSN_ERR_IO;
 }
 
-#ifndef BOARD_HAS_PSRAM
+#if !defined(BOARD_HAS_PSRAM) || FREEINK_DEVICE_METALIO_EINK4_PLUS
 bool CrosspointServices::detachNetworkBuffers(const uint8_t* base, uint32_t size) {
   if (!permissions_.allowsHandoff() || !needsNetworkHeap() || networkDetached_ || !base) return false;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (pending_ != Op::WifiStart) return false;
+#endif
   if (pending_ == Op::Net || pending_ == Op::NetBatch) {
     // All guest ranges were validated by the dispatch. Check again before rebasing.
     auto valid = [base, size](const uint8_t* ptr, uint32_t len) {
@@ -1496,6 +1550,18 @@ void CrosspointServices::restoreNetworkBuffers(uint8_t* base) {
 // Pointer-free, bounded request record. It is encrypted by the activity before storage.
 bool CrosspointServices::exportNetworkRequest(std::unique_ptr<uint8_t[]>& data, uint32_t& size) const {
   if (!networkDetached_ || !permissions_.allowsHandoff()) return false;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (pending_ == Op::WifiStart) {
+    // Standalone join: no pointers, no HTTP body or response to serialize.
+    const uint32_t fields[] = {5u | (interactiveWifi_ ? 0x100u : 0u), 0, 0, 0, 0};
+    size = sizeof(fields);
+    data = makeUniqueNoThrow<uint8_t[]>(size);
+    if (!data) return false;
+    memcpy(data.get(), fields, size);
+    return true;
+  }
+  return false;  // Metalio recovery must never replay transport.
+#else
   const bool batch = pending_ == Op::NetBatch;
   const bool net = pending_ == Op::Net || batch;
   if (!net && pending_ != Op::Fetch) return false;
@@ -1521,6 +1587,7 @@ bool CrosspointServices::exportNetworkRequest(std::unique_ptr<uint8_t[]>& data, 
                           : reinterpret_cast<const uint8_t*>(dest_.data()),
            b);
   return true;
+#endif
 }
 
 bool CrosspointServices::importNetworkRequest(const uint8_t* data, uint32_t size, uint32_t guestSize) {
@@ -1528,6 +1595,16 @@ bool CrosspointServices::importNetworkRequest(const uint8_t* data, uint32_t size
   if (!data || size < sizeof(fields) || size > MAX_NETWORK_REQUEST || !permissions_.allowsHandoff()) return false;
   memcpy(fields, data, sizeof(fields));
   const uint32_t kind = fields[0] & ~0x100u, a = fields[1], b = fields[2], offset = fields[3], cap = fields[4];
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  (void)guestSize;
+  if (kind != 5 || a || b || offset || cap || size != sizeof(fields)) return false;
+  pending_ = Op::WifiStart;
+  interactiveWifi_ = (fields[0] & 0x100u) != 0;
+  networkCancelled_.store(false, std::memory_order_relaxed);
+  done_ = false;
+  networkDetached_ = true;
+  return true;
+#else
   if (kind < 1 || kind > 4 || !a || a > 1024 || b > ((kind == 1 || kind == 4) ? 8192u : 255u) ||
       size != sizeof(fields) + a + b || (kind != 4 && memchr(data + sizeof(fields), 0, a)))
     return false;
@@ -1571,6 +1648,7 @@ bool CrosspointServices::importNetworkRequest(const uint8_t* data, uint32_t size
   interactiveWifi_ = (fields[0] & 0x100u) != 0;
   networkDetached_ = true;
   return true;
+#endif
 }
 
 void CrosspointServices::releaseNetworkRadio() {
@@ -1597,7 +1675,12 @@ void CrosspointServices::completeSuspendedNetwork() {
   detachedBody_.reset();
   body_ = nullptr;
   out_ = nullptr;
-  releaseNetworkRadio();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // The restored PSRAM guest can coexist with Wi-Fi. Leave the successful
+  // standalone join up for its next HTTP request.
+  if (!(pending_ == Op::WifiStart && result_ == 0 && WiFi.status() == WL_CONNECTED))
+#endif
+    releaseNetworkRadio();
   done_ = true;
 }
 
@@ -1605,7 +1688,7 @@ void CrosspointServices::cancelSuspendedNetwork() { releaseNetworkRadio(); }
 #endif
 
 int CrosspointServices::poll() {
-#ifndef BOARD_HAS_PSRAM
+#if !defined(BOARD_HAS_PSRAM) || FREEINK_DEVICE_METALIO_EINK4_PLUS
   if (networkDetached_) return dessen::kPending;
 #endif
   if (!done_) return dessen::kPending;
@@ -1852,12 +1935,12 @@ bool CrosspointServices::serviceAsyncWork() {
   if (pending_ == Op::ReadingStats) return serviceReadingStats();
   if (networkCancelled_.load(std::memory_order_relaxed)) {
     failNetwork();
-#ifndef BOARD_HAS_PSRAM
+#if !defined(BOARD_HAS_PSRAM) || FREEINK_DEVICE_METALIO_EINK4_PLUS
     if (networkDetached_) completeSuspendedNetwork();
 #endif
     return true;
   }
-#ifndef BOARD_HAS_PSRAM
+#if !defined(BOARD_HAS_PSRAM) || FREEINK_DEVICE_METALIO_EINK4_PLUS
   // The guest has already released RAM. Reconnect only for an explicitly
   // authorized logical Wi-Fi session; preserve offline behavior otherwise.
   if (networkDetached_ &&
@@ -1961,7 +2044,7 @@ bool CrosspointServices::serviceAsyncWork() {
     interactiveWifi_ = false;
   }
   cleanupDownload();
-#ifndef BOARD_HAS_PSRAM
+#if !defined(BOARD_HAS_PSRAM) || FREEINK_DEVICE_METALIO_EINK4_PLUS
   if (networkDetached_) {
     completeSuspendedNetwork();
     return true;

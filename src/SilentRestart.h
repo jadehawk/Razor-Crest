@@ -11,6 +11,7 @@ void silentRestart();            // home screen
 void silentRestartToReader();    // currently-open book (APP_STATE.openEpubPath)
 void silentRestartToXtcReader(); // one-shot XTC/XTCH allocation recovery
 void silentRestartToSettings();  // settings screen
+void silentRestartToAudiobook(bool bluetooth); // Metalio Plus: resume requested playback
 // Reboot into the File Transfer > Join Network flow on a pristine heap, so the
 // WiFi + TLS working set has the contiguous RAM it needs on tight boards. A
 // no-op on touch boards (a soft reset would cycle their externally-powered
