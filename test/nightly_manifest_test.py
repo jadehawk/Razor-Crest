@@ -35,6 +35,8 @@ class NightlyManifestTests(unittest.TestCase):
         self.assertEqual(meta["source_commit"], COMMIT)
         self.assertEqual(meta["tag_name"], TAG)
         self.assertEqual(len(meta["assets"]), 9)
+        plus = next(a for a in meta["assets"] if a["name"].endswith("-metalio-eink4-plus.bin"))
+        self.assertEqual(plus["partition_layout"], "metalio-plus-shared-v1")
         self.assertIn(f"razor-crest-{VERSION}-picco.bin", {a["name"] for a in meta["assets"]})
         self.assertNotIn(f"razor-crest-{VERSION}-onepage.bin", {a["name"] for a in meta["assets"]})
         self.assertEqual(
@@ -63,8 +65,10 @@ class NightlyManifestTests(unittest.TestCase):
         path.write_bytes(original[:12] + b"\x09\0" + original[14:])
         with self.assertRaisesRegex(ValueError, "Invalid S31"):
             self.generate()
-        path.write_bytes(original + b"\0" * (0x780001 - len(original)))
-        with self.assertRaisesRegex(ValueError, "7.5 MiB"):
+        path.write_bytes(original + b"\0" * (0x7B0000 - len(original)))
+        self.generate()
+        path.write_bytes(original + b"\0" * (0x7B0001 - len(original)))
+        with self.assertRaisesRegex(ValueError, "7.6875 MiB"):
             self.generate()
         path.unlink()
         with self.assertRaisesRegex(ValueError, "missing"):

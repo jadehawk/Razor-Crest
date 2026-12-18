@@ -75,4 +75,4 @@ jobs:
           FILENAME: ${{ needs.build.outputs.filename }}
         run: |
           sha256sum --check SHA256SUMS.txt
-          gh release create "$TAG" "$FILENAME" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Razor-Crest Metalio E-Ink 4 Plus Beta" --notes "Experimental Plus-only ESP32-S31 firmware. Back up your data before testing. Not a stable release."
+          gh release create "$TAG" "$FILENAME" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Razor-Crest Metalio E-Ink 4 Plus Beta" --notes "Experimental Plus-only ESP32-S31 firmware. Back up your data before testing. Not a stable release. Partition layout: metalio-plus-shared-v1."

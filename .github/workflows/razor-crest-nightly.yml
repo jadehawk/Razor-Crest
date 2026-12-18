@@ -78,7 +78,9 @@ jobs:
             --base-version "$BASE_VERSION" --dist dist --output release-notes.md \
             --previous "$previous"
           mkdir -p site
-          cp dist/latest-nightly.json site/latest-nightly.json
+          cp dist/latest-nightly.json site/latest-nightly-shared-plus.json
+          # Old Plus installations cannot migrate their partition table through OTA.
+          jq '.assets |= map(select(.partition_layout != "metalio-plus-shared-v1"))' dist/latest-nightly.json > site/latest-nightly.json
           cat > site/index.html <<'HTML'
           <!doctype html>
           <html lang="en">

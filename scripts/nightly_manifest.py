@@ -34,11 +34,12 @@ def make_manifest(directory: Path, repo: str, tag: str, version: str, commit: st
         data = (directory / filename).read_bytes()
         if not (64 * 1024 <= len(data) <= MAX_FIRMWARE_BYTES) or data[0] != 0xE9:
             raise ValueError(f"Invalid ESP application firmware image: {filename}")
-        if device == "metalio-eink4-plus" and (len(data) > 0x780000 or int.from_bytes(data[12:14], "little") != 0x0020):
-            raise ValueError(f"Invalid S31 firmware or exceeds 7.5 MiB OTA slot: {filename}")
+        if device == "metalio-eink4-plus" and (len(data) > 0x7B0000 or int.from_bytes(data[12:14], "little") != 0x0020):
+            raise ValueError(f"Invalid S31 firmware or exceeds 7.6875 MiB OTA slot: {filename}")
         assets.append({
             "name": filename,
             "size": len(data),
+            **({"partition_layout": "metalio-plus-shared-v1"} if device == "metalio-eink4-plus" else {}),
             "sha256": hashlib.sha256(data).hexdigest(),
             "browser_download_url": f"https://github.com/{repo}/releases/download/{tag}/{filename}",
         })

@@ -37,7 +37,7 @@ The combined X3/X4 image uses `x3-x4`. Picco builds are published on both
 Stable and Nightly channels for USB installation. Picco's stock layout has
 only one application slot, so it cannot install updates on-device via OTA or SD.
 
-Stable publishes eight images; Nightly adds the Metalio Plus with 7.5 MiB OTA slots. Both publish a download table and changelog.
+Stable publishes eight images; Nightly adds the Metalio Plus with 7.6875 MiB OTA slots. Both publish a download table and changelog.
 Stable changelogs compare the new source with the preceding Stable tag;
 Nightly changelogs compare the new source with the preceding Nightly commit.
 Release notes include the exact source commit and a full GitHub comparison link.
@@ -45,8 +45,9 @@ Release notes include the exact source commit and a full GitHub comparison link.
 ## Device update flow
 
 Metalio Plus offers Nightly only. Its OTA updater requires the expanded dual
-7.5 MiB layout. Use the web flasher for initial installation and switching
-between CrossPoint and Razor-Crest.
+7.6875 MiB layout shared with current CrossPoint. Use the web flasher for initial
+installation or migration from an older layout. Legacy Plus installations do not
+receive the new Plus image via the old nightly feed.
 
 Choose **Check for updates → Stable / Nightly / Cancel**. Only the selected
 feed is checked. If a newer compatible firmware exists, the existing OTA

@@ -7,9 +7,9 @@ out this branch. Publish only after device testing: use the device-only beta
 workflow with its explicit publish input or a prerelease with the same naming
 contract. Tag: `razor-crest-metalio-plus-beta-v<base>-<7-char SHA>`; asset:
 `razor-crest-<base>-beta-<7-char SHA>-metalio-eink4-plus.bin`. GitHub must expose
-the asset SHA-256 digest for the flasher to offer it. Nightly OTA uses the regular Razor-Crest nightly feed. Razor-Crest uses two
-7.5 MiB application slots in `partitions_metalio_plus.csv`. Use the web flasher
-for switching to/from CrossPoint (which uses 6.25 MiB slots); do not switch
-firmware via OTA or SD update. SD updates are for the same firmware/layout only.
+the asset SHA-256 digest for the flasher to offer it. Nightly OTA uses the shared-layout Plus feed. Razor-Crest uses two
+7.6875 MiB application slots in `partitions_metalio_plus.csv`, matching current
+CrossPoint. Use the web flasher once to migrate from older 6.25 or 7.5 MiB
+layouts. Only use OTA or SD updates with a compatible partition layout.
 Timed sleep screen refresh is
 unavailable because the Plus powers off in sleep.

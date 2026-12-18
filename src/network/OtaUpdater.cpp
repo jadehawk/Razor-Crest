@@ -34,7 +34,11 @@
 
 namespace {
 constexpr char latestReleaseUrl[] = "https://api.github.com/repos/" CROSSPOINT_OTA_REPO "/releases/latest";
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+constexpr char nightlyFeedUrl[] = "https://jadehawk.github.io/Razor-Crest/latest-nightly-shared-plus.json";
+#else
 constexpr char nightlyFeedUrl[] = "https://jadehawk.github.io/Razor-Crest/latest-nightly.json";
+#endif
 
 }  // namespace
 
@@ -50,9 +54,9 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate(const otaversion::Channel
   if (channel != otaversion::Channel::Nightly) return NO_UPDATE;
   const auto* running = esp_ota_get_running_partition();
   const auto* next = esp_ota_get_next_update_partition(nullptr);
-  if (!running || !next || running->size != 0x780000 || next->size != 0x780000 ||
-      !((running->address == 0x10000 && next->address == 0x790000) ||
-        (running->address == 0x790000 && next->address == 0x10000))) {
+  if (!running || !next || running->size != 0x7B0000 || next->size != 0x7B0000 ||
+      !((running->address == 0x10000 && next->address == 0x7C0000) ||
+        (running->address == 0x7C0000 && next->address == 0x10000))) {
     LOG_ERR("OTA", "Unexpected Plus partition layout; install using the web flasher");
     return INTERNAL_UPDATE_ERROR;
   }
@@ -161,7 +165,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
     return INTERNAL_UPDATE_ERROR;
   }
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  if (selectedChannel != otaversion::Channel::Nightly || otaSize == 0 || updatePartition->size != 0x780000) {
+  if (selectedChannel != otaversion::Channel::Nightly || otaSize == 0 || updatePartition->size != 0x7B0000) {
     return INTERNAL_UPDATE_ERROR;
   }
 #endif
