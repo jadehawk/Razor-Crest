@@ -70,14 +70,59 @@ TEST(LibraryBookFileTest, RejectsOtherFilesAndHiddenNames) {
   EXPECT_FALSE(isLibraryBookFile("._book.epub"));
 }
 
-TEST(LibraryBookFileTest, RejectsFirmwareWrittenTextFiles) {
-  EXPECT_FALSE(isLibraryBookFile("/crash_report.txt"));
-  EXPECT_FALSE(isLibraryBookFile("/My Clippings.txt"));
-  EXPECT_FALSE(isLibraryBookFile("My Clippings.txt"));
-  EXPECT_FALSE(isLibraryBookFile("/MY CLIPPINGS.TXT"));
-  EXPECT_FALSE(isLibraryBookFile("/Books/My Clippings.txt"));
+TEST(LibraryBookFileTest, RejectsGeneratedTextFilesAtAnyDepth) {
+  for (const auto* name : {"My Clippings.txt", "crash_report.txt", "MY CLIPPINGS.TXT", "CRASH_REPORT.TXT"}) {
+    for (const auto* root : {"", "/", "//", "./", "/./", "/.//./"}) {
+      EXPECT_FALSE(isLibraryBookFile(std::string(root) + name));
+    }
+    EXPECT_FALSE(isLibraryBookFile(std::string("/Books/") + name));
+    EXPECT_FALSE(isLibraryBookFile(std::string("Books/./") + name));
+  }
+  EXPECT_TRUE(isLibraryBookFile("/My Clippings.txt.epub"));
+  EXPECT_TRUE(isLibraryBookFile("/old_crash_report.txt"));
+  EXPECT_TRUE(isLibraryBookFile("/notes.txt"));
   EXPECT_TRUE(isLibraryBookFile("/My Clippings.txt/book.epub"));
   EXPECT_TRUE(isLibraryBookFile("/Not My Clippings.txt"));
+}
+
+TEST_F(LibraryBuilderTest, SkipsGeneratedTextFilesAtAnyDepth) {
+  fake::add("/My Clippings.txt");
+  fake::add("/crash_report.txt");
+  fake::add("/Books/My Clippings.txt");
+  fake::add("/Books/crash_report.txt");
+  fake::add("/notes.txt");
+
+  initial();
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  ASSERT_EQ(index.bookCount(), 3u);
+  std::vector<std::string> actual;
+  for (uint16_t row = 0; row < index.bookCount(); row++) {
+    actual.push_back(pathAt(index, SortOrder::TitleAsc, row));
+  }
+  std::sort(actual.begin(), actual.end());
+  const std::vector<std::string> expected = {"/a.epub", "/b.epub", "/notes.txt"};
+  EXPECT_EQ(actual, expected);
+}
+
+TEST_F(LibraryBuilderTest, ScansDirectoriesNamedLikeGeneratedTextFiles) {
+  fake::add("/My Clippings.txt/book.epub");
+  fake::add("/crash_report.txt/book.epub");
+
+  initial();
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  ASSERT_EQ(index.bookCount(), 4u);
+  std::vector<std::string> actual;
+  for (uint16_t row = 0; row < index.bookCount(); row++) {
+    actual.push_back(pathAt(index, SortOrder::TitleAsc, row));
+  }
+  std::sort(actual.begin(), actual.end());
+  const std::vector<std::string> expected = {"/My Clippings.txt/book.epub", "/a.epub", "/b.epub",
+                                             "/crash_report.txt/book.epub"};
+  EXPECT_EQ(actual, expected);
 }
 
 TEST(LibraryBookFileTest, RejectsSystemFoldersWithoutHidingOrdinaryTextBooks) {
