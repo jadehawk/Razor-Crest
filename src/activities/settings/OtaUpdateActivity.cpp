@@ -14,6 +14,19 @@
 #include "fontIds.h"
 #include "network/OtaUpdater.h"
 
+namespace {
+constexpr unsigned long kProgressRefreshMs = 2500;
+constexpr unsigned long kInputPollMs = 25;
+
+Rect cancelBounds(const GfxRenderer& renderer) {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const int width = renderer.getScreenWidth();
+  const int height = renderer.getLineHeight(UI_10_FONT_ID) + 2 * metrics.verticalSpacing;
+  return Rect{metrics.contentSidePadding, renderer.getScreenHeight() - height - 2 * metrics.verticalSpacing,
+              width - 2 * metrics.contentSidePadding, height};
+}
+}  // namespace
+
 void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
   if (!success) {
     LOG_ERR("OTA", "WiFi connection failed, exiting");
@@ -144,14 +157,20 @@ void OtaUpdateActivity::render(RenderLock&&) {
   const auto top = (pageHeight - height) / 2;
   const int barY = top + height + metrics.verticalSpacing;
   const bool a4 = BoardConfig::isEegoA4();
+  const bool plus = BoardConfig::isMetalioEInk4Plus();
+  if (plus && (state == SHUTTING_DOWN || state == CANCELLED)) {
+    renderer.clearScreen();
+    renderer.displayBuffer(HalDisplay::FULL_REFRESH);
+    return;
+  }
   const unsigned step = a4 ? 10 : 2;
   const bool hasProgress = state == UPDATE_IN_PROGRESS && lastUpdaterPercentage != UNINITIALIZED_PERCENTAGE;
-  const bool progressOnly = hasProgress && !renderer.isGrayFrame();
+  const bool progressOnly = hasProgress && !plus && !renderer.isGrayFrame();
   if (state == UPDATE_IN_PROGRESS) {
     const auto total = updater.getTotalSize();
     const auto processed = updater.getProcessedSize();
     const unsigned int percent = transferprogress::percent(processed, total);
-    if (hasProgress && percent / step == lastUpdaterPercentage / step) return;
+    if (hasProgress && !plus && percent / step == lastUpdaterPercentage / step) return;
     lastUpdaterPercentage = percent;
   }
 
@@ -182,7 +201,7 @@ void OtaUpdateActivity::render(RenderLock&&) {
 
     if (confirmPopup.processRender(renderer, mappedInput)) return;
   } else if (state == UPDATE_IN_PROGRESS) {
-    if (!progressOnly) renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_UPDATING));
+    if (!progressOnly) renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_DOWNLOADING));
 
     int y = barY;
     GUI.drawProgressBar(
@@ -196,10 +215,21 @@ void OtaUpdateActivity::render(RenderLock&&) {
     y += height + metrics.verticalSpacing;
     renderer.drawCenteredText(
         UI_10_FONT_ID, y, transferprogress::formatTransfer(updater.getProcessedSize(), updater.getTotalSize()).c_str());
+    if (mappedInput.hasTouch()) {
+      const Rect button = cancelBounds(renderer);
+      renderer.drawRoundedRect(button.x, button.y, button.width, button.height, 1, metrics.controlRadius, true);
+      UITheme::drawCenteredWrappedText(renderer, button, UI_10_FONT_ID, tr(STR_CANCEL), 1, true,
+                                       EpdFontFamily::REGULAR, UITheme::TextVerticalAlignment::CENTER);
+    } else {
+      const auto labels = mappedInput.mapLabels(tr(STR_CANCEL), "", "", "");
+      GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    }
     if (progressOnly) {
       renderer.displayWindow(0, barY, pageWidth, pageHeight - barY);
       return;
     }
+  } else if (state == FINALIZING) {
+    renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_UPDATING));
   } else if (state == NO_UPDATE) {
     renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_NO_UPDATE), true, EpdFontFamily::BOLD);
     const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
@@ -220,9 +250,10 @@ void OtaUpdateActivity::render(RenderLock&&) {
                                      EpdFontFamily::REGULAR, UITheme::TextVerticalAlignment::TOP);
   }
 
-  // Clean once when the result replaces a progress bar that advanced on A4.
-  const bool clean =
-      a4 && (state == FINISHED || state == FAILED) && lastUpdaterPercentage >= step && lastUpdaterPercentage <= 100;
+  // Clean the previous progress image on Plus and on A4 after an advancing bar.
+  const bool clean = (plus && (state == FINISHED || state == FAILED)) ||
+                     (a4 && (state == FINISHED || state == FAILED) && lastUpdaterPercentage >= step &&
+                      lastUpdaterPercentage <= 100);
   if (clean) lastUpdaterPercentage = UNINITIALIZED_PERCENTAGE;
   renderer.displayBuffer(clean ? HalDisplay::FULL_REFRESH : HalDisplay::FAST_REFRESH);
 }
@@ -234,16 +265,26 @@ void OtaUpdateActivity::runUpdateInstall() {
     lastUpdaterPercentage = UNINITIALIZED_PERCENTAGE;
     state = UPDATE_IN_PROGRESS;
   }
+  mappedInput.discardBufferedTouch();
+  lastInputPollMs = millis() - kInputPollMs;
   requestUpdateAndWait();
+  lastProgressRefreshMs = millis();
   const auto res = updater.installUpdate(
-      [](void* ctx) {
-        // immediate=true notifies the render task directly. The default deferred path only
-        // sets a flag consumed at the end of ActivityManager::loop(), which never runs while
-        // installUpdate() blocks this task.
-        static_cast<OtaUpdateActivity*>(ctx)->requestUpdate(true);
-      },
-      this);
+      [](void* ctx) { static_cast<OtaUpdateActivity*>(ctx)->updateProgress(); }, this,
+      [](void* ctx) { return static_cast<OtaUpdateActivity*>(ctx)->pollCancel(); },
+      [](void* ctx) { static_cast<OtaUpdateActivity*>(ctx)->beginFinalizing(); });
 
+  if (res == OtaUpdater::CANCELLED) {
+    if (BoardConfig::isMetalioEInk4Plus()) {
+      {
+        RenderLock lock(*this);
+        state = CANCELLED;
+      }
+      requestUpdateAndWait();
+    }
+    finish();
+    return;
+  }
   if (res != OtaUpdater::OK) {
     LOG_DBG("OTA", "Update failed: %d", res);
     {
@@ -266,6 +307,48 @@ void OtaUpdateActivity::runUpdateInstall() {
     RenderLock lock(*this);
     state = SHUTTING_DOWN;
   }
+  // Leave a clean panel before reboot rather than retaining the update page.
+  if (BoardConfig::isMetalioEInk4Plus()) requestUpdateAndWait();
+}
+
+bool OtaUpdateActivity::pollCancel() {
+  const auto now = millis();
+  if (now - lastInputPollMs < kInputPollMs) return false;
+  lastInputPollMs = now;
+  mappedInput.update(true);
+  if (mappedInput.wasPressed(MappedInputManager::Button::Back) ||
+      mappedInput.isPressed(MappedInputManager::Button::Back) || mappedInput.wasHomeGesture()) {
+    return true;
+  }
+
+  int x = 0;
+  int y = 0;
+  if (!mappedInput.wasScreenTapped(x, y)) return false;
+  const Rect button = cancelBounds(renderer);
+  return x >= button.x && x < button.x + button.width && y >= button.y && y < button.y + button.height;
+}
+
+void OtaUpdateActivity::updateProgress() {
+  if (BoardConfig::isMetalioEInk4Plus()) {
+    // Flash writes stall the display stream on S31. Wait for the actual render
+    // to finish on the other core before the next OTA chunk can be written.
+    if (millis() - lastProgressRefreshMs < kProgressRefreshMs) return;
+    requestUpdateAndWait();
+    lastProgressRefreshMs = millis();
+  } else {
+    // The normal deferred render path will not run while installUpdate blocks.
+    requestUpdate(true);
+  }
+}
+
+void OtaUpdateActivity::beginFinalizing() {
+  {
+    RenderLock lock(*this);
+    state = FINALIZING;
+  }
+  // Remove Cancel before verification/activation starts; no input is processed
+  // once the inactive image starts final verification.
+  requestUpdateAndWait();
 }
 
 void OtaUpdateActivity::loop() {

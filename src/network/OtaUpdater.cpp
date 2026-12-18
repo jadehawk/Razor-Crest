@@ -44,6 +44,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate(const otaversion::Channel
   latestVersion.clear();
   otaUrl.clear();
   otaSize = 0;
+  processedSize.store(0, std::memory_order_relaxed);
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   // Only Razor-Crest Nightly images use this device's expanded OTA layout.
   if (channel != otaversion::Channel::Nightly) return NO_UPDATE;
@@ -138,7 +139,8 @@ bool OtaUpdater::isUpdateNewer() const {
 
 const std::string& OtaUpdater::getLatestVersion() const { return latestVersion; }
 
-OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgress, void* ctx) {
+OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgress, void* ctx,
+                                                    CancelCallback shouldCancel, ProgressCallback onFinalizing) {
   if (!isUpdateNewer()) {
     return UPDATE_OLDER_ERROR;
   }
@@ -164,6 +166,13 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
   }
 #endif
 
+  bool cancelled = false;
+  const auto pollCancel = [&] {
+    if (!cancelled && shouldCancel) cancelled = shouldCancel(ctx);
+    return cancelled;
+  };
+  if (pollCancel()) return CANCELLED;
+
   esp_ota_handle_t otaHandle = 0;
   esp_err_t esp_err = esp_ota_begin(updatePartition, OTA_SIZE_UNKNOWN, &otaHandle);
   if (esp_err != ESP_OK) {
@@ -171,7 +180,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
     return INTERNAL_UPDATE_ERROR;
   }
 
-  processedSize = 0;
+  processedSize.store(0, std::memory_order_relaxed);
   int lastReportedPct = -1;
   bool flashOk = true;
   // The image streams in chunks; only the first bytes carry the header. Buffer
@@ -187,6 +196,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
   // the boot target.
   board_tag::Scanner tagScanner;
   const bool fetchOk = HttpDownloader::fetchUrl(otaUrl, [&](const uint8_t* data, size_t len) {
+    if (pollCancel()) return false;
     if (hdrLen < sizeof(hdr)) {
       const size_t take = std::min(len, sizeof(hdr) - hdrLen);
       std::memcpy(hdr + hdrLen, data, take);
@@ -212,19 +222,26 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
       flashOk = false;
       return false;  // abort the transfer
     }
-    processedSize += len;
+    const size_t processed = processedSize.fetch_add(len, std::memory_order_relaxed) + len;
     // Fire the callback only on whole-percent change. Per-chunk updates wake the
     // render task, whose framebuffer work contends with TLS on the internal arena,
     // and e-ink can't repaint faster than a percent tick anyway.
     if (onProgress && totalSize > 0) {
-      const int pct = static_cast<int>(static_cast<uint64_t>(processedSize) * 100 / totalSize);
+      const int pct = static_cast<int>(static_cast<uint64_t>(processed) * 100 / totalSize);
       if (pct != lastReportedPct) {
         lastReportedPct = pct;
         onProgress(ctx);
       }
     }
     return true;
-  });
+  }, "", "", {}, pollCancel);
+
+  // A cancelled stream must never reach image verification or boot selection.
+  if (pollCancel()) {
+    LOG_INF("OTA", "Update cancelled; leaving active firmware unchanged");
+    esp_ota_abort(otaHandle);
+    return CANCELLED;
+  }
 
   if (wrongChip || tagScanner.mismatch()) {
     LOG_ERR("OTA", "Firmware install aborted: wrong device");
@@ -238,6 +255,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
     return flashOk ? HTTP_ERROR : INTERNAL_UPDATE_ERROR;
   }
 
+  if (onFinalizing) onFinalizing(ctx);
   esp_err = esp_ota_end(otaHandle);  // verifies the written image
   if (esp_err != ESP_OK) {
     LOG_ERR("OTA", "esp_ota_end failed: %s", esp_err_to_name(esp_err));
