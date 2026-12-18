@@ -1,5 +1,6 @@
 #include "EpubReaderActivity.h"
 
+#include <BitmapHelpers.h>
 #include <BlePageTurner.h>
 #include <Epub/Page.h>
 #include <Epub/blocks/TextBlock.h>
@@ -2569,6 +2570,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const ReaderUtils::ReaderRefreshScope readerRefresh;
   const auto t0 = millis();
   const int fontId = SETTINGS.getReaderFontId();
+  bool nativeGuides = false;
   // Draw guides into the existing page/gray-plane targets before text and images.
   // Strip bounds are physical framebuffer Y; the renderer uses logical XY.
   const auto drawPaperGuides = [&](const int stripY0, const int stripY1) {
@@ -2608,6 +2610,20 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     const int darkness = std::min<int>(SETTINGS.paperGuidesDarkness, 3);
     const auto ink = [&](const int x, const int y, const int w, const int h) {
       if (w <= 0 || h <= 0) return;
+      if (nativeGuides) {
+        if (renderer.getRenderMode() == GfxRenderer::BW) {
+          // Overlay masks require the complete ink area in the base frame.
+          renderer.fillRect(x, y, w, h, true);
+        } else {
+          // The reader's four-level path has two intermediate shades. At 50%,
+          // prefer the lighter shade so rules do not compete with text.
+          const uint8_t level = darkness == 2 ? 1 : 2;
+          const auto pixel = grayPlanePixel(level, renderer.getRenderMode() == GfxRenderer::GRAYSCALE_MSB,
+                                           renderer.grayPlanesAreAbsolute());
+          if (pixel.write) renderer.fillRect(x, y, w, h, pixel.black);
+        }
+        return;
+      }
       if (darkness == 1 || darkness == 3) {
         renderer.fillRectDither(x, y, w, h, darkness == 1 ? Color::DarkGray : Color::Black);
         return;
@@ -2712,20 +2728,22 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   struct FullToneScope {
     ~FullToneScope() { display.setOverlayFullTone(false); }
   } fullToneScope;
-  display.setOverlayFullTone(pageHasImages);
   const bool pageHasImagesNeedingDecode =
       pageHasImages && page->hasImagesNeedingDecode(renderer, orientedMarginLeft, orientedMarginTop);
   const bool manualRefreshPending = forcedRefreshPending;
   forcedRefreshPending = false;
   const bool cleanImageBasePending = manualRefreshPending || pagesUntilFullRefresh <= 1;
   const bool needsTextGrayscale = SETTINGS.textAntiAliasing;
-  const bool needsAnyGrayscale = needsTextGrayscale || pageHasImages;
   const bool absoluteImageGrayscale =
       pageHasImages && !gpio.deviceIsX3() &&
       (display.getController() == HalDisplay::Controller::UC8279 || BoardConfig::isPicco()) &&
       renderer.grayscaleCapabilities(HalDisplay::GrayscaleMode::Absolute).supported();
   const auto grayscale = renderer.grayscaleCapabilities(absoluteImageGrayscale ? HalDisplay::GrayscaleMode::Absolute
                                                                                : HalDisplay::GrayscaleMode::Overlay);
+  nativeGuides = (SETTINGS.paperGuidesMode == 1 || SETTINGS.paperGuidesMode == 2) &&
+                 SETTINGS.paperGuidesDarkness < 3 && grayscale.supported();
+  const bool needsAnyGrayscale = needsTextGrayscale || pageHasImages || nativeGuides;
+  display.setOverlayFullTone(pageHasImages || nativeGuides);
   pageShownWithGrays = needsAnyGrayscale && grayscale.supported();
   const bool tiledGrayscale = needsAnyGrayscale && grayscale.stripUploads;
   // Paper Mono only (no other panel combines): defer the B/W base activation so
@@ -2736,11 +2754,25 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const bool combinedGrayscaleBase = tiledGrayscale && (!pageHasImages || BoardConfig::isEegoA4()) &&
                                      grayscale.base == HalDisplay::GrayscaleBase::Combined;
   const bool overlapRefresh = tiledGrayscale && grayscale.asyncBase && !pageHasImages;
+  // Images cover the paper underneath, including white pixels that an overlay
+  // decoder otherwise leaves untouched. No extra mask buffer is needed.
+  const auto clearGuideImages = [&] {
+    if (!nativeGuides) return;
+    const bool clearMask = renderer.getRenderMode() != GfxRenderer::BW && !renderer.grayPlanesAreAbsolute();
+    for (const auto& element : page->elements) {
+      if (element->getTag() != TAG_PageImage) continue;
+      const auto& image = static_cast<const PageImage&>(*element);
+      renderer.fillRect(orientedMarginLeft + image.xPos, orientedMarginTop + image.yPos,
+                        image.getImageBlock().getWidth(), image.getImageBlock().getHeight(), clearMask);
+    }
+  };
   auto renderGrayscalePass = [&](const int stripTop, const int stripBottom) {
     drawPaperGuides(stripTop, stripBottom);
+    clearGuideImages();
+    const GfxRenderer::GrayTextBackgroundScope guideText(renderer, nativeGuides, needsTextGrayscale);
     // A4 gray planes replace the full page, including its clipping highlights.
     if (BoardConfig::isEegoA4()) drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
-    if (absoluteImageGrayscale || needsTextGrayscale) {
+    if (absoluteImageGrayscale || needsTextGrayscale || nativeGuides) {
       renderWeightedPage();
     } else {
       page->renderImages(renderer, fontId, orientedMarginLeft, orientedMarginTop);
@@ -2751,6 +2783,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
 
   if (pageHasImagesNeedingDecode) {
     drawPaperGuides(0, renderer.getDisplayHeight());
+    clearGuideImages();
     renderWeightedPage(true);
     renderStatusBar();
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
@@ -2758,6 +2791,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   }
 
   drawPaperGuides(0, renderer.getDisplayHeight());
+  clearGuideImages();
   [[maybe_unused]] const bool drewClippingHighlights =
       drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
   renderWeightedPage();
@@ -2856,8 +2890,8 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
 
     if (lsbPlaneBuf) {
 #ifdef BOARD_HAS_PSRAM
-      // Images and EEGO A4 clipping highlights need separate plane passes.
-      if (grayPlanes && !page->hasImages() && (!drewClippingHighlights || !BoardConfig::isEegoA4())) {
+      // Native guides, images and A4 clipping highlights need distinct plane writes.
+      if (grayPlanes && !nativeGuides && !page->hasImages() && (!drewClippingHighlights || !BoardConfig::isEegoA4())) {
         renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
         renderer.beginGrayPairTarget(lsbPlaneBuf, msbPlaneBuf, gh);
         renderer.clearScreen(absoluteImageGrayscale ? 0xFF : 0x00);

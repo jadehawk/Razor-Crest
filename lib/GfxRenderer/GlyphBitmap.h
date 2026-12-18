@@ -91,7 +91,7 @@ __attribute__((always_inline)) inline void paint(uint8_t* buffer, int destinatio
 //   both grays, LSB paints dark gray only. 1bpp glyphs paint ink with state on
 //   every plane.
 // Clipping happens before pixel decoding, so fully hidden glyphs cost nothing.
-template <bool paired>
+template <bool paired, bool clearSolidInk = false>
 inline void drawImpl(const uint8_t* bitmap, int width, int height, bool twoBit, Plane plane, bool state,
                      const Target& target, Clip clip, uint8_t* secondBuffer) {
   // Bit n of levels set means source value n is painted.
@@ -103,7 +103,11 @@ inline void drawImpl(const uint8_t* bitmap, int width, int height, bool twoBit, 
   }
 
   const auto paintPixel = [&](int destination, uint8_t ink) __attribute__((always_inline)) {
-    paint(target.buffer, destination, ink, levels, clearBits);
+    if (clearSolidInk && twoBit && plane != Plane::BW && ink == 3) {
+      paint(target.buffer, destination, ink, 0x08, true);
+    } else {
+      paint(target.buffer, destination, ink, levels, clearBits);
+    }
     if constexpr (paired) {
       const uint8_t secondLevels = twoBit && plane != Plane::BW ? 0x06 : levels;
       paint(secondBuffer, destination, ink, secondLevels, clearBits);
@@ -162,15 +166,19 @@ inline void drawImpl(const uint8_t* bitmap, int width, int height, bool twoBit, 
 }
 
 inline void draw(const uint8_t* bitmap, int width, int height, bool twoBit, Plane plane, bool state,
-                 const Target& target, Clip clip) {
-  drawImpl<false>(bitmap, width, height, twoBit, plane, state, target, clip, nullptr);
+                 const Target& target, Clip clip, bool clearSolidInk = false) {
+  if (clearSolidInk)
+    drawImpl<false, true>(bitmap, width, height, twoBit, plane, state, target, clip, nullptr);
+  else
+    drawImpl<false>(bitmap, width, height, twoBit, plane, state, target, clip, nullptr);
 }
 
 // Synthetic ink weight: maximum coverage of the original glyph and the
 // shifted copies (one/two pixels right, one down). Decode a rolling horizontal
 // window once per row and write each output pixel once. No scratch bitmap.
-inline void drawWeighted(const uint8_t* bitmap, int width, int height, bool twoBit, Plane plane, bool state,
-                         const Target& target, Clip clip, uint8_t weight, uint8_t* secondBuffer = nullptr) {
+template <bool clearSolidInk>
+inline void drawWeightedImpl(const uint8_t* bitmap, int width, int height, bool twoBit, Plane plane, bool state,
+                             const Target& target, Clip clip, uint8_t weight, uint8_t* secondBuffer) {
   if (!weight || width <= 0 || height <= 0) return;
   weight = std::min<uint8_t>(weight, 2);
   clip.left = std::max(clip.left, 0);
@@ -200,12 +208,25 @@ inline void drawWeighted(const uint8_t* bitmap, int width, int height, bool twoB
     for (int x = clip.left; x < clip.right; ++x, dest += stepX) {
       const uint8_t current = sample(y, x);
       const uint8_t ink = std::max(std::max(current, previous), std::max(previous2, sample(y - 1, x)));
-      paint(target.buffer, dest, ink, levels, clearBits);
+      if (clearSolidInk && twoBit && plane != Plane::BW && ink == 3) {
+        paint(target.buffer, dest, ink, 0x08, true);
+      } else {
+        paint(target.buffer, dest, ink, levels, clearBits);
+      }
       if (secondBuffer) paint(secondBuffer, dest, ink, secondLevels, clearBits);
       previous2 = weight == 2 ? previous : 0;
       previous = current;
     }
   }
+}
+
+inline void drawWeighted(const uint8_t* bitmap, int width, int height, bool twoBit, Plane plane, bool state,
+                         const Target& target, Clip clip, uint8_t weight, uint8_t* secondBuffer = nullptr,
+                         bool clearSolidInk = false) {
+  if (clearSolidInk)
+    drawWeightedImpl<true>(bitmap, width, height, twoBit, plane, state, target, clip, weight, secondBuffer);
+  else
+    drawWeightedImpl<false>(bitmap, width, height, twoBit, plane, state, target, clip, weight, secondBuffer);
 }
 
 // Identical geometry and clipping for both planes; decode each source pixel once.

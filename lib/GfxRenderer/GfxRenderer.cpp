@@ -698,7 +698,10 @@ void GfxRenderer::drawGlyphBitmap(const uint8_t* bitmap, const int width, const 
   physical.dyX = nextX - physical.x;
   physical.dyY = nextY - physical.y;
 
-  const glyphBitmap::Plane plane = mode == BW              ? glyphBitmap::Plane::BW
+  const bool grayBackground = grayTextBackground_ && mode != BW && !absoluteGrayPlanes;
+  // With text AA off, all foreground ink clears the guide mask, just as in BW.
+  const bool monochromeInk = mode == BW || (grayBackground && !grayTextAntialias_);
+  const glyphBitmap::Plane plane = monochromeInk          ? glyphBitmap::Plane::BW
                                    : mode == GRAYSCALE_MSB ? glyphBitmap::Plane::GrayMSB
                                                            : glyphBitmap::Plane::GrayLSB;
   if (weight) {
@@ -710,7 +713,7 @@ void GfxRenderer::drawGlyphBitmap(const uint8_t* bitmap, const int width, const 
       return;
     }
 #endif
-    glyphBitmap::drawWeighted(bitmap, width, height, twoBit, plane, state, target, clip, weight);
+    glyphBitmap::drawWeighted(bitmap, width, height, twoBit, plane, state, target, clip, weight, nullptr, grayBackground);
     return;
   }
 #ifdef BOARD_HAS_PSRAM
@@ -719,7 +722,7 @@ void GfxRenderer::drawGlyphBitmap(const uint8_t* bitmap, const int width, const 
     return;
   }
 #endif
-  glyphBitmap::draw(bitmap, width, height, twoBit, plane, state, target, clip);
+  glyphBitmap::draw(bitmap, width, height, twoBit, plane, state, target, clip, grayBackground);
 #if CROSSPOINT_GRAY_UI
   if (grayFrameActive_ && mode == BW && !_stripActive) {
     recordGlyphInk(bitmap, width, height, physical, twoBit, state, clip.left, clip.top, clip.right, clip.bottom);

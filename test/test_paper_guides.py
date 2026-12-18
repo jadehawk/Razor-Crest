@@ -2,6 +2,8 @@
 """Host-side structural regressions for the paper guide feature."""
 
 from pathlib import Path
+import subprocess
+import tempfile
 
 root = Path(__file__).resolve().parents[1]
 settings_h = (root / "src/CrossPointSettings.h").read_text(encoding="utf-8")
@@ -118,3 +120,131 @@ assert "EpubReaderMenuActivity::buildMenuItems(moreItems" in more
 assert "MA::SELECT_CHAPTER || item.action == MA::TEXT_SETTINGS" in more
 
 print("Paper Guides: persistent settings, navigation, render passes, strip dash phase PASS")
+
+# Compile the actual guide rectangle and dash code against the same two-plane
+# encoding used by the renderer. A solid gray guide must have no missing pixels.
+ink_code = "const auto ink =" + paint.split("const auto ink =", 1)[1].split(
+    "\n\n    const bool dotted", 1
+)[0]
+geometry = "const auto horizontal =" + paint.split("const auto horizontal =", 1)[1].split(
+    "\n\n    if (mode == 2)", 1
+)[0]
+harness = r"""
+#include <algorithm>
+#include <cassert>
+#include <cstdint>
+#include <cstring>
+#include "lib/GfxRenderer/BitmapHelpers.h"
+#include "lib/GfxRenderer/GlyphBitmap.h"
+
+enum class Color { DarkGray, Black };
+struct GfxRenderer {
+  enum RenderMode { BW, GRAYSCALE_LSB, GRAYSCALE_MSB };
+  RenderMode mode = BW;
+  bool absolute = false;
+  bool bits[12][16]{};
+  RenderMode getRenderMode() const { return mode; }
+  bool grayPlanesAreAbsolute() const { return absolute; }
+  void drawPixel(int x, int y, bool black) { bits[y][x] = !black; }
+  void fillRect(int x, int y, int w, int h, bool black) {
+    for (int yy = y; yy < y + h; ++yy)
+      for (int xx = x; xx < x + w; ++xx) drawPixel(xx, yy, black);
+  }
+  void fillRectDither(int x, int y, int w, int h, Color color) {
+    for (int yy = y; yy < y + h; ++yy)
+      for (int xx = x; xx < x + w; ++xx)
+        if (color == Color::Black || ((xx + yy) & 1) == 0) drawPixel(xx, yy, true);
+  }
+  void clear() {
+    for (auto& row : bits)
+      std::fill(std::begin(row), std::end(row), mode == BW || absolute);
+  }
+};
+
+int main() {
+  GfxRenderer renderer;
+  bool nativeGuides = true;
+  int darkness = 0;
+  bool dotted = false;
+  const int originX = 1, originY = 1, x0 = 1, x1 = 15, y0 = 1, y1 = 11;
+  const int thickness = 2, dash = 3, period = 5;
+""" + ink_code + geometry + r"""
+  for (bool absolute : {false, true}) {
+    renderer.absolute = absolute;
+    for (darkness = 0; darkness < 3; ++darkness) {
+      for (auto mode : {GfxRenderer::BW, GfxRenderer::GRAYSCALE_LSB, GfxRenderer::GRAYSCALE_MSB}) {
+        renderer.mode = mode;
+        const bool expected = mode == GfxRenderer::BW ? false
+          : absolute ? (darkness == 2 ? mode == GfxRenderer::GRAYSCALE_LSB
+                                       : mode == GfxRenderer::GRAYSCALE_MSB)
+                     : (darkness == 2 || mode == GfxRenderer::GRAYSCALE_MSB);
+        for (bool dashed : {false, true}) {
+          dotted = dashed;
+          renderer.clear();
+          horizontal(3);
+          for (int y = 0; y < 12; ++y)
+            for (int x = 0; x < 16; ++x) {
+              const bool inked = y >= 3 && y < 5 && x >= x0 && x < x1 &&
+                                 (!dotted || (x - originX) % period < dash);
+              assert(renderer.bits[y][x] == (inked ? expected : (mode == GfxRenderer::BW || absolute)));
+            }
+          renderer.clear();
+          vertical(5);
+          for (int y = 0; y < 12; ++y)
+            for (int x = 0; x < 16; ++x) {
+              const bool inked = x >= 5 && x < 7 && y >= y0 && y < y1 &&
+                                 (!dotted || (y - originY) % period < dash);
+              assert(renderer.bits[y][x] == (inked ? expected : (mode == GfxRenderer::BW || absolute)));
+            }
+        }
+      }
+    }
+  }
+
+  // The old dither remains available on BW-only panels. Full black stays solid.
+  nativeGuides = false;
+  renderer.absolute = false;
+  renderer.mode = GfxRenderer::BW;
+  dotted = false;
+  darkness = 2;
+  renderer.clear();
+  horizontal(3);
+  int black = 0;
+  for (int x = x0; x < x1; ++x)
+    for (int y = 3; y < 5; ++y) black += !renderer.bits[y][x];
+  assert(black == 21);
+  darkness = 3;
+  renderer.clear();
+  horizontal(3);
+  for (int x = x0; x < x1; ++x)
+    for (int y = 3; y < 5; ++y) assert(!renderer.bits[y][x]);
+
+  // Gray guides behind glyphs: full-black strokes clear both overlay masks;
+  // AA-off text erases the masks for every inked pixel.
+  const uint8_t glyph = 0x1b; // white, light, dark, black
+  uint8_t bytes[2] = {0xff, 0xff};
+  const glyphBitmap::Target target{bytes, 8, 1, 0, 2, {0, 0, 1, 0, 0, 1}};
+  for (auto plane : {glyphBitmap::Plane::GrayLSB, glyphBitmap::Plane::GrayMSB}) {
+    bytes[0] = bytes[1] = 0xff;
+    glyphBitmap::draw(&glyph, 4, 1, true, plane, true, target, {0, 0, 4, 1}, true);
+    assert(bytes[0] == 0xef && bytes[1] == 0xff);
+    bytes[0] = bytes[1] = 0xff;
+    glyphBitmap::drawWeighted(&glyph, 4, 1, true, plane, true, target, {0, 0, 5, 2}, 1, nullptr, true);
+    assert(bytes[0] == 0xe7 && bytes[1] == 0xef);
+    bytes[0] = bytes[1] = 0xff;
+    glyphBitmap::draw(&glyph, 4, 1, true, plane, true, target, {0, 0, 4, 1});
+    assert(bytes[0] == 0xff); // ordinary AA path unchanged
+  }
+  bytes[0] = 0xff;
+  glyphBitmap::draw(&glyph, 4, 1, true, glyphBitmap::Plane::BW, true, target, {0, 0, 4, 1}, true);
+  assert(bytes[0] == 0x8f);
+}
+"""
+with tempfile.TemporaryDirectory() as directory:
+    cpp = Path(directory) / "paper_guides.cpp"
+    executable = Path(directory) / "paper_guides"
+    cpp.write_text(harness)
+    subprocess.run(["c++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I", str(root),
+                    str(cpp), "-o", str(executable)], check=True)
+    subprocess.run([str(executable)], check=True)
+print("Native gray paper guide plane checks passed")

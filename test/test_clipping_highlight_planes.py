@@ -30,6 +30,9 @@ struct GfxRenderer {
     }
     ~TextWeightScope() { renderer.textWeight = previous; }
   };
+  struct GrayTextBackgroundScope {
+    GrayTextBackgroundScope(GfxRenderer&, bool, bool) {}
+  };
   unsigned dots = 0, ditherRects = 0;
   RenderMode getRenderMode() const { return mode; }
   void drawPixel(int x, int y, bool state) {
@@ -63,12 +66,16 @@ int main() {
   };
   auto page = std::make_unique<Page>(order);
   bool grayPlanes = true;
+  bool nativeGuides = false;
   [[maybe_unused]] bool drewClippingHighlights = true;
   auto usePairedPass = [&] { return """ + pair_condition + r"""; };
   BoardConfig::a4 = true;
   assert(!usePairedPass());
   drewClippingHighlights = false;
   assert(usePairedPass());
+  nativeGuides = true;
+  assert(!usePairedPass());
+  nativeGuides = false;
   BoardConfig::a4 = false;
   drewClippingHighlights = true;
   assert(usePairedPass());
@@ -82,6 +89,7 @@ int main() {
   bool needsTextGrayscale = true;
   auto drawClippingHighlights = [&](Page&, int, int, int) { assert(++order == 1); };
   auto renderStatusBar = [&] { assert(++order == 3 && renderer.textWeight == 0); };
+  auto clearGuideImages = [] {};
   auto drawPaperGuides = [&](int stripTop, int stripBottom) {
     assert(stripTop == 0 && stripBottom == 100);
   };

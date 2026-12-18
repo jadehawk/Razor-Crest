@@ -104,6 +104,8 @@ class GfxRenderer {
   mutable bool absoluteGrayPlanes = false;
   bool ditherImagesInBw = false;
   mutable uint8_t textWeight_ = 0;
+  mutable bool grayTextBackground_ = false;
+  mutable bool grayTextAntialias_ = true;
   Orientation orientation;
   bool fadingFix;
   uint8_t* frameBuffer = nullptr;
@@ -436,6 +438,27 @@ class GfxRenderer {
    private:
     const GfxRenderer& renderer_;
     uint8_t previous_;
+  };
+  // Gray overlay text must clear background masks under solid ink.
+  class GrayTextBackgroundScope {
+   public:
+    GrayTextBackgroundScope(const GfxRenderer& renderer, bool active, bool antialias)
+        : renderer_(renderer), previousBackground_(renderer.grayTextBackground_),
+          previousAntialias_(renderer.grayTextAntialias_) {
+      renderer_.grayTextBackground_ = active;
+      renderer_.grayTextAntialias_ = antialias;
+    }
+    ~GrayTextBackgroundScope() {
+      renderer_.grayTextBackground_ = previousBackground_;
+      renderer_.grayTextAntialias_ = previousAntialias_;
+    }
+    GrayTextBackgroundScope(const GrayTextBackgroundScope&) = delete;
+    GrayTextBackgroundScope& operator=(const GrayTextBackgroundScope&) = delete;
+
+   private:
+    const GfxRenderer& renderer_;
+    bool previousBackground_;
+    bool previousAntialias_;
   };
   // Draw glyph ink with clipping and orientation resolved once per glyph.
   void drawGlyphBitmap(const uint8_t* bitmap, int width, int height, const glyphBitmap::Frame& frame, bool twoBit,
