@@ -5,11 +5,13 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <new>
 #include <set>
 #include <sstream>
 #include <string>
@@ -27,6 +29,27 @@
 #undef private
 #undef class
 #include "../../src/fontIds.h"
+
+namespace {
+size_t failLineArrayBytes = 0;
+unsigned failLineArrayCount = 0;
+}  // namespace
+
+// Allocation injection matches the SdCardFont host fixture.
+void* operator new[](size_t size) {
+  if (void* allocation = std::malloc(size == 0 ? 1 : size)) return allocation;
+  std::abort();
+}
+void* operator new[](size_t size, const std::nothrow_t&) noexcept {
+  if (failLineArrayCount && size == failLineArrayBytes) {
+    --failLineArrayCount;
+    return nullptr;
+  }
+  return std::malloc(size == 0 ? 1 : size);
+}
+void operator delete[](void* allocation) noexcept { std::free(allocation); }
+void operator delete[](void* allocation, size_t) noexcept { std::free(allocation); }
+void operator delete[](void* allocation, const std::nothrow_t&) noexcept { std::free(allocation); }
 
 namespace {
 
@@ -188,6 +211,52 @@ TEST_F(ChapterHtmlSlimParserTest, StreamsGifDimensionsWithoutExtractingPayload) 
   EXPECT_EQ(parser.epub->headerProbes, 1u);
   EXPECT_EQ(parser.epub->fullExtractions, 0u);
   EXPECT_FALSE(std::filesystem::exists(imagePath));
+}
+
+TEST_F(ChapterHtmlSlimParserTest, OptimalLayoutAllocationFailureKeepsAll323Words) {
+  ParsedText text;
+  constexpr size_t wordCount = 323;
+  for (size_t i = 0; i < wordCount; ++i) text.addWord("word", EpdFontFamily::REGULAR);
+  failLineArrayBytes = wordCount * sizeof(int);
+  failLineArrayCount = 1;
+  size_t renderedWords = 0;
+  text.layoutAndExtractLines(renderer, 0, 128, [&](std::unique_ptr<TextBlock> line, auto) {
+    for (int i = 0; i < line->wordCount(); ++i) {
+      EXPECT_STREQ("word", line->wordText(i));
+      ++renderedWords;
+    }
+  });
+  EXPECT_EQ(0u, failLineArrayCount);
+  failLineArrayCount = 0;
+  EXPECT_EQ(wordCount, renderedWords);
+  EXPECT_TRUE(text.isEmpty());
+  EXPECT_FALSE(text.hadDroppedWords());
+}
+
+TEST_F(ChapterHtmlSlimParserTest, FailedBreakListGrowthDoesNotEmitPartialParagraph) {
+  ParsedText text;
+  for (size_t i = 0; i < 40; ++i) text.addWord("word", EpdFontFamily::REGULAR);
+  failLineArrayBytes = 16 * sizeof(size_t);
+  failLineArrayCount = 2;  // optimal and sequential paths
+  size_t lines = 0;
+  text.layoutAndExtractLines(renderer, 0, 40, [&](std::unique_ptr<TextBlock>, auto) { ++lines; });
+  EXPECT_EQ(0u, failLineArrayCount);
+  failLineArrayCount = 0;
+  EXPECT_EQ(0u, lines);
+  EXPECT_EQ(40u, text.size());
+  EXPECT_TRUE(text.hadDroppedWords());
+}
+
+TEST_F(ChapterHtmlSlimParserTest, FailedBreakListGrowthLatchesParserLayoutError) {
+  for (size_t i = 0; i < 40; ++i) parser.currentTextBlock->addWord("word", EpdFontFamily::REGULAR);
+  parser.viewportWidth = 40;
+  failLineArrayBytes = 16 * sizeof(size_t);
+  failLineArrayCount = 2;
+  parser.makePages();
+  EXPECT_EQ(0u, failLineArrayCount);
+  failLineArrayCount = 0;
+  EXPECT_TRUE(parser.layoutOom);
+  EXPECT_TRUE(parser.currentTextBlock->hadDroppedWords());
 }
 
 TEST_F(ChapterHtmlSlimParserTest, AbandonedLayoutStopsExtractingLines) {

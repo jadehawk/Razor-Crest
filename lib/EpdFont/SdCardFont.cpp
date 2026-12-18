@@ -1966,9 +1966,25 @@ int SdCardFont::buildAdvanceTablePacked(const char* const* segments, const size_
   // The merge keeps the lowest ADVANCE_CACHE_LIMIT codepoints of the table and
   // the new entries, so it can never keep more new entries than that, and only
   // the lowest of them: collecting those is enough to build the same table.
-  // Byte counts also bound the codepoints, so short table words need no heap.
-  size_t limit = extraText ? strlen(extraText) : 0;
-  for (size_t seg = 0; seg < segmentCount; ++seg) limit += segmentLens[seg];
+  // Count distinct ASCII bytes once (including across packed words) rather than
+  // allocating for every repeated Latin letter. Non-ASCII bytes conservatively
+  // bound the remaining unique codepoints, including malformed UTF-8.
+  uint32_t asciiSeen[4] = {};
+  size_t limit = 0;
+  const auto countBytes = [&](const char* bytes, const size_t length) {
+    for (size_t i = 0; i < length && limit < ADVANCE_CACHE_LIMIT; ++i) {
+      const auto byte = static_cast<uint8_t>(bytes[i]);
+      if (byte == 0) continue;  // packed word separator
+      if (byte < 128) {
+        const uint32_t mask = uint32_t{1} << (byte % 32);
+        if (asciiSeen[byte / 32] & mask) continue;
+        asciiSeen[byte / 32] |= mask;
+      }
+      ++limit;
+    }
+  };
+  if (extraText) countBytes(extraText, strlen(extraText));
+  for (size_t seg = 0; seg < segmentCount; ++seg) countBytes(segments[seg], segmentLens[seg]);
   if (includeSmallCaps) limit *= 2;
   limit = std::min<size_t>(limit, ADVANCE_CACHE_LIMIT);
   static constexpr size_t INLINE_CODEPOINTS = 32;

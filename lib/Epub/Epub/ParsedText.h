@@ -131,17 +131,33 @@ class ParsedText {
   int calculateRubyExtraEndOffset(size_t lineStartIdx, size_t lineBreakIdx, const GfxRenderer& renderer,
                                   int fontId) const;
   int resolveFirstLineIndent(bool isFirstLine, const GfxRenderer& renderer, int fontId) const;
-  std::vector<size_t> computeLineBreaks(const GfxRenderer& renderer, int fontId, int pageWidth,
-                                        std::vector<uint16_t>& wordWidths, std::vector<bool>& continuesVec,
-                                        std::vector<bool>& noSpaceBeforeVec);
-  std::vector<size_t> computeHyphenatedLineBreaks(const GfxRenderer& renderer, int fontId, int pageWidth,
-                                                  std::vector<uint16_t>& wordWidths, std::vector<bool>& continuesVec,
-                                                  std::vector<bool>& noSpaceBeforeVec, size_t maxLines);
+  // Small paragraphs need no heap; larger break lists grow with checked allocations.
+  class LineBreaks {
+    static constexpr size_t INLINE_COUNT = 8;
+    size_t inlineBreaks[INLINE_COUNT] = {};
+    std::unique_ptr<size_t[]> heapBreaks;
+    size_t count = 0;
+    size_t capacity = INLINE_COUNT;
+
+   public:
+    size_t size() const { return count; }
+    bool empty() const { return count == 0; }
+    size_t operator[](size_t index) const { return heapBreaks ? heapBreaks[index] : inlineBreaks[index]; }
+    size_t front() const { return (*this)[0]; }
+    size_t back() const { return (*this)[count - 1]; }
+    bool append(size_t index);
+  };
+  LineBreaks computeLineBreaks(const GfxRenderer& renderer, int fontId, int pageWidth,
+                               std::vector<uint16_t>& wordWidths, std::vector<bool>& continuesVec,
+                               std::vector<bool>& noSpaceBeforeVec);
+  LineBreaks computeHyphenatedLineBreaks(const GfxRenderer& renderer, int fontId, int pageWidth,
+                                         std::vector<uint16_t>& wordWidths, std::vector<bool>& continuesVec,
+                                         std::vector<bool>& noSpaceBeforeVec, size_t maxLines);
   bool hyphenateWordAtIndex(size_t wordIndex, int availableWidth, const GfxRenderer& renderer, int fontId,
                             std::vector<uint16_t>& wordWidths, bool allowFallbackBreaks);
   void extractLine(size_t breakIndex, int pageWidth, const std::vector<uint16_t>& wordWidths,
                    const std::vector<bool>& continuesVec, const std::vector<bool>& noSpaceBeforeVec,
-                   const std::vector<size_t>& lineBreakIndices,
+                   const LineBreaks& lineBreakIndices,
                    const std::function<void(std::unique_ptr<TextBlock>, uint32_t)>& processLine,
                    const GfxRenderer& renderer, int fontId);
   std::vector<uint16_t> calculateWordWidths(const GfxRenderer& renderer, int fontId);

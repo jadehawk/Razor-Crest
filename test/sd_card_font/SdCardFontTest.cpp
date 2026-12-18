@@ -513,7 +513,7 @@ TEST(SdCardFontTest, AnEmptyOrFailedAdvanceBuildLeavesNoTable) {
   font.buildAdvanceTable("", 1);
   EXPECT_FALSE(font.hasAdvanceTable());
   failNextArraySize = (768 + 2) * sizeof(uint32_t);  // the codepoint scratch
-  const std::string largeText = page(FIRST, 10) + std::string(4096, ' ');
+  const std::string largeText = page(FIRST, 256);
   EXPECT_EQ(-1, font.buildAdvanceTable(largeText.c_str(), 1));
   EXPECT_FALSE(font.hasAdvanceTable());
   ASSERT_EQ(0, font.buildAdvanceTable(page(FIRST, 10).c_str(), 1));
@@ -579,6 +579,19 @@ TEST(SdCardFontTest, CodepointsTheFontLacksDoNotTakeTableSlotsWithoutAReplacemen
   for (uint32_t cp = FIRST; cp < FIRST + CACHE_LIMIT; ++cp) {
     ASSERT_EQ(32U << 4, font.getAdvance(cp, 0)) << std::hex << cp;
   }
+}
+
+TEST(SdCardFontTest, RepeatedAsciiDoesNotAllocateParagraphSizedCodepointScratch) {
+  makeFont();
+  SdCardFont font;
+  ASSERT_TRUE(font.load("fixture"));
+  const std::string text = page(FIRST, 10) + std::string(4096, ' ');
+  failNextArraySize = (768 + 2) * sizeof(uint32_t);
+  const int result = font.buildAdvanceTable(text.c_str(), 1);
+  EXPECT_EQ((768 + 2) * sizeof(uint32_t), failNextArraySize);
+  failNextArraySize = 0;
+  EXPECT_EQ(0, result);
+  for (uint32_t cp = FIRST; cp < FIRST + 10; ++cp) EXPECT_EQ(32 << 4, font.getAdvance(cp, 0));
 }
 
 TEST(SdCardFontTest, ShortAdvancePreparationAvoidsLargeScratchAndRepeatedReads) {

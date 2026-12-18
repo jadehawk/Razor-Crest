@@ -775,7 +775,7 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
                                        const bool includeLastLine, const int8_t characterSpacing,
                                        const uint8_t wordSpacingPercent, const size_t maxLines,
                                        const bool* stopRequested) {
-  if (words.empty() || maxLines == 0 || (stopRequested && *stopRequested)) {
+  if (droppedWords || words.empty() || maxLines == 0 || (stopRequested && *stopRequested)) {
     return;
   }
   // Measuring words and flattening lines both shape complex-script runs; the
@@ -864,13 +864,12 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
   if (styleFirstLine) markFirstLineCandidates(renderer, fontId, pageWidth);
   auto wordWidths = calculateWordWidths(renderer, fontId);
 
-  std::vector<size_t> lineBreakIndices;
+  LineBreaks lineBreakIndices;
   if (styleFirstLine) {
     // ::first-line styling changes the first line's widths: break that line alone with them,
     // then lay out the rest unstyled below.
     lineBreakIndices =
         computeHyphenatedLineBreaks(renderer, fontId, pageWidth, wordWidths, wordContinues, wordNoSpaceBefore, 1);
-    clearFirstLineMarksFrom(lineBreakIndices.front());
   } else if (hyphenationEnabled || maxLines != SIZE_MAX) {
     // Bounded layout must leave words beyond the emitted lines unsplit for a later width.
     lineBreakIndices = computeHyphenatedLineBreaks(renderer, fontId, pageWidth, wordWidths, wordContinues,
@@ -878,6 +877,12 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
   } else {
     lineBreakIndices = computeLineBreaks(renderer, fontId, pageWidth, wordWidths, wordContinues, wordNoSpaceBefore);
   }
+  if (lineBreakIndices.empty()) {
+    LOG_ERR("PTX", "OOM: paragraph line breaks");
+    droppedWords = true;
+    return;
+  }
+  if (styleFirstLine) clearFirstLineMarksFrom(lineBreakIndices.front());
   const bool allLinesComputed = lineBreakIndices.back() == words.size();
   const size_t lineCount = lineBreakIndices.size() - (!includeLastLine && allLinesComputed ? 1 : 0);
 
@@ -1148,9 +1153,23 @@ std::vector<uint16_t> ParsedText::calculateWordWidths(const GfxRenderer& rendere
   return wordWidths;
 }
 
-std::vector<size_t> ParsedText::computeLineBreaks(const GfxRenderer& renderer, const int fontId, const int pageWidth,
-                                                  std::vector<uint16_t>& wordWidths, std::vector<bool>& continuesVec,
-                                                  std::vector<bool>& noSpaceBeforeVec) {
+bool ParsedText::LineBreaks::append(const size_t index) {
+  if (count == capacity) {
+    if (capacity > SIZE_MAX / sizeof(size_t) / 2) return false;
+    const size_t newCapacity = capacity * 2;
+    auto next = makeUniqueNoThrow<size_t[]>(newCapacity);
+    if (!next) return false;
+    std::copy_n(heapBreaks ? heapBreaks.get() : inlineBreaks, count, next.get());
+    heapBreaks = std::move(next);
+    capacity = newCapacity;
+  }
+  (heapBreaks ? heapBreaks.get() : inlineBreaks)[count++] = index;
+  return true;
+}
+
+ParsedText::LineBreaks ParsedText::computeLineBreaks(const GfxRenderer& renderer, const int fontId, const int pageWidth,
+                                                     std::vector<uint16_t>& wordWidths, std::vector<bool>& continuesVec,
+                                                     std::vector<bool>& noSpaceBeforeVec) {
   if (words.empty()) {
     return {};
   }
@@ -1170,18 +1189,20 @@ std::vector<size_t> ParsedText::computeLineBreaks(const GfxRenderer& renderer, c
 
   const size_t totalWordCount = words.size();
 
-  // DP table to store the minimum badness (cost) of lines starting at index i
-  std::vector<int> dp(totalWordCount);
-  // 'ans[i]' stores the index 'j' of the *last word* in the optimal line starting at 'i'
-  std::vector<size_t> ans(totalWordCount);
-
-  // Base Case
+  // Only suffix costs need storage. Reconstruct the chosen breaks by
+  // evaluating the same candidates at each selected line start.
+  auto dp = makeUniqueNoThrow<int[]>(totalWordCount);
+  if (!dp) {
+    LOG_DBG("PTX", "OOM: using sequential line breaks (%u words)", static_cast<unsigned>(totalWordCount));
+    return computeHyphenatedLineBreaks(renderer, fontId, pageWidth, wordWidths, continuesVec, noSpaceBeforeVec,
+                                       SIZE_MAX);
+  }
   dp[totalWordCount - 1] = 0;
-  ans[totalWordCount - 1] = totalWordCount - 1;
 
-  for (int i = totalWordCount - 2; i >= 0; --i) {
+  const auto bestBreak = [&](const size_t i, int& bestCost) {
     int currlen = 0;
-    dp[i] = MAX_COST;
+    bestCost = MAX_COST;
+    size_t bestEnd = i;
 
     // First line has reduced width due to text-indent
     const int effectivePageWidth = i == 0 ? pageWidth - firstLineIndent : pageWidth;
@@ -1239,39 +1260,38 @@ std::vector<size_t> ParsedText::computeLineBreaks(const GfxRenderer& renderer, c
 
       // Favor longer lines when line-breaking costs are equal, to avoid unnecessary short lines in Chinese and Japanese
       // text.
-      if (cost <= dp[i]) {
-        dp[i] = cost;
-        ans[i] = j;  // j is the index of the last word in this optimal line
+      if (cost <= bestCost) {
+        bestCost = cost;
+        bestEnd = j;
       }
     }
 
-    // Handle oversized word: if no valid configuration found, force single-word line
-    // This prevents cascade failure where one oversized word breaks all preceding words
-    if (dp[i] == MAX_COST) {
-      ans[i] = i;  // Just this word on its own line
-      // Inherit cost from next word to allow subsequent words to find valid configurations
-      if (i + 1 < static_cast<int>(totalWordCount)) {
-        dp[i] = dp[i + 1];
-      } else {
-        dp[i] = 0;
-      }
+    // An oversized word must advance at least one token.
+    if (bestCost == MAX_COST) {
+      bestEnd = i;
+      bestCost = i + 1 < totalWordCount ? dp[i + 1] : 0;
     }
+    return bestEnd + 1;
+  };
+
+  for (size_t i = totalWordCount - 1; i > 0; --i) {
+    bestBreak(i - 1, dp[i - 1]);
   }
 
-  // Stores the index of the word that starts the next line (last_word_index + 1)
-  std::vector<size_t> lineBreakIndices;
+  LineBreaks lineBreakIndices;
   size_t currentWordIndex = 0;
-
   while (currentWordIndex < totalWordCount) {
-    size_t nextBreakIndex = ans[currentWordIndex] + 1;
-
-    // Safety check: prevent infinite loop if nextBreakIndex doesn't advance
-    if (nextBreakIndex <= currentWordIndex) {
-      // Force advance by at least one word to avoid infinite loop
-      nextBreakIndex = currentWordIndex + 1;
+    int cost;
+    const size_t nextBreakIndex =
+        currentWordIndex + 1 == totalWordCount ? totalWordCount : bestBreak(currentWordIndex, cost);
+    if (!lineBreakIndices.append(nextBreakIndex)) {
+      // Release optimal-layout scratch before trying the cheaper path.
+      dp.reset();
+      lineBreakIndices = LineBreaks{};
+      LOG_DBG("PTX", "OOM: retrying sequential line breaks");
+      return computeHyphenatedLineBreaks(renderer, fontId, pageWidth, wordWidths, continuesVec, noSpaceBeforeVec,
+                                         SIZE_MAX);
     }
-
-    lineBreakIndices.push_back(nextBreakIndex);
     currentWordIndex = nextBreakIndex;
   }
 
@@ -1279,14 +1299,14 @@ std::vector<size_t> ParsedText::computeLineBreaks(const GfxRenderer& renderer, c
 }
 
 // Builds break indices while opportunistically splitting the word that would overflow the current line.
-std::vector<size_t> ParsedText::computeHyphenatedLineBreaks(const GfxRenderer& renderer, const int fontId,
-                                                            const int pageWidth, std::vector<uint16_t>& wordWidths,
-                                                            std::vector<bool>& continuesVec,
-                                                            std::vector<bool>& noSpaceBeforeVec,
-                                                            const size_t maxLines) {
+ParsedText::LineBreaks ParsedText::computeHyphenatedLineBreaks(const GfxRenderer& renderer, const int fontId,
+                                                               const int pageWidth, std::vector<uint16_t>& wordWidths,
+                                                               std::vector<bool>& continuesVec,
+                                                               std::vector<bool>& noSpaceBeforeVec,
+                                                               const size_t maxLines) {
   const int firstLineIndent = resolveFirstLineIndent(true, renderer, fontId);
 
-  std::vector<size_t> lineBreakIndices;
+  LineBreaks lineBreakIndices;
   size_t currentIndex = 0;
   bool isFirstLine = !firstLineConsumed;
 
@@ -1359,7 +1379,7 @@ std::vector<size_t> ParsedText::computeHyphenatedLineBreaks(const GfxRenderer& r
       --currentIndex;
     }
 
-    lineBreakIndices.push_back(currentIndex);
+    if (!lineBreakIndices.append(currentIndex)) return {};
     isFirstLine = false;
   }
 
@@ -1517,7 +1537,7 @@ bool ParsedText::hyphenateWordAtIndex(const size_t wordIndex, const int availabl
 
 void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const std::vector<uint16_t>& wordWidths,
                              const std::vector<bool>& continuesVec, const std::vector<bool>& noSpaceBeforeVec,
-                             const std::vector<size_t>& lineBreakIndices,
+                             const LineBreaks& lineBreakIndices,
                              const std::function<void(std::unique_ptr<TextBlock>, uint32_t)>& processLine,
                              const GfxRenderer& renderer, const int fontId) {
   const size_t lineBreak = lineBreakIndices[breakIndex];
