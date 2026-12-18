@@ -11,6 +11,8 @@ class OtaUpdateActivity : public Activity {
     CHECKING_FOR_UPDATE,
     WAITING_CONFIRMATION,
     UPDATE_IN_PROGRESS,
+    FINALIZING,
+    CANCELLED,
     NO_UPDATE,
     FAILED,
     FINISHED,
@@ -24,6 +26,8 @@ class OtaUpdateActivity : public Activity {
   otaversion::Channel channel = otaversion::Channel::Stable;
   unsigned int lastUpdaterPercentage = UNINITIALIZED_PERCENTAGE;
   OtaUpdater updater;
+  unsigned long lastProgressRefreshMs = 0;
+  unsigned long lastInputPollMs = 0;
   // Optional detail line shown under the generic "Update failed" heading.
   // Points into the i18n string table (flash-resident, so no lifetime concern);
   // nullptr means no extra detail.
@@ -35,6 +39,9 @@ class OtaUpdateActivity : public Activity {
   void onWifiSelectionComplete(bool success);
   void startWifiSelection();
   void runUpdateInstall();
+  bool pollCancel();
+  void updateProgress();
+  void beginFinalizing();
 
  public:
   explicit OtaUpdateActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
@@ -43,6 +50,8 @@ class OtaUpdateActivity : public Activity {
   void onExit() override;
   void loop() override;
   void render(RenderLock&&) override;
-  bool preventAutoSleep() override { return state == CHECKING_FOR_UPDATE || state == UPDATE_IN_PROGRESS; }
+  bool preventAutoSleep() override {
+    return state == CHECKING_FOR_UPDATE || state == UPDATE_IN_PROGRESS || state == FINALIZING;
+  }
   bool skipLoopDelay() override { return true; }  // Prevent power-saving mode
 };

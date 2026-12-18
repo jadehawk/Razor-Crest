@@ -52,7 +52,8 @@ HttpDownloader::DownloadError runGetSecure(const std::string& url, const std::st
                                            const std::vector<HttpDownloader::Header>& headers,
                                            const freeink::FetchSink& sink, const bool* cancelFlag = nullptr,
                                            size_t* bytesOut = nullptr, const bool downgradeRedirectsToHttp = false,
-                                           freeink::SecureHttpClient** clientOut = nullptr) {
+                                           freeink::SecureHttpClient** clientOut = nullptr,
+                                           const std::function<bool()>& shouldAbort = nullptr) {
   if (WiFi.getMode() == WIFI_MODE_NULL || WiFi.status() != WL_CONNECTED) {
     LOG_ERR("HTTP", "Network request blocked: WiFi is not connected");
     return HttpDownloader::HTTP_ERROR;
@@ -88,7 +89,7 @@ HttpDownloader::DownloadError runGetSecure(const std::string& url, const std::st
         LOG_DBG("HTTP", "wolfSSL GET: %s (heap %u, max block %u)", url.c_str(), (unsigned)ESP.getFreeHeap(),
                 (unsigned)ESP.getMaxAllocHeap());
       },
-      sink, [cancelFlag] { return cancelFlag && *cancelFlag; });
+      sink, [&] { return (cancelFlag && *cancelFlag) || (shouldAbort && shouldAbort()); });
   if (bytesOut) *bytesOut = result.bytes;
   if (extensionZip) {
     LOG_INF("EXT", "HTTP final status=%d bytes=%u complete=%d requests=%u duration=%lu ms", result.status,
@@ -124,11 +125,12 @@ bool HttpDownloader::lastAnswerRedirected() { return g_lastRedirected; }
 const std::string& HttpDownloader::lastContentDisposition() { return g_lastContentDisposition; }
 
 bool HttpDownloader::fetchUrl(const std::string& url, const DataCallback& onData, const std::string& username,
-                              const std::string& password, const std::vector<Header>& headers) {
+                              const std::string& password, const std::vector<Header>& headers,
+                              const std::function<bool()>& shouldAbort) {
   LOG_DBG("HTTP", "Fetching: %s", url.c_str());
   freeink::FetchSink sink;
   sink.write = onData;
-  return runGetSecure(url, username, password, headers, sink) == OK;
+  return runGetSecure(url, username, password, headers, sink, nullptr, nullptr, false, nullptr, shouldAbort) == OK;
 }
 
 bool HttpDownloader::fetchUrl(const std::string& url, const DataCallback& onData, const FetchOptions& options) {
