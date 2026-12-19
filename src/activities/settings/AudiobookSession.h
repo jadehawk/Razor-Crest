@@ -71,6 +71,7 @@ class AudiobookSession final {
   bool automaticSpeaker=false,manualPairing=false;
   void startRouteRecovery(bool retry,bool resume);
   bool serviceRouteRecovery();
+  void deferSpeakerRecovery();
   void recoveryTarget(std::string& address,std::string& name);
   uint32_t lastUpdate=0,lastSave=0;
   uint32_t savedPosition=UINT32_MAX;

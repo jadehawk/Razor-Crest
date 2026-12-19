@@ -53,6 +53,7 @@ class AudiobookActivity final : public Activity, private UiAppHost {
   ButtonNavigator volumeButtons{200, 500};
   char loadingText[40]{};
   bool resumePlayback=false, resumeBluetooth=false;
+  bool startupFallbackNotice=false;
   void adjustVolume(int delta);
   void buildScreen(UiScreen&);
   static void screenFn(UiScreen&,void*);

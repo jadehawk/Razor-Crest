@@ -43,7 +43,17 @@ void AudiobookSession::startRouteRecovery(bool retry,bool resume) {
   if(bt::beginRouteRecovery(address.c_str(),name.c_str(),retry)==bt::RouteRecoveryResult::Failed){
     recovering=false;resumeAfterRecovery=false;
     LOG_ERR("AUDIO","Could not begin audio route recovery");
+    deferSpeakerRecovery();
+    updateAudioOutput();
   }
+}
+
+void AudiobookSession::deferSpeakerRecovery() {
+  // Select the route without trusting an unacknowledged hardware mode.
+  // Play will confirm Mode 1 before the amplifier can be enabled.
+  automaticSpeaker=bt::selectLocalSpeaker(false);
+  if(automaticSpeaker)LOG_INF("AUDIO","Speaker selected; audio initialization deferred until Play");
+  else LOG_ERR("AUDIO","Could not select speaker; playback remains blocked");
 }
 
 bool AudiobookSession::serviceRouteRecovery() {
@@ -53,9 +63,11 @@ bool AudiobookSession::serviceRouteRecovery() {
   const bool resume=resumeAfterRecovery;
   resumeAfterRecovery=false;
   automaticSpeaker=result==bt::RouteRecoveryResult::Speaker;
+  if(result==bt::RouteRecoveryResult::Failed)deferSpeakerRecovery();
   updateAudioOutput();
+  // Never resume automatically when speaker mode has not been acknowledged.
   if(resume && (result==bt::RouteRecoveryResult::Connected ||
-      (automaticSpeaker&&(disconnectPolicy==DisconnectPolicy::Continue ||
+      (result==bt::RouteRecoveryResult::Speaker&&(disconnectPolicy==DisconnectPolicy::Continue ||
                           disconnectPolicy==DisconnectPolicy::RetryContinue))))play({}, false);
   return true;
 }

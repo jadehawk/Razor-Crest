@@ -96,6 +96,9 @@ void UsbDriveActivity::onEnter() {
   preparing = false;
   state = State::WaitingForHost;
   hostWaitStartedAt = millis();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (usbFramePainted) return;
+#endif
   requestUpdate();
 }
 
@@ -109,7 +112,11 @@ void UsbDriveActivity::loop() {
     const State nextState = Storage.usbDriveState();
     if (nextState != state) {
       state = nextState;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+      if (!usbFramePainted) requestUpdate();
+#else
       requestUpdate();
+#endif
     }
   }
 
@@ -203,9 +210,15 @@ void UsbDriveActivity::render(RenderLock&&) {
     const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   }
-  // The connected message replaces the waiting one in the same place, and a fast refresh left the
-  // old anti-aliased text half drawn under it (Metalio Plus): that one change gets a full refresh.
-  // A half refresh did not finish while the host held the drive.
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Complete the clean refresh before USB takes raw ownership of the SD card.
+  // Keep the same frame throughout the session, including host enumeration.
+  if (preparing && !startFailed) {
+    renderer.displayBuffer(HalDisplay::FULL_REFRESH);
+    usbFramePainted = true;
+    return;
+  }
+#endif
   const bool connected = !preparing && !startFailed && state == State::Connected;
   renderer.displayBuffer(connected ? HalDisplay::FULL_REFRESH : HalDisplay::FAST_REFRESH);
 }
@@ -218,6 +231,15 @@ void UsbDriveActivity::buildDriveScreen(UiScreen& screen) const {
   const char* message = nullptr;
   const char* detail = nullptr;
   const char* secondaryDetail = nullptr;
+  const char* finalDetail = nullptr;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (preparing && !startFailed) {
+    message = tr(STR_METALIO_PLUS_USB_MODE);
+    detail = tr(STR_USB_DRIVE_DESC);
+    secondaryDetail = tr(STR_USB_DRIVE_CONNECT_DELAY);
+    finalDetail = tr(STR_METALIO_PLUS_USB_SAFE_EJECT);
+  } else
+#endif
   if (preparing) {
     message = tr(STR_USB_DRIVE_PREPARING);
     detail = tr(STR_USB_DRIVE_EJECT_HINT);
@@ -262,8 +284,11 @@ void UsbDriveActivity::buildDriveScreen(UiScreen& screen) const {
       secondaryDetail ? fui::measureWrappedText(screen.target(), secondaryDetail, detailStyle, body.width).height : 0;
   const int16_t gap = detail ? screen.theme().spaceMd : 0;
   const int16_t secondaryGap = secondaryDetail ? screen.theme().spaceMd : 0;
-  const int16_t totalHeight =
-      static_cast<int16_t>(messageHeight + gap + detailHeight + secondaryGap + secondaryDetailHeight);
+  const int16_t finalDetailHeight =
+      finalDetail ? fui::measureWrappedText(screen.target(), finalDetail, detailStyle, body.width).height : 0;
+  const int16_t finalGap = finalDetail ? screen.theme().spaceMd : 0;
+  const int16_t totalHeight = static_cast<int16_t>(messageHeight + gap + detailHeight + secondaryGap +
+                                                   secondaryDetailHeight + finalGap + finalDetailHeight);
   if (body.height > totalHeight) screen.spacer(static_cast<int16_t>((body.height - totalHeight) / 2));
 
   screen.target().text(screen.takeTop(messageHeight, gap), message, messageStyle);
@@ -271,7 +296,10 @@ void UsbDriveActivity::buildDriveScreen(UiScreen& screen) const {
     screen.target().text(screen.takeTop(detailHeight, secondaryGap), detail, detailStyle);
   }
   if (secondaryDetail) {
-    screen.target().text(screen.takeTop(secondaryDetailHeight), secondaryDetail, detailStyle);
+    screen.target().text(screen.takeTop(secondaryDetailHeight, finalGap), secondaryDetail, detailStyle);
+  }
+  if (finalDetail) {
+    screen.target().text(screen.takeTop(finalDetailHeight), finalDetail, detailStyle);
   }
 }
 

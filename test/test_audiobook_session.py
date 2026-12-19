@@ -44,11 +44,11 @@ inline SpeakerWarmupResult serviceSpeakerWarmup(){return warmResult;}
 inline void cancelSpeakerWarmup(){++warmCancels;}
 
 enum class RouteRecoveryResult { Pending, Connected, Speaker, Failed };
-inline RouteRecoveryResult outcome=RouteRecoveryResult::Pending;
+inline RouteRecoveryResult outcome=RouteRecoveryResult::Pending,beginOutcome=RouteRecoveryResult::Pending;
 inline bool retryRequested=false;
 inline unsigned attempts=0,cancels=0;
 inline RouteRecoveryResult beginRouteRecovery(const char*,const char*,bool retry){
-  ++attempts;retryRequested=retry;return RouteRecoveryResult::Pending;
+  ++attempts;retryRequested=retry;return beginOutcome;
 }
 inline RouteRecoveryResult serviceRouteRecovery(){
   if(outcome==RouteRecoveryResult::Speaker)selected=connected=false;
@@ -63,7 +63,8 @@ inline void serviceHeadphoneHealth(bool){++health;}
 inline bool headphoneSelected(){return selected;}
 inline bool headphoneConnected(){return connected;}
 inline bool headphoneUnresponsive(){return unresponsive;}
-inline bool selectLocalSpeaker(bool){selected=connected=false;++releases;return true;}
+inline bool speakerSelectOK=true,lastSpeakerInitialize=true;
+inline bool selectLocalSpeaker(bool initialize){lastSpeakerInitialize=initialize;++releases;if(!speakerSelectOK)return false;selected=connected=unresponsive=false;return true;}
 }
 """,
     "activities/RenderLock.h": """#pragma once
@@ -221,6 +222,23 @@ int main(){
   s.setDisconnectPolicy(Policy::RetryContinue);
   bt::selected=bt::connected=true;s.tick();bt::connected=false;
   assert(s.tick()&&s.isRecovering());assert(s.tick()&&!s.isPlaying());
+  // A silent UART cannot confirm Mode 1. Select speaker lazily and never auto-resume.
+  bt::selected=bt::connected=true;s.play();bt::connected=false;
+  bt::outcome=Result::Pending;assert(s.tick()&&s.isRecovering());
+  auto resumesBeforeFailure=HalAudio::resumes;
+  bt::outcome=Result::Failed;
+  assert(s.tick()&&!s.isRecovering()&&!s.isPlaying()&&s.canPlay()&&!bt::selected);
+  assert(!bt::lastSpeakerInitialize&&HalAudio::resumes==resumesBeforeFailure);
+  s.play();assert(s.isPlaying()&&HalAudio::resumes==resumesBeforeFailure+1);
+  // Failure to begin recovery must have the same paused, deferred outcome.
+  bt::selected=bt::connected=true;s.tick();bt::connected=false;
+  bt::beginOutcome=Result::Failed;
+  assert(s.tick()&&!s.isRecovering()&&!s.isPlaying()&&s.canPlay()&&!bt::selected);
+  // If even safe route selection fails, do not permit Play on unknown Bluetooth.
+  bt::selected=bt::connected=true;s.tick();s.play();bt::connected=false;
+  bt::speakerSelectOK=false;
+  assert(s.tick()&&!s.isRecovering()&&!s.isPlaying()&&!s.canPlay()&&bt::selected);
+  bt::speakerSelectOK=true;bt::beginOutcome=Result::Pending;bt::outcome=Result::Speaker;
   // The user can cancel pending automatic resume without cancelling safe routing.
   bt::selected=bt::connected=true;s.play();bt::connected=false;
   assert(s.tick()&&s.isRecovering());s.pause();

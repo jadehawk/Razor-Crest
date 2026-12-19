@@ -2,12 +2,13 @@
 #include "AudiobookCoverCache.h"
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
 #include <ArduinoJson.h>
+#include <I18n.h>
 #include <AudiobookMetadata.h>
 #include <Bitmap.h>
 #include <JpegToBmpConverter.h>
 #include <PngToBmpConverter.h>
 #include "activities/UiListActivity.h"
-#include "activities/util/ConfirmationActivity.h"
+#include "components/OptionPopup.h"
 #include <FsHelpers.h>
 #include <Memory.h>
 #include <MetalioAudio.h>
@@ -139,6 +140,66 @@ bool findSavedHeadphone(AudioPreferences& prefs) {
   }
   return false;
 }
+// Radio markers are independent of the list's navigation highlight.
+constexpr uint8_t RADIO_OFF[] = {
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x03, 0xff, 0xc0,
+    0x07, 0x81, 0xe0, 0x0e, 0x00, 0x70, 0x1c, 0x00, 0x38, 0x18, 0x00, 0x18,
+    0x38, 0x00, 0x1c, 0x30, 0x00, 0x0c, 0x30, 0x00, 0x0c, 0x30, 0x00, 0x0c,
+    0x30, 0x00, 0x0c, 0x30, 0x00, 0x0c, 0x30, 0x00, 0x0c, 0x38, 0x00, 0x1c,
+    0x18, 0x00, 0x18, 0x1c, 0x00, 0x38, 0x0e, 0x00, 0x70, 0x07, 0x81, 0xe0,
+    0x03, 0xff, 0xc0, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+};
+constexpr uint8_t RADIO_ON[] = {
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x03, 0xff, 0xc0,
+    0x07, 0x81, 0xe0, 0x0e, 0x00, 0x70, 0x1c, 0x00, 0x38, 0x18, 0x3c, 0x18,
+    0x38, 0xff, 0x1c, 0x30, 0xff, 0x0c, 0x31, 0xff, 0x8c, 0x31, 0xff, 0x8c,
+    0x31, 0xff, 0x8c, 0x31, 0xff, 0x8c, 0x30, 0xff, 0x0c, 0x38, 0xff, 0x1c,
+    0x18, 0x3c, 0x18, 0x1c, 0x00, 0x38, 0x0e, 0x00, 0x70, 0x07, 0x81, 0xe0,
+    0x03, 0xff, 0xc0, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+};
+fui::BitmapRef preferenceRadio(bool selected) {
+  return {selected?RADIO_ON:RADIO_OFF,24,24,fui::BitmapFormat::BW1,true};
+}
+// Both startup dialogs use the shared popup, but only a new explicit choice
+// can authorize starting the transmitter.
+class StartupAudioDialog final : public Activity {
+ public:
+  StartupAudioDialog(GfxRenderer& renderer, MappedInputManager& input,
+                     const char* heading, std::string message, bool ask)
+      : Activity("AudiobookStartup",renderer,input), heading(heading),
+        message(std::move(message)), ask(ask) {}
+  void onEnter() override {
+    Activity::onEnter();
+    ActivityResult cancelled;
+    cancelled.isCancelled=true;
+    setResult(std::move(cancelled));
+    const char* choices[]={"Use built-in speaker","Connect headphones"};
+    const char* notice[]={"OK"};
+    popup.showMessage(heading,message.c_str(),ask?choices:notice,ask?2:1,0,[this](int index){
+      setResult(ActivityResult(MenuResult{index}));
+      finish();
+    });
+    requestUpdateAndWait();
+    mappedInput.discardBufferedTouch();
+  }
+  void loop() override {
+    using Button=MappedInputManager::Button;
+    if(mappedInput.wasPressed(Button::Confirm))confirmPressed=true;
+    const bool blockConfirm=!confirmPressed;
+    if(mappedInput.wasReleased(Button::Confirm))confirmPressed=false;
+    if(popup.handleInput(mappedInput,[this]{if(popup.isActive())requestUpdate();},blockConfirm))return;
+    finish();
+  }
+  void render(RenderLock&&) override {
+    renderer.clearScreen();
+    if(!popup.processRender(renderer,mappedInput))renderer.displayBuffer(HalDisplay::RefreshMode::FAST_REFRESH);
+  }
+ private:
+  const char* heading;
+  std::string message;
+  bool ask,confirmPressed=false;
+  OptionPopup popup;
+};
 class HeadphoneActivity final : public UiListActivity {
  public:
   HeadphoneActivity(GfxRenderer& renderer, MappedInputManager& input, AudiobookActivity& player)
@@ -463,18 +524,19 @@ class HeadphoneActivity final : public UiListActivity {
       row(1,"Cancel");
     }else if(pg==Preferences){
       const auto startup=startupMode.load();
-      row(0,"Ask when last used Bluetooth");rows[0].sectionHeading="STARTUP AUDIO OUTPUT";
-      row(1,"Use built-in speaker");
-      row(2,"Reconnect last headset");
-      rows[0].value=startup==StartupOutput::Ask?"Selected":nullptr;
-      rows[1].value=startup==StartupOutput::Speaker?"Selected":nullptr;
-      rows[2].value=startup==StartupOutput::Reconnect?"Selected":nullptr;
+      row(0,tr(STR_METALIO_PLUS_AUDIO_ASK),tr(STR_METALIO_PLUS_AUDIO_ASK_DESC));rows[0].sectionHeading="STARTUP AUDIO OUTPUT";
+      row(1,tr(STR_METALIO_PLUS_AUDIO_SPEAKER),tr(STR_METALIO_PLUS_AUDIO_SPEAKER_DESC));
+      row(2,tr(STR_METALIO_PLUS_AUDIO_RECONNECT),tr(STR_METALIO_PLUS_AUDIO_RECONNECT_DESC));
+      rows[0].icon=preferenceRadio(startup==StartupOutput::Ask);
+      rows[1].icon=preferenceRadio(startup==StartupOutput::Speaker);
+      rows[2].icon=preferenceRadio(startup==StartupOutput::Reconnect);
       row(3,"Switch to speaker and pause");rows[3].sectionHeading="WHEN HEADPHONES DISCONNECT";
       row(4,"Switch to speaker and continue");
       row(5,"Reconnect once, then pause");
       row(6,"Reconnect once, then continue");
       rows[5].subtitle=rows[6].subtitle="Use speaker if reconnect fails";
-      rows[3+static_cast<unsigned>(disconnectMode.load())].value="Selected";
+      const auto disconnect=static_cast<unsigned>(disconnectMode.load());
+      for(unsigned i=0;i<4;++i)rows[3+i].icon=preferenceRadio(i==disconnect);
     }else{
       row(0,"Module firmware",versionText[0]?versionText:"Not reported");rows[0].enabled=false;
       row(1,"Transmitter status",moduleUnresponsive.load()?"Not responding":modeReady.load()?"Ready":"Inactive");rows[1].enabled=false;
@@ -532,6 +594,8 @@ class HeadphoneActivity final : public UiListActivity {
       if(i<3)prefs.startup=i==0?StartupOutput::Ask:i==1?StartupOutput::Speaker:StartupOutput::Reconnect;
       else prefs.disconnect=static_cast<DisconnectPolicy>(i-3);
       if(writeAudioPreferences(prefs)){
+        LOG_INF("AUDIO","Saved startup output preference=%u, disconnect policy=%u",
+                static_cast<unsigned>(prefs.startup),static_cast<unsigned>(prefs.disconnect));
         startupMode=prefs.startup;disconnectMode=prefs.disconnect;
         AudiobookSession::instance().setDisconnectPolicy(prefs.disconnect);status=Status::Ready;
       }else status=Status::SaveFailed;
@@ -575,21 +639,38 @@ void AudiobookActivity::restoreLastBook() {
 }
 void AudiobookActivity::restoreAudioOutput() {
   auto prefs=readAudioPreferences();
+  LOG_INF("AUDIO","Startup output preference=%u, last headset=%s",
+          static_cast<unsigned>(prefs.startup),prefs.address.empty()?"no":"yes");
   if(prefs.startup==StartupOutput::Speaker)return;
   if(!prefs.known||prefs.address.empty())return;
-  if(!findSavedHeadphone(prefs))return;
-  if(prefs.startup==StartupOutput::Reconnect){
-    connectStartupHeadphones(prefs.address,prefs.name);return;
+  if(!findSavedHeadphone(prefs)){
+    LOG_INF("AUDIO","Startup headset no longer saved; using speaker");
+    return;
   }
-  auto prompt=makeUniqueNoThrow<ConfirmationActivity>(renderer,mappedInput,"Reconnect headphones?",
-      std::string("Last saved headset: ")+prefs.name,"Use speaker","Connect headphones",true);
-  if(!prompt)return;
+  switch(prefs.startup){
+    case StartupOutput::Speaker:return;
+    case StartupOutput::Reconnect:
+      LOG_INF("AUDIO","Startup automatic reconnect selected");
+      connectStartupHeadphones(prefs.address,prefs.name);return;
+    case StartupOutput::Ask:break;
+  }
+  auto prompt=makeUniqueNoThrow<StartupAudioDialog>(renderer,mappedInput,"Reconnect headphones?",
+      std::string("Last saved headset: ")+prefs.name,true);
+  if(!prompt){LOG_ERR("AUDIO","Startup prompt allocation failed; staying on speaker");return;}
+  LOG_INF("AUDIO","Startup waiting for explicit headset choice");
   startActivityForResult(std::move(prompt),[this,prefs](const ActivityResult& result){
-    if(result.isCancelled){
-      if(bt::selectLocalSpeaker(false))rememberAudioOutput();
-      updateAudioOutput();return;
+    const auto* choice=std::get_if<MenuResult>(&result.data);
+    if(!result.isCancelled&&choice&&choice->action==1){
+      LOG_INF("AUDIO","Startup headset connection confirmed by user");
+      connectStartupHeadphones(prefs.address,prefs.name);return;
     }
-    connectStartupHeadphones(prefs.address,prefs.name);
+    LOG_INF("AUDIO","Startup headset connection declined or dismissed");
+    if(bt::selectLocalSpeaker(false)){
+      if(!result.isCancelled&&choice&&choice->action==0){
+        session.automaticSpeaker=false;rememberAudioOutput();
+      }else session.automaticSpeaker=true;
+    }
+    updateAudioOutput();
   });
 }
 void AudiobookActivity::resumeAfterWifiRestart() {
@@ -620,7 +701,11 @@ void AudiobookActivity::connectStartupHeadphones(const std::string& address,cons
     LOG_INF("AUDIO","Startup headset reconnected");
   }else LOG_INF("AUDIO","Startup headset unavailable; playback remains paused");
   state=previous;
-  if(!ok&&bt::headphoneSelected())session.startRouteRecovery(false,false);
+  if(!ok){
+    startupFallbackNotice=true;
+    if(bt::headphoneSelected())session.startRouteRecovery(false,false);
+    else session.automaticSpeaker=true;
+  }
   updateAudioOutput();
   requestUpdate();
 }
@@ -1192,6 +1277,14 @@ void AudiobookActivity::loop() {
       if(duration.load())resumeAfterWifiRestart();
     }else if(duration.load())restoreAudioOutput();
     requestUpdate();return;
+  }
+  if(startupFallbackNotice&&!session.isRecovering()){
+    startupFallbackNotice=false;
+    const bool speaker=!bt::headphoneSelected();
+    auto notice=makeUniqueNoThrow<StartupAudioDialog>(renderer,mappedInput,"Headphones unavailable",
+        speaker?"Switched to built-in speaker. Playback is paused.":
+                "Could not switch audio output. Playback is paused.",false);
+    if(notice){startActivityForResult(std::move(notice),[](const ActivityResult&){});return;}
   }
   if(mappedInput.wasReleased(MappedInputManager::Button::Back)){finish();return;}
   if(mappedInput.wasReleased(MappedInputManager::Button::Confirm)){activateIndex(PlayPause);return;}
