@@ -387,6 +387,9 @@ DessenAppActivity::~DessenAppActivity() {
 }
 
 void DessenAppActivity::onExit() {
+#ifdef BOARD_HAS_PSRAM
+  renderer.grayMasks.clear();
+#endif
   // ActivityManager holds the RenderLock for onExit(), including direct
   // book/app launches. Do not reacquire it here.
   if (frameStored) {
@@ -984,7 +987,11 @@ void DessenAppActivity::render(RenderLock&&) {
       pendingSwipe = dessen::FreeInkHost::SwipeNone;
     }
     if (host.takeRefreshRequest()) {
+#if defined(BOARD_HAS_PSRAM) && !CROSSPOINT_GRAY_UI
+      if (!renderer.displayCoverFrame()) renderer.displayBuffer();
+#else
       renderer.displayBuffer();
+#endif
       // Only touch devices can open the global control-center overlay.
       // discard first: the slot holds the previous frame and storeBwBuffer()
       // errors on a double store.
@@ -1003,7 +1010,11 @@ void DessenAppActivity::render(RenderLock&&) {
   suppressTimerFrameRestore = false;
   if (!drew && !skipFrameRestore && frameStored && (state == dessen::State::Waiting || state == dessen::State::Busy)) {
     renderer.restoreBwBuffer();  // repaints the saved frame; frees the slot
+#if defined(BOARD_HAS_PSRAM) && !CROSSPOINT_GRAY_UI
+    if (!renderer.displayCoverFrame()) renderer.displayBuffer();
+#else
     renderer.displayBuffer();
+#endif
     frameStored = mappedInput.hasTouch() && storeOverlayFrame();  // only touch overlays need a standing copy
   }
 }

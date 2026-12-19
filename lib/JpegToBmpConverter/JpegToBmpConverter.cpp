@@ -247,7 +247,11 @@ bool JpegToBmpConverter::jpegFileToBmpStreamInternal(HalFile& jpegFile, Print& b
                                                      int targetHeight, bool oneBit, bool crop, bool originalThresholds,
                                                      bool lowMemory, bool gray8Requested) {
   // 8-bit output is used only for the gray copies stored after covers and thumbnails, on gray-UI builds.
+#ifdef BOARD_HAS_PSRAM
+  const bool gray8 = gray8Requested;
+#else
   const bool gray8 = CROSSPOINT_GRAY_UI && gray8Requested;
+#endif
   LOG_DBG("JPG", "Converting JPEG to %s BMP (target: %dx%d)", oneBit ? "1-bit" : "2-bit", targetWidth, targetHeight);
 
   // Coarse JPEGDEC scaling keeps the low-memory path's MCU allocation small.

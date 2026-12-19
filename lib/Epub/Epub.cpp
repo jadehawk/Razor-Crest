@@ -1090,13 +1090,18 @@ bool Epub::generateThumbBmp(int height) const {
   return generateThumbBmpForCover(height, bookMetadataCache->coreMetadata.coverItemHref);
 }
 
-bool Epub::generateThumbBmpFromSource(int height) {
-  if (thumbUpToDate(getThumbBmpPath(height))) return true;
+// Separate from the shared one-bit Home cache. A firmware upgrade fills this lazily.
+std::string Epub::grayThumbPath(int height) const {
+  return cachePath + "/gray8_fill_" + std::to_string(height) + ".bmp";
+}
+
+bool Epub::generateThumbBmpFromSource(int height, bool gray) {
+  if (gray ? Storage.exists(grayThumbPath(height).c_str()) : thumbUpToDate(getThumbBmpPath(height))) return true;
   if (Txt::isTxtOrMd(filepath)) {
     std::string companionCover = Txt::findCompanionCoverImage(filepath);
     if (companionCover.empty()) return false;
     setupCacheDir();
-    return generateThumbBmpForCover(height, companionCover);
+    return generateThumbBmpForCover(height, companionCover, gray);
   }
   // Parser input and metadata outlive parsing but exceed the small task stack budget.
   auto metadata = makeUniqueNoThrow<BookMetadataCache::BookMetadata>();
@@ -1120,23 +1125,24 @@ bool Epub::generateThumbBmpFromSource(int height) {
   setupCacheDir();
   // A guide path can exist even if its image could not be resolved.
   if (noCoverPathFound) {
-    auto marker = Storage.open(getThumbBmpPath(height).c_str(), O_WRONLY | O_CREAT);
+    auto marker = Storage.open((gray ? grayThumbPath(height) : getThumbBmpPath(height)).c_str(), O_WRONLY | O_CREAT);
     if (!marker) LOG_ERR("EBP", "Could not cache missing thumbnail");
     return false;
   }
-  return generateThumbBmpForCover(height, metadata->coverItemHref);
+  return generateThumbBmpForCover(height, metadata->coverItemHref, gray);
 }
 
-bool Epub::generateThumbBmpForCover(int height, const std::string& coverImageHref) const {
+bool Epub::generateThumbBmpForCover(int height, const std::string& coverImageHref, bool gray) const {
+  const auto outputPath = gray ? grayThumbPath(height) : getThumbBmpPath(height);
   if (coverImageHref.empty()) {
     LOG_DBG("EBP", "No known cover image for thumbnail");
     return false;
   }
 
   if (Txt::isTxtOrMd(filepath)) {
-    const bool converted = Txt::convertCoverImageToBmp(coverImageHref, getThumbBmpPath(height), height);
+    const bool converted = Txt::convertCoverImageToBmp(coverImageHref, outputPath, height);
 #if CROSSPOINT_GRAY_UI_FULL_TONE
-    if (converted) markThumbWithoutGray(getThumbBmpPath(height));
+    if (converted) markThumbWithoutGray(outputPath);
 #endif
     return converted;
   }
@@ -1152,20 +1158,27 @@ bool Epub::generateThumbBmpForCover(int height, const std::string& coverImageHre
     }
 
     HalFile thumbBmp;
-    if (!Storage.openFileForWrite("EBP", getThumbBmpPath(height), thumbBmp)) {
+    if (!Storage.openFileForWrite("EBP", outputPath, thumbBmp)) {
       return false;
     }
     // Use smaller target size for Continue Reading card (half of screen: 240x400)
     // Single-pass 1-bit output at the final thumbnail size.
     int THUMB_TARGET_WIDTH = height * 0.6;
     int THUMB_TARGET_HEIGHT = height;
-    const bool success = JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(coverJpg, thumbBmp, THUMB_TARGET_WIDTH,
-                                                                             THUMB_TARGET_HEIGHT, true);
+    const bool success =
+#ifdef BOARD_HAS_PSRAM
+        gray ? JpegToBmpConverter::jpegFileToGray8BmpStreamWithSize(coverJpg, thumbBmp, THUMB_TARGET_WIDTH,
+                                                                    THUMB_TARGET_HEIGHT)
+             :
+#endif
+             JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(coverJpg, thumbBmp, THUMB_TARGET_WIDTH,
+                                                                 THUMB_TARGET_HEIGHT, true);
 #if CROSSPOINT_GRAY_UI_FULL_TONE
     // The 8-bit gray copy goes straight after the 1-bit pixels, in the same file.
-    if (success && !(coverJpg.seek(0) && JpegToBmpConverter::jpegFileToGray8BmpStreamWithSize(
-                                             coverJpg, thumbBmp, THUMB_TARGET_WIDTH, THUMB_TARGET_HEIGHT))) {
-      markThumbWithoutGray(getThumbBmpPath(height));
+    if (!gray && success &&
+        !(coverJpg.seek(0) && JpegToBmpConverter::jpegFileToGray8BmpStreamWithSize(
+                                  coverJpg, thumbBmp, THUMB_TARGET_WIDTH, THUMB_TARGET_HEIGHT))) {
+      markThumbWithoutGray(outputPath);
     }
 #endif
     // Explicitly close() files before calling Storage.remove()
@@ -1175,7 +1188,7 @@ bool Epub::generateThumbBmpForCover(int height, const std::string& coverImageHre
 
     if (!success) {
       LOG_ERR("EBP", "Failed to generate thumb BMP from JPG cover image");
-      Storage.remove(getThumbBmpPath(height).c_str());
+      Storage.remove(outputPath.c_str());
     }
     LOG_DBG("EBP", "Generated thumb BMP from JPG cover image, success: %s", success ? "yes" : "no");
     return success;
@@ -1190,17 +1203,24 @@ bool Epub::generateThumbBmpForCover(int height, const std::string& coverImageHre
     }
 
     HalFile thumbBmp;
-    if (!Storage.openFileForWrite("EBP", getThumbBmpPath(height), thumbBmp)) {
+    if (!Storage.openFileForWrite("EBP", outputPath, thumbBmp)) {
       return false;
     }
     int THUMB_TARGET_WIDTH = height * 0.6;
     int THUMB_TARGET_HEIGHT = height;
-    const bool success = PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(coverPng, thumbBmp, THUMB_TARGET_WIDTH,
-                                                                           THUMB_TARGET_HEIGHT, true);
+    const bool success =
+#ifdef BOARD_HAS_PSRAM
+        gray ? PngToBmpConverter::pngFileToGray8BmpStreamWithSize(coverPng, thumbBmp, THUMB_TARGET_WIDTH,
+                                                                  THUMB_TARGET_HEIGHT)
+             :
+#endif
+             PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(coverPng, thumbBmp, THUMB_TARGET_WIDTH,
+                                                               THUMB_TARGET_HEIGHT, true);
 #if CROSSPOINT_GRAY_UI_FULL_TONE
-    if (success && !(coverPng.seek(0) && PngToBmpConverter::pngFileToGray8BmpStreamWithSize(
-                                             coverPng, thumbBmp, THUMB_TARGET_WIDTH, THUMB_TARGET_HEIGHT))) {
-      markThumbWithoutGray(getThumbBmpPath(height));
+    if (!gray && success &&
+        !(coverPng.seek(0) && PngToBmpConverter::pngFileToGray8BmpStreamWithSize(coverPng, thumbBmp, THUMB_TARGET_WIDTH,
+                                                                                 THUMB_TARGET_HEIGHT))) {
+      markThumbWithoutGray(outputPath);
     }
 #endif
     // Explicitly close() files before calling Storage.remove()
@@ -1210,17 +1230,16 @@ bool Epub::generateThumbBmpForCover(int height, const std::string& coverImageHre
 
     if (!success) {
       LOG_ERR("EBP", "Failed to generate thumb BMP from PNG cover image");
-      Storage.remove(getThumbBmpPath(height).c_str());
+      Storage.remove(outputPath.c_str());
     }
     LOG_DBG("EBP", "Generated thumb BMP from PNG cover image, success: %s", success ? "yes" : "no");
     return success;
   } else if (FsHelpers::hasGifExtension(coverImageHref)) {
-    const bool converted =
-        generateGifBmp(*this, coverImageHref, getThumbBmpPath(height), [height](HalFile& gif, Print& bmp) {
-          return GifToBmpConverter::gifFileTo1BitBmpStreamWithSize(gif, bmp, height * 0.6, height);
-        });
+    const bool converted = generateGifBmp(*this, coverImageHref, outputPath, [height](HalFile& gif, Print& bmp) {
+      return GifToBmpConverter::gifFileTo1BitBmpStreamWithSize(gif, bmp, height * 0.6, height);
+    });
 #if CROSSPOINT_GRAY_UI_FULL_TONE
-    if (converted) markThumbWithoutGray(getThumbBmpPath(height));
+    if (converted) markThumbWithoutGray(outputPath);
 #endif
     return converted;
   } else {
@@ -1229,7 +1248,7 @@ bool Epub::generateThumbBmpForCover(int height, const std::string& coverImageHre
 
   // Write an empty bmp file to avoid generation attempts in the future
   HalFile thumbBmp;
-  Storage.openFileForWrite("EBP", getThumbBmpPath(height), thumbBmp);
+  Storage.openFileForWrite("EBP", outputPath, thumbBmp);
   return false;
 }
 

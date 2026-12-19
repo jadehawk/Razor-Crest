@@ -2265,6 +2265,18 @@ void GfxRenderer::drawMask(const uint8_t* bits, const int srcWidth, const int sr
     return;
   }
   if (!bits || srcWidth <= 0 || srcHeight <= 0 || width <= 0 || height <= 0) return;
+  // Keep the normal framebuffer for overlays and monochrome fallback.
+  drawMonoMask(bits, srcWidth, srcHeight, inkIsZero, x, y, width, height, black);
+#ifdef BOARD_HAS_PSRAM
+  if (grayFrameActive_ && black && !inkIsZero && !_stripActive && !isFontCacheScanning()) {
+    if (const auto* photo = grayMasks.find(bits, srcWidth, srcHeight))
+      drawGrayPhoto(photo->pixels(), photo->width, photo->height, x, y, width, height);
+  }
+#endif
+}
+
+void GfxRenderer::drawMonoMask(const uint8_t* bits, int srcWidth, int srcHeight, bool inkIsZero, int x, int y,
+                               int width, int height, bool black) const {
   const int rowBytes = (srcWidth + 7) / 8;
   const auto inkAt = [&](const int col, const int row) {
     return (((bits[row * rowBytes + (col >> 3)] >> (7 - (col & 7))) & 1) == 0) == inkIsZero;
@@ -2301,7 +2313,143 @@ void GfxRenderer::drawMask(const uint8_t* bits, const int srcWidth, const int sr
     }
   }
 }
-#endif  // CROSSPOINT_GRAY_UI
+#elif defined(BOARD_HAS_PSRAM)
+// Match FreeInk's nearest-neighbor mask sampler on boards without a gray UI.
+// Retain only fully visible cover placements for the next Dessen refresh.
+void GfxRenderer::drawMask(const uint8_t* bits, int srcWidth, int srcHeight, bool inkIsZero, int x, int y, int width,
+                           int height, bool black) const {
+  if (!bits || srcWidth <= 0 || srcHeight <= 0 || width <= 0 || height <= 0) return;
+  auto* photo = black && !inkIsZero && !_stripActive && renderMode == BW && !isFontCacheScanning()
+                    ? grayMasks.find(bits, srcWidth, srcHeight)
+                    : nullptr;
+  if (photo) {
+    int px = x, py = y, pw = width, ph = height;
+    physicalRect(px, py, pw, ph);
+    const PhysicalScope off(*this);
+    if (px >= clipLeft_ && py >= clipTop_ && px + pw <= clipRight_ && py + ph <= clipBottom_ && px >= 0 && py >= 0 &&
+        px + pw <= getScreenWidth() && py + ph <= getScreenHeight()) {
+      photo->x = px;
+      photo->y = py;
+      photo->w = pw;
+      photo->h = ph;
+      for (int dy = 0; dy < ph; ++dy)
+        for (int dx = 0; dx < pw; ++dx) drawPixel(px + dx, py + dy, photo->inkAt(dx, dy));
+      return;
+    }
+  }
+  const int stride = (srcWidth + 7) / 8;
+  const auto clip = getClipRect();
+  for (int dy = std::max(0, clip[1] - y); dy < std::min(height, clip[1] + clip[3] - y); ++dy) {
+    const auto* row = bits + (dy * srcHeight / height) * stride;
+    for (int dx = std::max(0, clip[0] - x); dx < std::min(width, clip[0] + clip[2] - x); ++dx) {
+      const int sx = dx * srcWidth / width;
+      if (((row[sx / 8] & (0x80 >> (sx & 7))) == 0) == inkIsZero) drawPixel(x + dx, y + dy, black);
+    }
+  }
+}
+
+// Preserve the rest of the guest frame in both absolute planes. Overlay-only
+// controllers instead need a dark base and masks containing just midtones.
+bool GfxRenderer::displayCoverFrame() {
+  if (!frameBuffer || _stripActive || renderMode != BW) return false;
+  const PhysicalScope off(*this);
+  bool any = false;
+  grayMasks.forPlaced([&](auto& photo) {
+    // A modal or a later paint may have covered a previously drawn image.
+    for (int dy = 0; dy < photo.h; ++dy) {
+      for (int dx = 0; dx < photo.w; ++dx) {
+        int px, py;
+        rotateCoordinates(orientation, photo.x + dx, photo.y + dy, &px, &py, panelWidth, panelHeight);
+        if (px < 0 || py < 0 || px >= panelWidth || py >= panelHeight ||
+            ((frameBuffer[py * panelWidthBytes + px / 8] & (0x80 >> (px & 7))) == 0) != photo.inkAt(dx, dy)) {
+          photo.w = 0;
+          return;
+        }
+      }
+    }
+    any = true;
+  });
+  if (!any) return false;
+  using Mode = HalDisplay::GrayscaleMode;
+  bool fastCover = false;
+#if FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_X4PRO
+  // SSD1677 advertises its combined pass only while reader refresh is active.
+  // Scope the waveform to this cover frame, including allocation failures.
+  struct CoverRefreshScope {
+    HalDisplay& panel;
+    ~CoverRefreshScope() {
+      panel.setOverlayFullTone(false);
+      panel.setReaderRefresh(false);
+    }
+  } scope{display};
+  display.setReaderRefresh(true);
+  const auto overlay = grayscaleCapabilities(Mode::Overlay);
+  fastCover = overlay.supported() && overlay.base == HalDisplay::GrayscaleBase::Combined;
+  display.setReaderRefresh(fastCover);
+  // A4 full tone adds a second refresh to lighten newly drawn gray pixels.
+  display.setOverlayFullTone(fastCover && !FREEINK_DEVICE_EEGO_A4);
+#endif
+  Mode mode = Mode::Overlay;
+  if (!fastCover) {
+    if (grayscaleCapabilities(Mode::Direct).supported()) {
+      mode = Mode::Direct;
+    } else if (grayscaleCapabilities(Mode::Absolute).supported()) {
+      mode = Mode::Absolute;
+    }
+  }
+  if (!grayscaleCapabilities(mode).supported()) return false;
+  auto saved = HalMemory::allocatePsram(frameBufferSize);
+  if (!saved) return false;
+  memcpy(saved.get(), frameBuffer, frameBufferSize);
+  const bool absolute = mode != Mode::Overlay;
+  const bool inverted = display.isInverted();
+  const auto paint = [&](RenderMode plane) {
+    grayMasks.forPlaced([&](const auto& photo) {
+      for (int dy = 0; dy < photo.h; ++dy) {
+        for (int dx = 0; dx < photo.w; ++dx) {
+          int value = photo.levelAt(dx, dy);
+#if FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_X4PRO
+          // Mix each gray with its nearest endpoint at the same sites on all planes.
+          if (fastCover && (dx + 2 * dy) % 3 == 0) value = value < 2 ? 0 : 3;
+#if FREEINK_DEVICE_EEGO_A4
+          // Single-pass Gray3 treats level 1 as black. Use its sole gray for the remaining midtones.
+          if (fastCover && value == 1) value = 2;
+#endif
+#endif
+          if (plane == BW) {
+            drawPixel(photo.x + dx, photo.y + dy, (value < 3) != inverted);
+          } else {
+            const auto pixel = grayPlanePixel(value, plane == GRAYSCALE_MSB, absolute);
+            if (pixel.write) drawPixel(photo.x + dx, photo.y + dy, pixel.black);
+          }
+        }
+      }
+    });
+  };
+  if (!absolute) paint(BW);
+  if (!displayGrayscaleBase(mode, fastCover ? HalDisplay::FAST_REFRESH : HalDisplay::HALF_REFRESH)) {
+    memcpy(frameBuffer, saved.get(), frameBufferSize);
+    return false;
+  }
+  for (auto plane : {GRAYSCALE_LSB, GRAYSCALE_MSB}) {
+    if (absolute)
+      memcpy(frameBuffer, saved.get(), frameBufferSize);
+    else
+      memset(frameBuffer, 0, frameBufferSize);
+    setRenderMode(plane);
+    paint(plane);
+    if (plane == GRAYSCALE_LSB)
+      copyGrayscaleLsbBuffers();
+    else
+      copyGrayscaleMsbBuffers();
+  }
+  displayGrayBuffer();
+  setRenderMode(BW);
+  memcpy(frameBuffer, saved.get(), frameBufferSize);
+  cleanupGrayscaleWithFrameBuffer();
+  return true;
+}
+#endif  // CROSSPOINT_GRAY_UI or PSRAM
 
 // drawIcon at outSize x outSize physical pixels, smoothly scaled from the
 // size x size source.

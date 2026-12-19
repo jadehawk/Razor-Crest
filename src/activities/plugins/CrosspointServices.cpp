@@ -49,6 +49,9 @@
 #include "DessenReadingStats.h"
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
+#ifdef BOARD_HAS_PSRAM
+#include "activities/settings/AudiobookCoverCache.h"
+#endif
 #include "components/UITheme.h"
 #include "network/HttpDownloader.h"
 #include "network/MetalioWifiDiagnostics.h"
@@ -883,15 +886,70 @@ static int packCachedBookCover(const std::string& thumb, uint32_t height, uint8_
   out[3] = static_cast<uint8_t>(h >> 8);
   memset(out + 4, 0, need - 4);
   static constexpr uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+#ifdef BOARD_HAS_PSRAM
+  // Keep the original samples alongside the ABI bitmap. The guest can
+  // downsize its mask to fit its buffer without losing panel resolution.
+  // An unsupported panel or failed plane allocation still gets a resampled
+  // error-diffused thumbnail rather than a second ordered dither.
+  Atkinson1BitDitherer mono(bmp->getBpp() == 8 ? w : 0);
+  GrayMaskCache::Photo photo;
+  if (bmp->getBpp() == 8 && sourceHeight <= 512 && sourceWidth <= 512) {
+    photo.width = sourceWidth;
+    photo.height = sourceHeight;
+    photo.maskWidth = w;
+    photo.maskHeight = h;
+    const size_t bytes = audiobookcache::grayStride(sourceWidth) * sourceHeight;
+    photo.storage = HalMemory::allocatePsram(photo.maskBytes() + bytes);
+    if (photo.storage) memset(photo.pixels(), 0, bytes);
+  }
+#if !CROSSPOINT_GRAY_UI
+  AtkinsonDitherer tones(photo.storage ? sourceWidth : 0, true);
+#endif
+  int nextPhotoRow = 0;
+#endif
   int previousRow = -1;
   for (int y = 0; y < h; ++y) {
     const int sourceY = y * sourceHeight / h;
+#ifdef BOARD_HAS_PSRAM
+    if (photo.storage) {
+      // Read intervening rows too, including the tail on the last iteration.
+      const int last = y == h - 1 ? sourceHeight - 1 : sourceY;
+      for (; nextPhotoRow <= last; ++nextPhotoRow) {
+        if (bmp->readRowGray(nextPhotoRow, gray, row) != BmpReaderError::Ok) return DSN_ERR_IO;
+        auto* packed = photo.pixels() + nextPhotoRow * audiobookcache::grayStride(sourceWidth);
+        for (int x = 0; x < sourceWidth; ++x) {
+#if CROSSPOINT_GRAY_UI
+          audiobookcache::pack(packed, x, audiobookcache::ink(gray[x]));
+#else
+          int unused;
+          const auto level = tones.isValid() ? tones.processPixel(gray[x], x) : quantizePanelLevel(gray[x], unused);
+          audiobookcache::pack(packed, x, level);
+#endif
+        }
+#if !CROSSPOINT_GRAY_UI
+        tones.nextRow();
+#endif
+        previousRow = nextPhotoRow;
+      }
+    }
+#endif
     if (sourceY != previousRow && bmp->readRowGray(sourceY, gray, row) != BmpReaderError::Ok) return DSN_ERR_IO;
     previousRow = sourceY;
     uint8_t* line = out + 4 + static_cast<uint32_t>(y) * stride;
+#ifdef BOARD_HAS_PSRAM
+    if (mono.isValid()) {
+      for (int x = 0; x < w; ++x)
+        if (!mono.processPixel(gray[x * sourceWidth / w], x)) line[x >> 3] |= 0x80 >> (x & 7);
+      mono.nextRow();
+      continue;
+    }
+#endif
     for (int x = 0; x < w; ++x)
       if (gray[x * sourceWidth / w] < bayer[y & 3][x & 3] * 16 + 8) line[x >> 3] |= 0x80 >> (x & 7);
   }
+#ifdef BOARD_HAS_PSRAM
+  if (photo.storage) renderer.grayMasks.insert(std::move(photo), out + 4);
+#endif
   return static_cast<int>(need);
 }
 
@@ -904,6 +962,20 @@ int CrosspointServices::bookCover(const char* path, uint32_t height, uint8_t* ou
   if (resolve(path, DSN_BOOK_PATH_MAX) || height < 16 || height > 512) return DSN_ERR_INVALID;
   if (!permissions_.allowsBook(path)) return DSN_ERR_UNAVAILABLE;
   const std::string full(path);
+#ifdef BOARD_HAS_PSRAM
+  if (FsHelpers::hasEpubExtension(full)) {
+    auto book = makeUniqueNoThrow<Epub>(full, "/.crosspoint");
+    if (book) {
+      const int pixels = std::clamp(UITheme::coverThumbPixels(height), 16, 512);
+      const auto pathGray = book->grayThumbPath(pixels);
+      if (Storage.exists(pathGray.c_str()) ||
+          (Storage.exists(full.c_str()) && book->generateThumbBmpFromSource(pixels, true))) {
+        const int result = packCachedBookCover(pathGray, height, out, cap);
+        if (result > 0) return result;
+      }
+    }
+  }
+#endif
   const auto cached = cachedBookThumbnail(full, height);
   if (!cached.empty()) {
     const int result = packCachedBookCover(cached, height, out, cap);

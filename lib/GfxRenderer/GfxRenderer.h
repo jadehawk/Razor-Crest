@@ -34,11 +34,12 @@ namespace glyphBitmap {
 struct Frame;
 }
 
-// GfxRenderer::drawMask() exists (lets adapters test for it). Only on the
-// gray-UI board, the one it has been checked on; every other board keeps the
-// per-pixel bitmap path it had.
-#if CROSSPOINT_GRAY_UI
+// FreeInk can pass whole bitmaps through for native cover rendering.
+#if CROSSPOINT_GRAY_UI || defined(BOARD_HAS_PSRAM)
 #define GFX_RENDERER_HAS_DRAW_MASK 1
+#ifdef BOARD_HAS_PSRAM
+#include "GrayMaskCache.h"
+#endif
 #endif
 
 // Color representation: uint8_t mapped to 4x4 Bayer matrix dithering levels
@@ -170,6 +171,8 @@ class GfxRenderer {
   static constexpr uint8_t GRAY_EDGE_DARK_INK = 12;
   mutable uint8_t* grayInk_ = nullptr;
   mutable uint8_t* grayImage_ = nullptr;  // the packed 16-level image handed to the display
+  void drawMonoMask(const uint8_t* bits, int srcWidth, int srcHeight, bool inkIsZero, int x, int y, int width,
+                    int height, bool black) const;
   mutable bool grayFrameActive_ = false;
   mutable bool grayPhotoFrame_ = false;
   mutable bool grayLevelsApplied_ = false;  // the panel has been given kGrayUiLevels
@@ -488,11 +491,16 @@ class GfxRenderer {
     hiResIconCount_ = count;
   }
 #endif
-#if CROSSPOINT_GRAY_UI
+#ifdef BOARD_HAS_PSRAM
+  mutable GrayMaskCache grayMasks;
+#if !CROSSPOINT_GRAY_UI
+  bool displayCoverFrame();
+#endif
+#endif
+#if CROSSPOINT_GRAY_UI || defined(BOARD_HAS_PSRAM)
   // Draw a 1-bit mask (row-major, MSB first, natural orientation) scaled to
   // width x height at (x, y). `inkIsZero` says which bit value is ink; black
-  // false draws the ink white. Scaling is bilinear, so curves and diagonals
-  // stay even at the board's UI scale.
+  // false draws the ink white. Only the gray UI smooths scaled masks.
   void drawMask(const uint8_t* bits, int srcWidth, int srcHeight, bool inkIsZero, int x, int y, int width, int height,
                 bool black = true) const;
 #endif
