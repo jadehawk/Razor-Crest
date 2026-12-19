@@ -68,7 +68,15 @@ namespace {
 SettingsSection sectionFor(const SettingInfo& setting);
 
 bool showOnDevice(const SettingInfo& setting) {
-  if (sectionFor(setting) == SettingsSection::End || home_button::isSetting(setting.valuePtr)) return false;
+  // Gesture actions live on their own sub-screens (HomeButtonSettingsActivity).
+  if (sectionFor(setting) == SettingsSection::End || home_button::isSetting(setting.valuePtr) ||
+      shortcut_button::isSetting(setting.valuePtr)) {
+    return false;
+  }
+  if (setting.valuePtr == &CrossPointSettings::hapticIntensity &&
+      SETTINGS.vibration == CrossPointSettings::VIBRATION_OFF) {
+    return false;
+  }
   // Shown together inside a dedicated Continue Reading subpage.
   if (setting.nameId == StrId::STR_CONTINUE_READING_CAROUSEL ||
       setting.nameId == StrId::STR_CONTINUE_READING_BOOK_LIMIT)
@@ -110,7 +118,7 @@ bool belongsToControlsGroup(const SettingInfo& setting, ControlsGroup group) {
              field == &CrossPointSettings::backShortToFileBrowser;
     case ControlsGroup::Side:
       return shared || field == &CrossPointSettings::sideButtonLayout ||
-             field == &CrossPointSettings::sideButtonFollowOrientation || shortcut_button::isSetting(field);
+             field == &CrossPointSettings::sideButtonFollowOrientation;
     case ControlsGroup::Touch:
       return field == &CrossPointSettings::touchReaderControls || field == &CrossPointSettings::pageTurnGesture ||
              field == &CrossPointSettings::previousPageGesture || field == &CrossPointSettings::showReaderMenu;
@@ -267,6 +275,8 @@ void SettingsActivity::rebuildSettings() {
       addGroup(ControlsGroup::Touch, StrId::STR_TAPS_AND_GESTURES, SettingAction::ControlsTouch);
     } else if (controlsGroup == ControlsGroup::Front && canRemapFront) {
       addAction(section, StrId::STR_REMAP_FRONT_BUTTONS, SettingAction::RemapFrontButtons);
+    } else if (controlsGroup == ControlsGroup::Side && BoardConfig::isMetalioEInk4Plus()) {
+      addAction(section, StrId::STR_SHORTCUT_BUTTON, SettingAction::ShortcutButton);
     }
   }
 
@@ -700,11 +710,14 @@ void SettingsActivity::toggleSelectedSetting() {
         startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
         return;
       }
-      case SettingAction::HomeButton: {
+      case SettingAction::HomeButton:
+      case SettingAction::ShortcutButton: {
+        const auto& gestures =
+            setting.action == SettingAction::HomeButton ? home_button::SCREEN : shortcut_button::SCREEN;
         // Activities must outlive this call and are owned by the activity stack.
-        auto activity = makeUniqueNoThrow<HomeButtonSettingsActivity>(renderer, mappedInput);
+        auto activity = makeUniqueNoThrow<HomeButtonSettingsActivity>(renderer, mappedInput, gestures);
         if (!activity) {
-          LOG_ERR("SET", "OOM: Home button settings");
+          LOG_ERR("SET", "OOM: Button gesture settings");
           return;
         }
         startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
@@ -997,7 +1010,9 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
     }
     return "Unavailable";
   }
-  if (setting.action == SettingAction::HomeButton) return tr(STR_CONFIGURE);
+  if (setting.action == SettingAction::HomeButton || setting.action == SettingAction::ShortcutButton) {
+    return tr(STR_CONFIGURE);
+  }
   if (setting.action == SettingAction::UiFont) {
     const char* name = sdFontSystem.activeUiFontName();
     return name[0] == '\0' ? tr(STR_DEFAULT_VALUE) : name;

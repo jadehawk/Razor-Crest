@@ -39,6 +39,7 @@ enum class SettingAction {
 #endif
   UiFont,
   HomeButton,
+  ShortcutButton,
   HomeMenuButtons,
   ContinueReading,
   ControlsPower,
