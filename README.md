@@ -23,7 +23,7 @@ Razor-Crest also serves as a place to develop and test ideas. **My hope is that,
 
 ## Screenshots
 
-A look at Razor-Crest's installed plugins, HALO theme, Paper Guides decorators, and the Reading Statistics plugin across compatible firmware. **The HALO appearance is based on [IOSDEC's original CrossPoint HALO project](https://github.com/iosdec/crosspoint-halo).** Click any screenshot to open the full-size image.
+A look at Razor-Crest's installed plugins, HALO theme, Paper Guides decorators, Audiobook Player, and the Reading Statistics plugin across compatible firmware. **The HALO appearance is based on [IOSDEC's original CrossPoint HALO project](https://github.com/iosdec/crosspoint-halo).** Click any screenshot to open the full-size image.
 
 ### Plugins and themes
 
@@ -50,6 +50,14 @@ Enable **Sync on Sleep** and **Sync on Book Open** independently under **Setting
 | Automatic Progress Sync |
 | :---: |
 | <a href="docs/images/razor-crest/sync-on-sleep-and-book-open.jpg"><img src="docs/images/razor-crest/sync-on-sleep-and-book-open.jpg" alt="Razor-Crest KOReader Sync settings showing Sync on Sleep and Sync on Book Open" width="240"></a> |
+
+### Audiobook Player — Metalio E-Ink 4 Plus
+
+Razor-Crest adds a native Audiobook Player for the Metalio E-Ink 4 Plus, with MP3 and M4B playback through the built-in speaker or Bluetooth headphones. Browse chapters, adjust playback speed and volume, and continue listening in the background while using the reader. Manage Bluetooth devices directly from the audiobook settings.
+
+| Audiobook Player | Bluetooth settings |
+| :---: | :---: |
+| <a href="docs/images/razor-crest/audiobook/audiobook-player.jpg"><img src="docs/images/razor-crest/audiobook/audiobook-player.jpg" alt="Razor-Crest Audiobook Player on Metalio E-Ink 4 Plus" width="230"></a><br><sub>Audiobook Player</sub> | <a href="docs/images/razor-crest/audiobook/bluetooth-settings.jpg"><img src="docs/images/razor-crest/audiobook/bluetooth-settings.jpg" alt="Razor-Crest Audiobook Player Bluetooth settings" width="230"></a><br><sub>Bluetooth settings</sub> |
 
 ### Reading Statistics
 
