@@ -689,3 +689,35 @@ TEST(ReleaseJsonParserTest, RejectsOversizedTag) {
   parser.feed(input.data(), input.size());
   EXPECT_FALSE(parser.foundTag());
 }
+
+TEST(ReleaseJsonParser, CapturesTopLevelPublicationDateWithChunkedFeed) {
+  ReleaseJsonParser release;
+  const char* json = R"({"tag_name":"rn-v2.1.0n-03506e0","published_at":"2026-12-18T21:52:59.422456+00:00",
+    "assets":[{"name":"not-matching.bin","published_at":"2020-01-01T00:00:00Z"}]})";
+  for (size_t i = 0; i < strlen(json); ++i) release.feed(json + i, 1);
+  EXPECT_TRUE(release.foundTag());
+  EXPECT_FALSE(release.foundFirmware());
+  EXPECT_STREQ(release.getPublishedDate(), "2026-12-18");
+  release.reset();
+  EXPECT_STREQ(release.getPublishedDate(), "");
+  release.feed(kRealisticPretty, strlen(kRealisticPretty));
+  EXPECT_TRUE(release.foundFirmware());
+  EXPECT_STREQ(release.getPublishedDate(), "2026-04-28");
+}
+
+TEST(ReleaseJsonParser, InvalidOrMissingPublicationDateIsNotDisplayed) {
+  ReleaseJsonParser release;
+  for (const char* input : {R"({"tag_name":"v2.0.0","published_at":null})",
+                            R"({"tag_name":"v2.0.0","published_at":"2026-02-29T00:00:00Z"})",
+                            R"({"tag_name":"v2.0.0","published_at":"2026-13-01T00:00:00Z"})",
+                            R"({"tag_name":"v2.0.0","published_at":"2026-12-31junk"})",
+                            R"({"tag_name":"v2.0.0","nested":{"published_at":"2024-02-29T00:00:00Z"}})"}) {
+    release.reset();
+    release.feed(input, strlen(input));
+    EXPECT_STREQ(release.getPublishedDate(), "") << input;
+  }
+  release.reset();
+  const char* leap = R"({"published_at":"2024-02-29T12:00:00Z","tag_name":"v2.0.0"})";
+  release.feed(leap, strlen(leap));
+  EXPECT_STREQ(release.getPublishedDate(), "2024-02-29");
+}

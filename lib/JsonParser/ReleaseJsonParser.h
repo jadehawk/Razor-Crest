@@ -23,6 +23,7 @@ class ReleaseJsonParser {
   bool foundTag() const;
   bool foundFirmware() const;
   const char* getTagName() const;
+  const char* getPublishedDate() const;
   const char* getFirmwareUrl() const;
   size_t getFirmwareSize() const;
 
@@ -36,6 +37,7 @@ class ReleaseJsonParser {
   enum class LastKey : uint8_t {
     NONE,
     TAG_NAME,
+    PUBLISHED_AT,
     ASSETS,
     ASSET_NAME,
     ASSET_URL,
@@ -62,6 +64,7 @@ class ReleaseJsonParser {
   uint8_t assetDepth;
 
   char tagName[kNameCapacity];
+  char publishedDate[11] = {};  // UTC YYYY-MM-DD, or empty.
   char firmwareUrl[512];
   size_t firmwareSize;
   bool tagFound;

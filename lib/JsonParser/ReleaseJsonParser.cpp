@@ -31,6 +31,7 @@ void ReleaseJsonParser::reset() {
   depth = 0;
   assetDepth = 0;
   tagName[0] = '\0';
+  publishedDate[0] = '\0';
   firmwareUrl[0] = '\0';
   firmwareSize = 0;
   tagFound = false;
@@ -45,6 +46,7 @@ void ReleaseJsonParser::feed(const char* data, size_t len) { parser.feed(data, l
 bool ReleaseJsonParser::foundTag() const { return tagFound; }
 bool ReleaseJsonParser::foundFirmware() const { return firmwareFound; }
 const char* ReleaseJsonParser::getTagName() const { return tagName; }
+const char* ReleaseJsonParser::getPublishedDate() const { return publishedDate; }
 const char* ReleaseJsonParser::getFirmwareUrl() const { return firmwareUrl; }
 size_t ReleaseJsonParser::getFirmwareSize() const { return firmwareSize; }
 
@@ -69,6 +71,8 @@ void ReleaseJsonParser::sOnKey(void* ctx, const char* key, size_t len) {
       if (self->depth == 1) {
         if (len == 8 && memcmp(key, "tag_name", 8) == 0)
           self->lastKey = LastKey::TAG_NAME;
+        else if (len == 12 && memcmp(key, "published_at", 12) == 0)
+          self->lastKey = LastKey::PUBLISHED_AT;
         else if (len == 6 && memcmp(key, "assets", 6) == 0)
           self->lastKey = LastKey::ASSETS;
         else
@@ -100,6 +104,27 @@ void ReleaseJsonParser::sOnString(void* ctx, const char* value, size_t len) {
       if (self->position == Position::TOP_LEVEL && self->depth == 1) {
         self->tagFound = len > 0 && len < sizeof(self->tagName) && memchr(value, '\0', len) == nullptr;
         if (self->tagFound) safeCopy(self->tagName, sizeof(self->tagName), value, len);
+      }
+      break;
+    case LastKey::PUBLISHED_AT:
+      if (self->position == Position::TOP_LEVEL && self->depth == 1) {
+        self->publishedDate[0] = '\0';
+        // Both GitHub and our feed publish ISO 8601 UTC timestamps.
+        if (len >= 10 && (len == 10 || value[10] == 'T') && value[4] == '-' && value[7] == '-') {
+          bool digits = true;
+          for (size_t i = 0; i < 10; ++i) {
+            if (i != 4 && i != 7 && (value[i] < '0' || value[i] > '9')) digits = false;
+          }
+          if (digits) {
+            const int year = (value[0] - '0') * 1000 + (value[1] - '0') * 100 + (value[2] - '0') * 10 + value[3] - '0';
+            const int month = (value[5] - '0') * 10 + value[6] - '0';
+            const int day = (value[8] - '0') * 10 + value[9] - '0';
+            constexpr int days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+            const bool leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+            if (year > 0 && month >= 1 && month <= 12 && day >= 1 && day <= days[month - 1] + (month == 2 && leap))
+              safeCopy(self->publishedDate, sizeof(self->publishedDate), value, 10);
+          }
+        }
       }
       break;
     case LastKey::ASSET_NAME:

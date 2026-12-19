@@ -14,6 +14,11 @@ class OtaUpdateActivity : public Activity {
     FINALIZING,
     CANCELLED,
     NO_UPDATE,
+    UP_TO_DATE,
+    INSTALLED_NEWER,
+    NO_COMPATIBLE,
+    CHECK_FAILED,
+    USB_REQUIRED,
     FAILED,
     FINISHED,
     SHUTTING_DOWN
@@ -36,6 +41,8 @@ class OtaUpdateActivity : public Activity {
   // hand-rolled bottom tap rects).
   OptionPopup confirmPopup;
 
+  void renderCheckResult();
+  bool isCheckResult() const;
   void onWifiSelectionComplete(bool success);
   void startWifiSelection();
   void runUpdateInstall();

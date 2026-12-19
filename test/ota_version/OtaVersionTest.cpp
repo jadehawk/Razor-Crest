@@ -310,3 +310,21 @@ TEST(OtaVersion, UpstreamDevelopmentAdvancesToMatchingStableRelease) {
   EXPECT_FALSE(otaversion::isNewerForChannel("2.1.0", "2.1.0-dev-razor-crest-abc1234", Channel::Stable));
   EXPECT_FALSE(otaversion::isNewerForChannel("2.1.0+slim", "2.1.0", Channel::Stable));
 }
+
+TEST(OtaVersion, DistinguishesUpToDateNewerAndUncomparableBuilds) {
+  using otaversion::Channel;
+  using otaversion::CurrentStatus;
+  EXPECT_EQ(otaversion::currentStatus("rn-v2.1.0n-03506e0", "2.1.0n-03506e0", Channel::Nightly), CurrentStatus::Same);
+  EXPECT_EQ(otaversion::currentStatus("rn-v2.1.0n-03506e0", "2.1.0n-03506e0bb", Channel::Nightly), CurrentStatus::Same);
+  EXPECT_EQ(otaversion::currentStatus("razor-crest-v2.1.0-r2", "2.1.0-r2-x4pro", Channel::Stable), CurrentStatus::Same);
+  EXPECT_EQ(otaversion::currentStatus("razor-crest-v2.1.0-r2", "2.1.0-r3", Channel::Stable),
+            CurrentStatus::InstalledNewer);
+  EXPECT_EQ(otaversion::currentStatus("razor-crest-v2.1.0-r2", "2.1.0-r1", Channel::Stable), CurrentStatus::NoNewer);
+  EXPECT_EQ(otaversion::currentStatus("razor-crest-v2.1.0-r2", "2.1.0-dev-razor-crest-abc1234", Channel::Stable),
+            CurrentStatus::NoNewer);
+  EXPECT_EQ(otaversion::currentStatus("rn-v2.1.0n-03506e0", "not-a-version", Channel::Nightly), CurrentStatus::NoNewer);
+  EXPECT_EQ(otaversion::currentStatus("rn-v2.1.0n-03506e0", "2.1.0n-abcdef0", Channel::Nightly),
+            CurrentStatus::NoNewer);
+  EXPECT_STREQ(otaversion::displayVersion("rn-v2.1.0n-03506e0"), "2.1.0n-03506e0");
+  EXPECT_STREQ(otaversion::displayVersion("razor-crest-v2.1.0-r2"), "2.1.0-r2");
+}

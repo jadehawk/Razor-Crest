@@ -165,6 +165,35 @@ bool isNewerForChannel(const char* latestTag, const char* currentVersion, const 
   return isNewer(latestTag, currentVersion);
 }
 
+const char* displayVersion(const char* tag) { return versionStart(tag); }
+
+CurrentStatus currentStatus(const char* latestTag, const char* currentVersion, Channel channel) {
+  const Parsed latest = parse(latestTag);
+  const Parsed current = parse(currentVersion);
+  if (!latest.valid || !current.valid || latest.nightly != (channel == Channel::Nightly) ||
+      isNewerForChannel(latestTag, currentVersion, channel))
+    return CurrentStatus::NoNewer;
+  if (latest.nightlyCommit[0] && current.nightlyCommit[0]) {
+    const size_t shared = std::min(strlen(latest.nightlyCommit), strlen(current.nightlyCommit));
+    if (strncmp(latest.nightlyCommit, current.nightlyCommit, shared) == 0) return CurrentStatus::Same;
+  }
+  if (strcmp(displayVersion(latestTag), displayVersion(currentVersion)) == 0) return CurrentStatus::Same;
+  if (!latest.nightly && !current.nightly && !current.development && !latest.development) {
+    if (isNewer(currentVersion, latestTag)) return CurrentStatus::InstalledNewer;
+    if (!latest.releaseCandidate && !current.releaseCandidate && latest.major == current.major &&
+        latest.minor == current.minor && latest.patch == current.patch && latest.revision == current.revision)
+      return CurrentStatus::Same;
+  }
+  if (latest.nightlyDate && current.nightlyDate) {
+    if (current.nightlyDate > latest.nightlyDate ||
+        (current.nightlyDate == latest.nightlyDate && current.nightlyRun > latest.nightlyRun))
+      return CurrentStatus::InstalledNewer;
+    if (current.nightlyDate == latest.nightlyDate && current.nightlyRun == latest.nightlyRun)
+      return CurrentStatus::Same;
+  }
+  return CurrentStatus::NoNewer;
+}
+
 bool isSwitchingToStable(const char* currentVersion, const Channel channel) {
   return channel == Channel::Stable && parse(currentVersion).nightly;
 }

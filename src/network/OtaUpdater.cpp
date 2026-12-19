@@ -46,6 +46,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate(const otaversion::Channel
   selectedChannel = channel;
   updateAvailable = false;
   latestVersion.clear();
+  publishedDate[0] = '\0';
   otaUrl.clear();
   otaSize = 0;
   processedSize.store(0, std::memory_order_relaxed);
@@ -58,7 +59,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate(const otaversion::Channel
       !((running->address == 0x10000 && next->address == 0x7C0000) ||
         (running->address == 0x7C0000 && next->address == 0x10000))) {
     LOG_ERR("OTA", "Unexpected Plus partition layout; install using the web flasher");
-    return INTERNAL_UPDATE_ERROR;
+    return PARTITION_LAYOUT_ERROR;
   }
 #endif
   LOG_DBG("OTA", "Checking for %s update (current: %s)", channel == otaversion::Channel::Nightly ? "nightly" : "stable",
@@ -120,12 +121,13 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate(const otaversion::Channel
     return JSON_PARSE_ERROR;
   }
 
+  latestVersion = releaseParser.getTagName();
+  memcpy(publishedDate, releaseParser.getPublishedDate(), sizeof(publishedDate));
   if (!releaseParser.foundFirmware()) {
     LOG_INF("OTA", "No %s asset in latest release", assetName);
     return NO_UPDATE;
   }
 
-  latestVersion = releaseParser.getTagName();
   otaUrl = releaseParser.getFirmwareUrl();
   otaSize = releaseParser.getFirmwareSize();
   totalSize = otaSize;

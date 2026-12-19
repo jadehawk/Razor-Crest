@@ -1,11 +1,14 @@
 #include "OtaUpdateActivity.h"
-#include "AudiobookSession.h"
 
 #include <BoardConfig.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <WiFi.h>
 
+#include <algorithm>
+#include <cstring>
+
+#include "AudiobookSession.h"
 #include "MappedInputManager.h"
 #include "SilentRestart.h"
 #include "activities/network/WifiSelectionActivity.h"
@@ -49,7 +52,7 @@ void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
     LOG_DBG("OTA", "No firmware asset for this board in latest release");
     {
       RenderLock lock(*this);
-      state = NO_UPDATE;
+      state = NO_COMPATIBLE;
     }
     return;
   }
@@ -57,7 +60,10 @@ void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
     LOG_DBG("OTA", "Update check failed: %d", res);
     {
       RenderLock lock(*this);
-      state = FAILED;
+      state = res == OtaUpdater::PARTITION_LAYOUT_ERROR ? USB_REQUIRED : CHECK_FAILED;
+      if (res == OtaUpdater::HTTP_ERROR) failedDetail = tr(STR_OTA_NETWORK_HINT);
+      if (res == OtaUpdater::JSON_PARSE_ERROR) failedDetail = tr(STR_OTA_RESPONSE_HINT);
+      if (res == OtaUpdater::OOM_ERROR) failedDetail = tr(STR_OTA_MEMORY_HINT);
     }
     return;
   }
@@ -66,7 +72,17 @@ void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
     LOG_DBG("OTA", "No new update available");
     {
       RenderLock lock(*this);
-      state = NO_UPDATE;
+      switch (otaversion::currentStatus(updater.getLatestVersion().c_str(), CROSSPOINT_VERSION, channel)) {
+        case otaversion::CurrentStatus::Same:
+          state = UP_TO_DATE;
+          break;
+        case otaversion::CurrentStatus::InstalledNewer:
+          state = INSTALLED_NEWER;
+          break;
+        default:
+          state = NO_UPDATE;
+          break;
+      }
     }
     return;
   }
@@ -78,7 +94,20 @@ void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
   const char* options[] = {tr(STR_CANCEL), tr(STR_UPDATE)};
   // Default the selection to Update so the hardware Confirm button installs,
   // matching the pre-popup layout (Back = cancel, Confirm = update).
-  const std::string newVersion = std::string(tr(STR_NEW_VERSION)) + updater.getLatestVersion();
+  const char* versionLabel = tr(STR_NEW_VERSION);
+  const char* version = otaversion::displayVersion(updater.getLatestVersion().c_str());
+  const char* date = updater.getPublishedDate();
+  const char* dateLabel = tr(STR_OTA_RELEASE_DATE);
+  std::string newVersion;
+  newVersion.reserve(strlen(versionLabel) + strlen(version) + (date[0] ? strlen(dateLabel) + strlen(date) + 2 : 0));
+  newVersion += versionLabel;
+  newVersion += version;
+  if (date[0]) {
+    newVersion += '\n';
+    newVersion += dateLabel;
+    newVersion += '\n';
+    newVersion += date;
+  }
   confirmPopup.showMessage(tr(STR_NEW_UPDATE), newVersion.c_str(), options, 2, 1, [this](const int idx) {
     if (idx == 1) {
       runUpdateInstall();
@@ -96,6 +125,7 @@ void OtaUpdateActivity::onEnter() {
 #endif
   Activity::onEnter();
   state = CHANNEL_SELECTION;
+  failedDetail = nullptr;
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   const char* options[] = {"Nightly", tr(STR_CANCEL)};
   confirmPopup.show(tr(STR_CHECK_UPDATES), options, 2, 0, [this](const int idx) {
@@ -145,6 +175,108 @@ void OtaUpdateActivity::onExit() {
     WiFi.disconnect(false);
     delay(30);
     silentRestart();
+  }
+}
+
+bool OtaUpdateActivity::isCheckResult() const {
+  return state == NO_UPDATE || state == UP_TO_DATE || state == INSTALLED_NEWER || state == NO_COMPATIBLE ||
+         state == CHECK_FAILED || state == USB_REQUIRED;
+}
+
+void OtaUpdateActivity::renderCheckResult() {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const int width = renderer.getScreenWidth() - 2 * metrics.contentSidePadding;
+  const int lineHeight = renderer.getLineHeight(UI_10_FONT_ID);
+  if (lineHeight <= 0 || width <= 0) return;
+  const char* heading = tr(STR_NO_UPDATE);
+  const char* detail = nullptr;
+  switch (state) {
+    case UP_TO_DATE:
+      heading = tr(STR_OTA_UP_TO_DATE);
+      break;
+    case INSTALLED_NEWER:
+      heading = tr(STR_OTA_INSTALLED_NEWER);
+      break;
+    case NO_COMPATIBLE:
+      heading = tr(STR_OTA_NO_COMPATIBLE);
+      detail = tr(STR_OTA_NO_COMPATIBLE_HINT);
+      break;
+    case CHECK_FAILED:
+      heading = tr(STR_OTA_CHECK_FAILED);
+      detail = failedDetail;
+      break;
+    case USB_REQUIRED:
+      heading = tr(STR_OTA_USB_REQUIRED);
+      detail = tr(STR_OTA_USB_HINT);
+      break;
+    default:
+      break;
+  }
+
+  // Small, borrowed text pointers only. Wrap just the lines that need it;
+  // avoid a second framebuffer, retained layout tree or formatted strings.
+  struct Line {
+    const char* text;
+    bool bold;
+    bool gapBefore;
+  };
+  const bool haveRelease = !updater.getLatestVersion().empty();
+  const Line lines[] = {
+      {heading, true, false},
+      {channel == otaversion::Channel::Nightly ? tr(STR_OTA_CHANNEL_NIGHTLY) : tr(STR_OTA_CHANNEL_STABLE), false,
+       false},
+      {tr(STR_OTA_INSTALLED_VERSION), false, true},
+      {CROSSPOINT_VERSION, true, false},
+      {haveRelease ? tr(STR_OTA_LATEST_VERSION) : nullptr, false, true},
+      {haveRelease ? otaversion::displayVersion(updater.getLatestVersion().c_str()) : nullptr, true, false},
+      {haveRelease && updater.getPublishedDate()[0] ? tr(STR_OTA_RELEASE_DATE) : nullptr, false, true},
+      {updater.getPublishedDate(), false, false},
+      {detail, false, true},
+  };
+  const auto styleFor = [](bool bold) { return bold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR; };
+  const auto rowsFor = [&](const Line& line) {
+    if (!line.text || !line.text[0]) return 0;
+    return renderer.getTextWidth(UI_10_FONT_ID, line.text, styleFor(line.bold)) > width ? 2 : 1;
+  };
+  int rows = 0;
+  int gaps = 0;
+  for (const auto& line : lines) {
+    const int count = rowsFor(line);
+    if (count) {
+      rows += count;
+      if (line.gapBefore) ++gaps;
+    }
+  }
+  const int start = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
+  const bool touch = mappedInput.hasTouch();
+  const Rect backButton = cancelBounds(renderer);
+  const int end = (touch ? backButton.y : renderer.getScreenHeight() - metrics.buttonHintsHeight) -
+                  metrics.verticalSpacing;
+  const int available = std::max(0, end - start);
+  const int gap =
+      gaps ? std::clamp((available - rows * lineHeight) / gaps, 0, static_cast<int>(metrics.verticalSpacing)) : 0;
+  int y = start + std::max(0, (available - rows * lineHeight - gaps * gap) / 2);
+  for (const auto& line : lines) {
+    const int count = rowsFor(line);
+    if (!count) continue;
+    if (line.gapBefore) {
+      if (gap >= 6) renderer.drawLine(metrics.contentSidePadding, y + gap / 2,
+                                      metrics.contentSidePadding + width - 1, y + gap / 2);
+      y += gap;
+    }
+    const int height = std::min(count * lineHeight, end - y);
+    if (height < lineHeight) break;
+    UITheme::drawCenteredWrappedText(renderer, Rect{metrics.contentSidePadding, y, width, height}, UI_10_FONT_ID,
+                                     line.text, count, true, styleFor(line.bold));
+    y += height;
+  }
+  if (touch) {
+    renderer.drawRoundedRect(backButton.x, backButton.y, backButton.width, backButton.height, 1, metrics.controlRadius,
+                             true);
+    UITheme::drawCenteredWrappedText(renderer, backButton, UI_10_FONT_ID, tr(STR_BACK), 1);
+  } else {
+    const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   }
 }
 
@@ -230,10 +362,8 @@ void OtaUpdateActivity::render(RenderLock&&) {
     }
   } else if (state == FINALIZING) {
     renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_UPDATING));
-  } else if (state == NO_UPDATE) {
-    renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_NO_UPDATE), true, EpdFontFamily::BOLD);
-    const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
-    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  } else if (isCheckResult()) {
+    renderCheckResult();
   } else if (state == FAILED) {
     renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_UPDATE_FAILED), true, EpdFontFamily::BOLD);
     if (failedDetail != nullptr) {
@@ -368,11 +498,16 @@ void OtaUpdateActivity::loop() {
     return;
   }
 
-  if (state == NO_UPDATE) {
+  if (isCheckResult()) {
+    if (mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasHomeGesture()) {
+      finish();
+      return;
+    }
     int x = 0;
     int y = 0;
-    if (mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasScreenTapped(x, y)) {
-      finish();
+    if (mappedInput.wasScreenTapped(x, y)) {
+      const Rect button = cancelBounds(renderer);
+      if (x >= button.x && x < button.x + button.width && y >= button.y && y < button.y + button.height) finish();
     }
     return;
   }
