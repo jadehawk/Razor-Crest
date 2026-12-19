@@ -56,6 +56,10 @@ constexpr size_t INPUT_CAP=16384;
 constexpr unsigned INDEX_STRIDE=128;
 constexpr size_t MAX_INDEX=16384;
 constexpr size_t MAX_CHAPTERS=256;
+constexpr uint64_t MP3_EXACT_LIMIT=2u*1024u*1024u;
+constexpr unsigned MP3_PROBE_BINS=12;
+constexpr unsigned MP3_RECENT_LIMIT=40;
+constexpr unsigned MP3_LOCAL_SECONDS=48;
 uint32_t be32(const uint8_t* p) { return (uint32_t(p[0])<<24)|(uint32_t(p[1])<<16)|(uint32_t(p[2])<<8)|p[3]; }
 uint64_t be64(const uint8_t* p) { return (uint64_t(be32(p))<<32)|be32(p+4); }
 uint32_t syncsafe(const uint8_t* p) {
@@ -76,6 +80,11 @@ struct CompressedAudio::Impl {
   struct Anchor { uint64_t frame,offset; };
   Anchor* anchors=nullptr;
   size_t anchorCount=0,anchorCapacity=0;
+  // Long MP3s use the existing anchor allocation for a coarse seek map.
+  bool fastMp3=false;
+  uint64_t mp3Cursor=0;
+  Anchor recent[MP3_RECENT_LIMIT]{};
+  size_t recentCount=0;
   uint32_t chapters[MAX_CHAPTERS]{};
   size_t chapterCount=0;
   size_t buffered=0;
@@ -164,48 +173,257 @@ struct CompressedAudio::Impl {
       start+=len;
     }
   }
-  bool scanMp3(uint64_t start) {
-    uint64_t at=start,loaded=start,frames=0;
-    size_t filled=0,used=0;
-    unsigned frameNo=0;
-    while(at<size) {
-      if(filled-used<4096&&loaded<size) {
-        filled-=used;memmove(input,input+used,filled);used=0;
-        size_t n=size_t(std::min<uint64_t>(INPUT_CAP-filled,size-loaded));
-        if(!exact(loaded,input+filled,n))return false;
-        filled+=n;loaded+=n;
-      }
-      if(filled-used<4)break;
-      int freeBytes=0,frameBytes=0;
-      const uint8_t* h=input+used;
-      int offset=0;
-      if(hdr_valid(h)&&HDR_GET_LAYER(h)==1&&hdr_bitrate_kbps(h)) {
-        frameBytes=hdr_frame_bytes(h,0)+hdr_padding(h);
-        if(frameBytes<4||size_t(frameBytes)>filled-used)frameBytes=0;
-      }
-      if(!frameBytes) {
-        offset=mp3d_find_frame(h,int(filled-used),&freeBytes,&frameBytes);
-        if(!frameBytes) {
-          if(loaded==size)break;
-          // Preserve lookahead for a header straddling the buffer boundary.
-          size_t n=filled-used>4096?filled-used-4096:0;
-          if(!n)return false;
-          used+=n;at+=n;continue;
-        }
-        h+=offset;
-      }
-      if(HDR_GET_LAYER(h)!=1||!hdr_bitrate_kbps(h))return false;
-      unsigned hz=hdr_sample_rate_hz(h),samples=hdr_frame_samples(h);
-      if(!sourceRate)sourceRate=hz;
-      if(hz!=sourceRate||!samples)return false;
-      if(frameNo%INDEX_STRIDE==0&&!addAnchor(frames,at+offset))return false;
-      frames+=samples;++frameNo;
-      used+=offset+frameBytes;at+=offset+frameBytes;
-      if((frameNo&1023)==0)report(unsigned(at*95/size));
+  // Use MiniMP3's existing header validation, length and resynchronization helpers.
+  static int findMp3Frame(const uint8_t* h, size_t available, bool aligned, int& frameBytes) {
+    frameBytes = 0;
+    if (available < 4) return 0;
+    if (aligned && hdr_valid(h) && HDR_GET_LAYER(h) == 1 && hdr_bitrate_kbps(h)) {
+      frameBytes = hdr_frame_bytes(h, 0) + hdr_padding(h);
+      if (frameBytes >= 4 && size_t(frameBytes) <= available) return 0;
+      frameBytes = 0;
     }
-    totalFrames=frames;
-    if(!frames||!anchorCount)return false;
-    pos=anchors[0].offset;buffered=0;return true;
+    int freeBytes = 0;
+    return mp3d_find_frame(h, int(available), &freeBytes, &frameBytes);
+  }
+
+  struct Mp3Scan {
+    uint64_t first = 0, next = 0, samples = 0, bytes = 0;
+  };
+
+  // Shared header walker for exact short-file indexing, bounded probes and nearby seeks.
+  bool walkMp3(uint64_t start, uint64_t end, uint64_t stopSamples, bool index, Mp3Scan& result) {
+    uint64_t at = start, loaded = start;
+    size_t filled = 0, used = 0;
+    unsigned frameNo = 0;
+    result = {};
+    while (at < end && result.samples < stopSamples) {
+      if (filled - used < 4096 && loaded < end) {
+        filled -= used;
+        memmove(input, input + used, filled);
+        used = 0;
+        size_t n = size_t(std::min<uint64_t>(INPUT_CAP - filled, end - loaded));
+        if (!exact(loaded, input + filled, n)) return false;
+        filled += n;
+        loaded += n;
+      }
+      if (filled - used < 4) break;
+      int frameBytes = 0;
+      const uint8_t* h = input + used;
+      int offset = findMp3Frame(h, filled - used, frameNo != 0, frameBytes);
+      if (!frameBytes) {
+        if (loaded == end) break;
+        // Keep lookahead for a header straddling the next refill.
+        size_t n = filled - used > 4096 ? filled - used - 4096 : 0;
+        if (!n) return false;
+        used += n;
+        at += n;
+        continue;
+      }
+      h += offset;
+      if (HDR_GET_LAYER(h) != 1 || !hdr_bitrate_kbps(h)) return false;
+      unsigned hz = hdr_sample_rate_hz(h), samples = hdr_frame_samples(h);
+      if (!sourceRate) sourceRate = hz;
+      if (hz != sourceRate || !samples) return false;
+      if (!frameNo) result.first = at + offset;
+      if (index && frameNo % INDEX_STRIDE == 0 && !addAnchor(result.samples, at + offset)) return false;
+      result.samples += samples;
+      result.bytes += frameBytes;
+      ++frameNo;
+      used += offset + frameBytes;
+      at += offset + frameBytes;
+      result.next = at;
+      if (index && (frameNo & 1023) == 0) report(unsigned(at * 95 / size));
+    }
+    return result.samples != 0;
+  }
+
+  bool scanMp3(uint64_t start) {
+    Mp3Scan result;
+    if (!walkMp3(start, size, UINT64_MAX, true, result) || !anchorCount) return false;
+    totalFrames = result.samples;
+    pos = anchors[0].offset;
+    buffered = 0;
+    return true;
+  }
+
+  // Map a byte span to samples without overflowing a 64-bit intermediate.
+  static uint64_t scale(uint64_t value, uint64_t numerator, uint64_t denominator) {
+    if (!denominator || !numerator) return 0;
+    if (value <= UINT64_MAX / numerator) return value * numerator / denominator;
+    const double result = double(value) * double(numerator) / double(denominator);
+    return result >= double(UINT64_MAX) ? UINT64_MAX : uint64_t(result);
+  }
+
+  bool prepareFastMp3(uint64_t start) {
+    const size_t n = size_t(std::min<uint64_t>(INPUT_CAP, size - start));
+    if (!exact(start, input, n)) return false;
+    int frameBytes = 0;
+    const int offset = findMp3Frame(input, n, false, frameBytes);
+    if (!frameBytes) return false;
+    const uint8_t* h = input + offset;
+    if (HDR_GET_LAYER(h) != 1 || !hdr_bitrate_kbps(h)) return false;
+    sourceRate = hdr_sample_rate_hz(h);
+    const uint64_t frameSamples = hdr_frame_samples(h);
+    if (!sourceRate || !frameSamples) return false;
+    start += offset;
+    uint64_t end = size, known = 0;
+    uint8_t tail[3];
+    if (size >= 128) {
+      if (!exact(size - 128, tail, sizeof(tail))) return false;
+      if (!memcmp(tail, "TAG", 3)) end -= 128;
+    }
+    if (end <= start) return false;
+    const uint64_t audioEnd = end;
+    uint32_t tagBytes = 0;
+    const size_t tagAt =
+        4 + (HDR_IS_CRC(h) ? 2 : 0) + (HDR_TEST_MPEG1(h) ? (HDR_IS_MONO(h) ? 17 : 32) : (HDR_IS_MONO(h) ? 9 : 17));
+    // The Info/Xing frame was counted by the original scanner; retain that timeline.
+    bool infoTag = false, hasToc = false;
+    const uint8_t* toc = nullptr;
+    if (size_t(frameBytes) >= tagAt + 8) {
+      const uint8_t* tag = h + tagAt;
+      infoTag = !memcmp(tag, "Info", 4);
+      if (infoTag || !memcmp(tag, "Xing", 4)) {
+        const uint32_t flags = be32(tag + 4);
+        size_t at = tagAt + 8;
+        const size_t required = at + ((flags & 1) ? 4 : 0) + ((flags & 2) ? 4 : 0) + ((flags & 4) ? 100 : 0);
+        if (required <= size_t(frameBytes) && (flags & 1)) {
+          uint32_t frames = be32(h + at);
+          at += 4;
+          if (frames) known = (uint64_t(frames) + 1) * frameSamples;
+        }
+        if (required <= size_t(frameBytes) && (flags & 2)) {
+          tagBytes = be32(h + at);
+          at += 4;
+        }
+        if (required <= size_t(frameBytes) && (flags & 4)) {
+          toc = h + at;
+          hasToc = std::is_sorted(toc, toc + 100) && toc[99] > toc[0];
+        }
+      }
+    }
+    // Copy nothing: consume the embedded TOC before reusing the input buffer.
+    if (tagBytes) {
+      // Reject inconsistent counts rather than trusting a truncated or stale tag.
+      if (tagBytes >= uint32_t(frameBytes) && tagBytes <= audioEnd - start &&
+          audioEnd - start - tagBytes <= MP3_EXACT_LIMIT)
+        end = start + tagBytes;
+      else
+        known = 0;
+    }
+    const uint64_t averageBitrate = known ? scale(end - start, uint64_t(sourceRate) * 8, known) : 0;
+    if (averageBitrate < 7000 || averageBitrate > 321000) known = 0;
+    if (known && (infoTag || hasToc)) {
+      if (!addAnchor(0, start)) return false;
+      if (!infoTag) {
+        for (unsigned i = 1; i < 100; ++i) {
+          const uint64_t at = start + scale(end - start, toc[i], 256);
+          if (!addAnchor(scale(known, i, 100), at)) return false;
+        }
+      }
+      if (!addAnchor(known, end)) return false;
+      totalFrames = known;
+    } else {
+      // Keep startup I/O bounded even for tagless VBR: sample twelve windows.
+      end = audioEnd;
+      if (!addAnchor(0, start)) return false;
+      uint64_t estimated = 0;
+      for (unsigned i = 0; i < MP3_PROBE_BINS; ++i) {
+        uint64_t a = start + scale(end - start, i, MP3_PROBE_BINS);
+        uint64_t b = start + scale(end - start, i + 1, MP3_PROBE_BINS);
+        uint64_t mid = a + (b - a) / 2;
+        uint64_t off = mid - start > INPUT_CAP / 2 ? mid - INPUT_CAP / 2 : start;
+        Mp3Scan probe;
+        if (!walkMp3(off, off + std::min<uint64_t>(end - off, INPUT_CAP), UINT64_MAX, false, probe) || !probe.bytes)
+          return false;
+        const uint64_t samples = scale(b - a, probe.samples, probe.bytes);
+        if (samples > UINT64_MAX / 1000 - estimated) return false;
+        estimated += samples;
+        if (!addAnchor(estimated, b)) return false;
+      }
+      if (!estimated) return false;
+      if (known)
+        for (size_t i = 1; i < anchorCount; ++i) anchors[i].frame = scale(anchors[i].frame, known, estimated);
+      totalFrames = known ? known : estimated;
+    }
+    if (!totalFrames || totalFrames > UINT64_MAX / 1000) return false;
+    fastMp3 = true;
+    mp3Cursor = 0;
+    pos = start;
+    buffered = 0;
+    recent[0] = {0, start};
+    recentCount = 1;
+    return true;
+  }
+
+  void rememberMp3Point(uint64_t frame, uint64_t offset) {
+    if (!fastMp3 || offset >= size) return;
+    if (recentCount &&
+        (frame <= recent[recentCount - 1].frame || frame - recent[recentCount - 1].frame < uint64_t(sourceRate) * 2))
+      return;
+    if (recentCount == MP3_RECENT_LIMIT) {
+      memmove(recent, recent + 1, (MP3_RECENT_LIMIT - 1) * sizeof(Anchor));
+      --recentCount;
+    }
+    recent[recentCount++] = {frame, offset};
+  }
+
+  size_t anchorAtOrBefore(uint64_t frame) const {
+    size_t i = 0, lo = 0, hi = anchorCount;
+    while (lo < hi) {
+      size_t mid = lo + (hi - lo) / 2;
+      if (anchors[mid].frame <= frame) {
+        i = mid;
+        lo = mid + 1;
+      } else
+        hi = mid;
+    }
+    return i;
+  }
+
+  bool fastMp3Seek(uint64_t warm, uint64_t target, Anchor& point) {
+    point = anchors[0];
+    bool local = warm == 0;
+    // The recent frame boundaries share the playback clock, including after an approximate seek.
+    for (size_t i = recentCount; !local && i > 0; --i) {
+      const Anchor anchor = recent[i - 1];
+      if (anchor.frame > warm) continue;
+      if (warm - anchor.frame > uint64_t(sourceRate) * MP3_LOCAL_SECONDS) break;
+      if (anchor.frame == warm) {
+        point = anchor;
+        local = true;
+        break;
+      }
+      Mp3Scan scan;
+      if (walkMp3(anchor.offset, anchor.offset + std::min(size - anchor.offset, MP3_EXACT_LIMIT), warm - anchor.frame,
+                  false, scan) &&
+          scan.first == anchor.offset && scan.samples >= warm - anchor.frame && anchor.frame + scan.samples <= target &&
+          scan.next < size) {
+        point = {anchor.frame + scan.samples, scan.next};
+        local = true;
+      }
+      break;
+    }
+    if (!local) {
+      const size_t i = anchorAtOrBefore(warm);
+      const Anchor a = anchors[i], b = anchors[std::min(i + 1, anchorCount - 1)];
+      uint64_t off = a.offset;
+      if (b.frame > a.frame) off += scale(b.offset - a.offset, warm - a.frame, b.frame - a.frame);
+      // Resync to a real MPEG frame; the distant timestamp is approximate.
+      if (off >= size) return false;
+      const size_t n = size_t(std::min<uint64_t>(INPUT_CAP, size - off));
+      if (!exact(off, input, n)) return false;
+      int bytes = 0;
+      const int offset = findMp3Frame(input, n, false, bytes);
+      const uint8_t* h = input + offset;
+      if (!bytes || HDR_GET_LAYER(h) != 1 || !hdr_bitrate_kbps(h) || hdr_sample_rate_hz(h) != sourceRate) return false;
+      point = {warm, off + offset};
+      recentCount = 0;
+    } else {
+      while (recentCount && recent[recentCount - 1].frame > point.frame) --recentCount;
+    }
+    rememberMp3Point(point.frame, point.offset);
+    return true;
   }
   bool exact(uint64_t at,void* dst,size_t n){
     if(at>size||n>size-at)return false;
@@ -305,7 +523,7 @@ struct CompressedAudio::Impl {
       if(pos>size)return false;
       readId3Chapters(tag,pos);
     }
-    return pos<size&&scanMp3(pos);
+    return pos<size&&(size-pos>MP3_EXACT_LIMIT?prepareFastMp3(pos):scanMp3(pos));
   }
   bool openMp4(){
     if(size>INT64_MAX)return false;
@@ -363,9 +581,18 @@ struct CompressedAudio::Impl {
     if(format==Format::Mp3) {
       // Start at least one second before the target to refill MP3 reservoir.
       uint64_t warm=target>sourceRate?target-sourceRate:0;
-      size_t i=0,lo=0,hi=anchorCount;
-      while(lo<hi){size_t mid=lo+(hi-lo)/2;if(anchors[mid].frame<=warm){i=mid;lo=mid+1;}else hi=mid;}
-      base=anchors[i].frame;pos=anchors[i].offset;buffered=0;
+      if(fastMp3) {
+        Anchor point;
+        if(!fastMp3Seek(warm,target,point)) {
+          // Probing may have overwritten compressed input from the previous position.
+          failed=true;buffered=outPos=outSize=0;return false;
+        }
+        base=point.frame;pos=point.offset;mp3Cursor=base;
+      } else {
+        const size_t i=anchorAtOrBefore(warm);
+        base=anchors[i].frame;pos=anchors[i].offset;
+      }
+      buffered=0;
       mp3dec_init(&mp3);
     } else {
       uint64_t frame=target/1024;
@@ -400,7 +627,14 @@ struct CompressedAudio::Impl {
         else return -1;
       }
       if(info.frame_bytes){buffered-=info.frame_bytes;memmove(input,input+info.frame_bytes,buffered);}
-      if(frames>0)return convert(frames,info.channels,info.hz)?1:-1;
+      if(frames>0) {
+        if(info.hz!=int(sourceRate)||!convert(frames,info.channels,info.hz))return -1;
+        if(fastMp3) {
+          mp3Cursor+=frames;
+          rememberMp3Point(mp3Cursor,pos-buffered);
+        }
+        return 1;
+      }
       if(pos==size&&(!buffered||!info.frame_bytes))return decoded?0:-1;
       if(!info.frame_bytes&&buffered==INPUT_CAP)return -1;
     }
