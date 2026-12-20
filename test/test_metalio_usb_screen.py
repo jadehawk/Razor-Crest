@@ -41,7 +41,9 @@ with tempfile.TemporaryDirectory(prefix="metalio-usb-i18n-") as directory:
         with redirect_stdout(StringIO()):
             gen_i18n.main(str(root / "lib/I18n/translations"), str(generated),
                           src_dirs=[str(root / "src"), str(root / "lib")],
-                          strip_unused=True, include_metalio_plus=enabled)
+                          strip_unused=True,
+                          build_flags=("-DFREEINK_DEVICE_METALIO_EINK4_PLUS=1 -DCROSSPOINT_AUDIOBOOK=1 -DCROSSPOINT_TTS=1"
+                                       if enabled else "-DFREEINK_DEVICE_X4=1"))
         keys = (generated / "I18nKeys.h").read_text()
         for key in ("STR_METALIO_PLUS_USB_MODE", "STR_METALIO_PLUS_USB_SAFE_EJECT"):
             assert (key in keys) == enabled, key

@@ -69,10 +69,10 @@ SettingsSection sectionFor(const SettingInfo& setting);
 
 bool showOnDevice(const SettingInfo& setting) {
   // Gesture actions live on their own sub-screens (HomeButtonSettingsActivity).
-  if (sectionFor(setting) == SettingsSection::End || home_button::isSetting(setting.valuePtr) ||
-      shortcut_button::isSetting(setting.valuePtr)) {
-    return false;
-  }
+  if (sectionFor(setting) == SettingsSection::End) return false;
+#if FREEINK_CAP_TOUCH
+  if (home_button::isSetting(setting.valuePtr) || shortcut_button::isSetting(setting.valuePtr)) return false;
+#endif
   if (setting.valuePtr == &CrossPointSettings::hapticIntensity &&
       SETTINGS.vibration == CrossPointSettings::VIBRATION_OFF) {
     return false;
@@ -124,7 +124,8 @@ bool belongsToControlsGroup(const SettingInfo& setting, ControlsGroup group) {
              field == &CrossPointSettings::sideButtonFollowOrientation;
     case ControlsGroup::Touch:
       return field == &CrossPointSettings::touchReaderControls || field == &CrossPointSettings::pageTurnGesture ||
-             field == &CrossPointSettings::previousPageGesture || field == &CrossPointSettings::showReaderMenu;
+             field == &CrossPointSettings::previousPageGesture || field == &CrossPointSettings::showReaderMenu ||
+             field == &CrossPointSettings::edgeLightSwipes;
     case ControlsGroup::Root:
       return !belongsToControlsGroup(setting, ControlsGroup::Power) &&
              !belongsToControlsGroup(setting, ControlsGroup::Front) &&
@@ -257,9 +258,11 @@ void SettingsActivity::rebuildSettings() {
     // Remapping assigns four roles to four distinct physical front keys.
     const bool canRemapFront = !BoardConfig::hasTouch() && BoardConfig::hasHorizontalKeys();
     if (controlsGroup == ControlsGroup::Root) {
+#if FREEINK_CAP_TOUCH
       if (BoardConfig::hasHomeKey()) {
         addAction(section, StrId::STR_HOME_BUTTON, SettingAction::HomeButton);
       }
+#endif
       const auto addGroup = [&](ControlsGroup group, StrId title, SettingAction action) {
         if (std::any_of(all.begin(), all.end(),
                         [&](const SettingInfo& setting) {
@@ -278,9 +281,12 @@ void SettingsActivity::rebuildSettings() {
       addGroup(ControlsGroup::Touch, StrId::STR_TAPS_AND_GESTURES, SettingAction::ControlsTouch);
     } else if (controlsGroup == ControlsGroup::Front && canRemapFront) {
       addAction(section, StrId::STR_REMAP_FRONT_BUTTONS, SettingAction::RemapFrontButtons);
-    } else if (controlsGroup == ControlsGroup::Side && BoardConfig::isMetalioEInk4Plus()) {
+    }
+#if FREEINK_CAP_TOUCH
+    else if (controlsGroup == ControlsGroup::Side && BoardConfig::isMetalioEInk4Plus()) {
       addAction(section, StrId::STR_SHORTCUT_BUTTON, SettingAction::ShortcutButton);
     }
+#endif
   }
 
   for (auto& setting : all) {
@@ -717,6 +723,7 @@ void SettingsActivity::toggleSelectedSetting() {
         startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
         return;
       }
+#if FREEINK_CAP_TOUCH
       case SettingAction::HomeButton:
       case SettingAction::ShortcutButton: {
         const auto& gestures =
@@ -730,6 +737,7 @@ void SettingsActivity::toggleSelectedSetting() {
         startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
         return;
       }
+#endif
       case SettingAction::RemapFrontButtons:
         startActivityForResult(std::make_unique<ButtonRemapActivity>(renderer, mappedInput), resultHandler);
         break;
@@ -1017,9 +1025,11 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
     }
     return "Unavailable";
   }
+#if FREEINK_CAP_TOUCH
   if (setting.action == SettingAction::HomeButton || setting.action == SettingAction::ShortcutButton) {
     return tr(STR_CONFIGURE);
   }
+#endif
   if (setting.action == SettingAction::UiFont) {
     const char* name = sdFontSystem.activeUiFontName();
     return name[0] == '\0' ? tr(STR_DEFAULT_VALUE) : name;

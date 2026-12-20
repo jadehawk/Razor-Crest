@@ -11,6 +11,8 @@ struct ButtonGestureSettings {
   uint8_t CrossPointSettings::* const* fields;
 };
 
+// Only touch builds have Home key settings: the touch controller reports the Home key.
+#if FREEINK_CAP_TOUCH
 namespace home_button {
 inline constexpr StrId ACTION_LABELS[] = {StrId::STR_HOME_SHORTCUT,
                                           StrId::STR_IGNORE,
@@ -54,3 +56,4 @@ inline bool isSetting(uint8_t CrossPointSettings::* field) {
 static_assert(sizeof(GESTURE_LABELS) / sizeof(GESTURE_LABELS[0]) == 3 && sizeof(FIELDS) / sizeof(FIELDS[0]) == 3);
 inline constexpr ButtonGestureSettings SCREEN{StrId::STR_SHORTCUT_BUTTON, GESTURE_LABELS, FIELDS};
 }  // namespace shortcut_button
+#endif

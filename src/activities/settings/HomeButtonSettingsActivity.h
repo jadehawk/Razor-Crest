@@ -4,6 +4,7 @@
 #include "activities/UiListActivity.h"
 #include "components/OptionPopup.h"
 
+#if FREEINK_CAP_TOUCH
 class HomeButtonSettingsActivity final : public UiListActivity {
  public:
   HomeButtonSettingsActivity(GfxRenderer& renderer, MappedInputManager& input,
@@ -24,3 +25,4 @@ class HomeButtonSettingsActivity final : public UiListActivity {
   bool handleCustomInput() override;
   void render(RenderLock&&) override;
 };
+#endif

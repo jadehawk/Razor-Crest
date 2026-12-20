@@ -539,8 +539,7 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
   // MappedInputManager folds taps on it into Button::Back. Include the
   // upper-left corner so taps above the icon do not open the light panel.
   const int16_t backBtnSize = props.leadingSize;
-  const bool showBackButton = backButton && title != nullptr && gpio.hasTouch();
-  if (showBackButton) {
+  if (backButton && title != nullptr && gpio.hasTouch()) {
     props.leadingIcon = fui::bitmapFromIcon(icon_header_back_32);
     props.leadingAction = 1;  // any non-NO_ACTION id: paints the button, routing is via HeaderBackTapTarget
     HeaderBackTapTarget::set(rect.x, rect.y, band.x + 4 + backBtnSize - rect.x,

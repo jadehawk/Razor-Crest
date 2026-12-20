@@ -38,8 +38,10 @@ enum class SettingAction {
   HomeApp,
 #endif
   UiFont,
+#if FREEINK_CAP_TOUCH
   HomeButton,
   ShortcutButton,
+#endif
   HomeMenuButtons,
   ContinueReading,
   ControlsPower,

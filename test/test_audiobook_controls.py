@@ -64,6 +64,8 @@ template<class T, class... Args> std::unique_ptr<T> makeUniqueNoThrow(Args&&...)
 struct MenuResult { int action; };
 struct ActivityResult { bool isCancelled; std::variant<std::monostate,MenuResult> data={}; };
 struct Session {
+  bool resumeAfterRecovery = false;
+  bool isRecovering() const { return false; }
   std::atomic<uint8_t> volume{50};
   unsigned writes = 0, plays = 0;
   bool playable=true, automaticSpeaker=false;
@@ -166,7 +168,7 @@ panel = (root / "src/activities/util/FrontlightPanelActivity.cpp").read_text()
 def panel_method(start, end):
     return panel[panel.index(start):panel.index(end, panel.index(start))]
 
-assert "audiobookVolume = mappedInput.hasTouch() && !media && audiobook.featureEnabled() && audiobook.hasBook()" in panel
+assert "audiobookVolume = mappedInput.hasTouch() && !media && (readAloudShown || (audiobook.featureEnabled() && audiobook.hasBook()))" in panel
 assert "if (audiobookVolume) volume = audiobook.currentVolume()" in panel
 assert "if (audiobookVolume) AudiobookSession::instance().checkpoint()" in panel
 assert "if (hasVolumeControl()) y +=" in panel
@@ -200,7 +202,7 @@ struct FrontlightPanelActivity {
   void applyVolume(uint8_t);
   void adjustVolume(int);
 };
-""" + panel_method("void FrontlightPanelActivity::onVolumeEvent(", "void FrontlightPanelActivity::runAudiobookControl(") + panel_method("void FrontlightPanelActivity::applyVolume(", "void FrontlightPanelActivity::onToggleEvent(") + r"""
+""" + panel_method("void FrontlightPanelActivity::onVolumeEvent(", "void FrontlightPanelActivity::runAudioControl(") + panel_method("void FrontlightPanelActivity::applyVolume(", "void FrontlightPanelActivity::onToggleEvent(") + r"""
 int main(){
   FrontlightPanelActivity p;
   auto& s=AudiobookSession::instance();
@@ -398,7 +400,9 @@ with tempfile.TemporaryDirectory(prefix="audiobook-i18n-") as directory:
         with redirect_stdout(StringIO()):
             gen_i18n.main(str(root / "lib/I18n/translations"), str(generated),
                           src_dirs=[str(root / "src"), str(root / "lib")],
-                          strip_unused=True, include_metalio_plus=enabled)
+                          strip_unused=True,
+                          build_flags=("-DFREEINK_DEVICE_METALIO_EINK4_PLUS=1 -DCROSSPOINT_AUDIOBOOK=1 -DCROSSPOINT_TTS=1"
+                                       if enabled else "-DFREEINK_DEVICE_X4=1"))
         keys = (generated / "I18nKeys.h").read_text()
         for name in ("ASK", "ASK_DESC", "SPEAKER", "SPEAKER_DESC", "RECONNECT", "RECONNECT_DESC"):
             assert ("STR_METALIO_PLUS_AUDIO_" + name in keys) == enabled

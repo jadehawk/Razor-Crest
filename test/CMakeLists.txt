@@ -158,6 +158,7 @@ add_test(NAME WallpaperPackSelection COMMAND WallpaperPackSelectionTest)
 add_executable(GithubReleaseRedirectPolicyTest extension_packages/GithubReleaseRedirectPolicyTest.cpp)
 target_link_libraries(GithubReleaseRedirectPolicyTest PRIVATE crosspoint_test_common)
 add_test(NAME GithubReleaseRedirectPolicy COMMAND GithubReleaseRedirectPolicyTest)
+add_subdirectory(edge_light_slide)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME VectorFontIdentity COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_vector_font_identity.py)

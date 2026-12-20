@@ -46,7 +46,6 @@ class ClipSelectionActivity final : public Activity {
   void onEnter() override;
   void loop() override;
   void render(RenderLock&&) override;
-  bool isReaderActivity() const override { return true; }
   bool handleHomeGesture() override;
 
  private:
