@@ -80,6 +80,14 @@ def build_license(environment: str, repository: str, packages_dir: Path) -> str:
         if path.is_file():
             text += section(f"licenses/{path.name}", path.read_text(encoding="utf-8"))
 
+    if environment.startswith("metalio_eink4_plus"):
+        for notice in (
+            "lib/faad2/COPYING", "lib/faad2/README", "lib/minimp3/LICENSE",
+            "lib/sonic/LICENSE", "lib/vtts/LICENSE", "lib/vtts/NOTICE",
+            "licenses/cmudict.txt",
+        ):
+            text += section(notice, (PROJECT_DIR / notice).read_text(encoding="utf-8"))
+
     dependencies = PROJECT_DIR / ".pio" / "libdeps" / environment
     dependency_sources = []
     for name, filenames in LIBRARY_NOTICES.items():

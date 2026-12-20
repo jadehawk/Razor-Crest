@@ -12,6 +12,9 @@
 
 #include "components/ReaderStatusBar.h"
 #include "BoardFontSizes.h"
+#if CROSSPOINT_TTS
+#include "audio/ReadAloudSettings.h"
+#endif
 #include "util/HomeButtonInput.h"
 #include "util/PowerButtonInput.h"
 
@@ -195,6 +198,10 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     PWR_READER_MENU = 9,
     PWR_DICTIONARY = 10,  // Keep existing Razor-Crest persisted value stable.
     PWR_FRONTLIGHT = 11,  // Separate upstream shortcut from Dictionary.
+#if CROSSPOINT_AUDIOBOOK
+    // Other builds read it as out of range and fall back to Ignore.
+    PWR_AUDIOBOOK = 12,
+#endif
     SHORT_PWRBTN_COUNT
   };
 
@@ -402,6 +409,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t longPressMenuFunction = LP_MENU_DISABLED;
   // UI Theme
   uint8_t uiTheme = LYRA;
+  enum ThemeWeight : uint8_t { WEIGHT_REGULAR, WEIGHT_BOLD };
+  uint8_t themeFontWeight = WEIGHT_REGULAR;
   uint8_t settingsNavigation = SETTINGS_NAV_THEME;  // Theme preference; List if theme does not specify.
   // One full-size Continue Reading card with internal book paging (default off).
   uint8_t continueReadingCarousel = 0;
@@ -454,6 +463,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t showFileExtensions = 1;
   // Show the title and author read from inside each book rather than its
   // filename. Users can disable this to make index rebuilds skip EPUB parsing.
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  uint8_t listAudiobooks = 0;
+#endif
   uint8_t libraryUseMetadata = 1;
   // Library Recent tab lists only opened books, without the by-arrival list below them (0 = off, 1 = on)
   uint8_t libraryRecentOpenedOnly = 0;
@@ -506,6 +518,10 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint16_t keyboardLayouts = 0;
   // Bluetooth page turner, saved under the keys lib/BlePageTurner reads and writes (BlePageTurnerJson.h).
   bleturner::Config ble;
+#if CROSSPOINT_TTS
+  // Read-aloud voice, speed method and highlight, saved under "readAloud" (audio/ReadAloudSettings.h).
+  readaloud::ReadAloudSettings readAloud;
+#endif
   // Quick Resume: keep current content visible with moon icon instead of showing a static sleep screen.
   uint8_t quickResumeSleepScreen = QUICK_RESUME_NEVER;
 

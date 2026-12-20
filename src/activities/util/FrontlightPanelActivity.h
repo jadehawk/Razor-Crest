@@ -21,7 +21,10 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
   Activity* const media;
   bool audiobookControls = false;
   bool audiobookVolume = false;
-  void runAudiobookControl(int index);
+  bool readAloudShown = false;
+  uint32_t shownRevision = 0;
+  int shownPlayControl() const;
+  void runAudioControl(int index, bool fromKey);
   bool lightOn = false;
   // lightOn is seeded from the live hardware state (Frontlight.isOn()), which
   // legitimately diverges from the saved SETTINGS.frontlightOn preference —

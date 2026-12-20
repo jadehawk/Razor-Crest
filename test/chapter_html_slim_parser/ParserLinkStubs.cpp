@@ -8,7 +8,9 @@
 #include <Epub/hyphenation/Hyphenator.h>
 #include <GfxRenderer.h>
 
+#if !PARSER_TEST_REAL_ENTITIES
 const char* lookupHtmlEntity(const char*, size_t) { return nullptr; }
+#endif
 
 #include <BidiUtils.h>
 

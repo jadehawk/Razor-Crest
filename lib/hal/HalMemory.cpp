@@ -17,6 +17,8 @@ HalMemory::HeapStats HalMemory::getInternalHeap() { return readHeapStats(MALLOC_
 
 HalMemory::HeapStats HalMemory::getPsramHeap() { return readHeapStats(MALLOC_CAP_SPIRAM); }
 
+HalMemory::HeapStats HalMemory::getDmaHeap() { return readHeapStats(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL); }
+
 void HalMemory::PsramDeleter::operator()(uint8_t* buffer) const { heap_caps_free(buffer); }
 
 HalMemory::PsramBuffer HalMemory::allocatePsram(size_t bytes) {

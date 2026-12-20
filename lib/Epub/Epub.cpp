@@ -1344,6 +1344,10 @@ bool Epub::extractItemToFile(const std::string& itemHref, const std::string& des
   return ok;
 }
 
+bool Epub::isItemEncrypted(const std::string& itemHref) const {
+  return decryptor && decryptor->isEncrypted(FsHelpers::normalisePath(itemHref));
+}
+
 bool Epub::getItemSize(const std::string& itemHref, size_t* size) const {
   if (Txt::isTxtOrMd(filepath)) {
     HalFile f;

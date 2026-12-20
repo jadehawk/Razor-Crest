@@ -65,6 +65,10 @@
 #include "activities/reader/KOReaderSyncActivity.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #include "activities/settings/AudiobookSession.h"
+#if CROSSPOINT_TTS
+#include "audio/ReadAloudService.h"
+#include <MetalioAudio.h>
+#endif
 #include "components/UITheme.h"
 #include "components/themes/ThemePackRegistry.h"
 #include "components/icons/hiResIcons.h"
@@ -848,6 +852,11 @@ void setupDisplayAndFonts(bool seamless = false) {
     renderer.insertUiFont(SMALL_FONT_ID, smallFontFamily);
   }
 
+  // Restrict weight changes to UI slots, even when a reader font has the same face.
+  renderer.setBoldUiPredicate([](int id) {
+    return (id == UI_10_FONT_ID || id == UI_12_FONT_ID || id == SMALL_FONT_ID || id == ThemeFonts::DISPLAY_ID) &&
+           SETTINGS.themeFontWeight == CrossPointSettings::WEIGHT_BOLD;
+  });
   sdFontSystem.begin(renderer, smallFontFamily, ui10FontFamily, ui12FontFamily);
   UITheme::getInstance().syncFonts();
 
@@ -1042,6 +1051,9 @@ void setup() {
   SETTINGS.loadFromFile();
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   AudiobookSession::instance().initializeFeature();
+#if CROSSPOINT_TTS
+  readaloud::ReadAloudService::logBoot();
+#endif
 #endif
   if (restoreReaderOrientation && readerOrientation < CrossPointSettings::ORIENTATION_COUNT) {
     SETTINGS.orientation = readerOrientation;  // Restore the live reader layout without writing to SD.
@@ -1356,6 +1368,16 @@ void loop() {
   scene.visit = activityManager.visit();
   scene.pageShown = homeShown || remoteContext;
   scene.storageBusy = activityManager.requiresExclusiveStorageLoop();
+#if CROSSPOINT_TTS
+  if (!scene.storageBusy) {
+    if (READ_ALOUD.isActive()) freeink::metalio::serviceHeadphoneHealth(false);
+    READ_ALOUD.tick();
+    if (mappedInputManager.audiobookToggleClick()) {
+      if (READ_ALOUD.isActive()) READ_ALOUD.toggle();
+      else if (AudiobookSession::instance().hasBook()) AudiobookSession::instance().togglePlayback();
+    }
+  }
+#endif
   scene.wifiOn = WiFi.getMode() != WIFI_MODE_NULL;
   bool remoteActed = bleturner::tick(scene);
 
@@ -1554,8 +1576,14 @@ void loop() {
                          halTiltSensor.hadActivity() || remoteActed ||
                          mappedInputManager.hasRemoteClick();
   if (userInput) lastInputTime = millis();
+#if CROSSPOINT_TTS
+  if (READ_ALOUD.isActive() && !READ_ALOUD.isPaused() && millis() - lastInputTime >= 3UL * 60 * 60 * 1000) READ_ALOUD.pause();
+#endif
   idleDisplayWhileAwake();
   if (userInput || activityManager.preventAutoSleep() || debugWifiConnecting ||
+#if CROSSPOINT_TTS
+      READ_ALOUD.isSynthesizingOrPlaying() ||
+#endif
       (debugWebServer && debugWebServer->isRunning())) {
     lastActivityTime = millis();         // Reset inactivity timer
     powerManager.setPowerSaving(false);  // Restore normal CPU frequency on user activity

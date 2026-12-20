@@ -11,6 +11,10 @@
 #include <vector>
 
 #include "RecentBooksStore.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <AudioListing.h>
+#include "components/HomeAudioCover.h"
+#endif
 #include "components/UITheme.h"
 #include "components/icons/cover.h"
 #include "fontIds.h"
@@ -71,6 +75,21 @@ void RoundedRaffTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, con
   // Draw cover image as background if available (inside the box)
   // Only load from SD on first render, then use stored buffer
   if (hasContinueReading) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (library::audioFile(recentBooks.front().path)) {
+      const int side = std::min({tileWidth, tileHeight, int(RoundedRaffMetrics::values.homeCoverHeight)});
+      const int x = tileX + (tileWidth - side) / 2;
+      const int y = tileY + (tileHeight - side) / 2;
+      if (!coverRendered) {
+        renderer.fillRoundedRect(tileX, tileY, tileWidth, tileHeight, kRowRadius, Color::LightGray);
+        renderer.fillRect(x, y, side, side, false);
+        homeAudio::drawCard(renderer, recentBooks.front(), x, y, side, kCoverRadius);
+        coverBufferStored = storeCoverBuffer();
+        coverRendered = coverBufferStored;
+      }
+      return;
+    }
+#endif
     RecentBook book = recentBooks[0];
     if (!coverRendered) {
       std::string coverPath = book.coverBmpPath;
@@ -154,6 +173,8 @@ void RoundedRaffTheme::drawButtonMenu(GfxRenderer& renderer, Rect rect, int butt
   const int pageStartIndex = (safeSelectedIndex / pageItems) * pageItems;
   const int menuTop = rect.y;
   const int textLineHeight = renderer.getLineHeight(kTitleFontId);
+  // The shared UI renderer applies the selected weight for layout and painting.
+  constexpr auto labelStyle = EpdFontFamily::REGULAR;
   const int menuMaxWidth = std::max(0, rect.width - sidePadding * 2);
 
   for (int i = pageStartIndex; i < buttonCount && i < pageStartIndex + pageItems; ++i) {
@@ -162,17 +183,17 @@ void RoundedRaffTheme::drawButtonMenu(GfxRenderer& renderer, Rect rect, int butt
     constexpr int kRowPaddingX = 40;  // 20px L/R
     const int maxLabelWidth = std::max(0, menuMaxWidth - kRowPaddingX);
     const std::string truncatedLabel =
-        renderer.truncatedText(kTitleFontId, label.c_str(), maxLabelWidth, EpdFontFamily::BOLD);
+        renderer.truncatedText(kTitleFontId, label.c_str(), maxLabelWidth, labelStyle);
     const int rowWidth = std::min(
-        menuMaxWidth, renderer.getTextWidth(kTitleFontId, truncatedLabel.c_str(), EpdFontFamily::BOLD) + kRowPaddingX);
+        menuMaxWidth, renderer.getTextWidth(kTitleFontId, truncatedLabel.c_str(), labelStyle) + kRowPaddingX);
     const bool isSelected = selectedIndex == i;
     renderer.fillRoundedRect(rowX, rowY, rowWidth, rowHeight, kMenuRadius, isSelected ? Color::Black : Color::White);
     const int textY = rowY + (rowHeight - textLineHeight) / 2;
     const int textX = rowX + kInteractiveInsetX;
     if (selectedIndex == i) {
-      renderer.drawText(kTitleFontId, textX, textY, truncatedLabel.c_str(), false, EpdFontFamily::BOLD);
+      renderer.drawText(kTitleFontId, textX, textY, truncatedLabel.c_str(), false, labelStyle);
     } else {
-      renderer.drawText(kTitleFontId, textX, textY, truncatedLabel.c_str(), true, EpdFontFamily::BOLD);
+      renderer.drawText(kTitleFontId, textX, textY, truncatedLabel.c_str(), true, labelStyle);
     }
   }
 

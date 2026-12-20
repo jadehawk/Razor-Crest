@@ -1,3 +1,7 @@
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <AudioListing.h>
+#include "activities/settings/AudiobookSession.h"
+#endif
 #include "BookProgress.h"
 
 #include <Epub.h>
@@ -17,6 +21,9 @@ uint32_t readLe32(const uint8_t* p) {
 }  // namespace
 
 int loadBookProgress(const std::string& path) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (library::audioFile(path)) return AudiobookSession::instance().homeProgress(path);
+#endif
   uint8_t data[10]{};
   if (FsHelpers::hasReflowableBookExtension(path)) {
     const auto cache = Epub::findCachePath(path, "/.crosspoint");

@@ -1,3 +1,6 @@
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <AudioListing.h>
+#endif
 #include "LibraryBuilder.h"
 
 #include <Arduino.h>
@@ -183,7 +186,16 @@ bool installNewIndex() {
   return true;
 }
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+constexpr char audioMarker[] = "/.crosspoint/library.audio";
+#endif
 void clearLibraryIndexDirty() {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (listAudio()) {
+    HalFile marker;
+    Storage.openFileForWrite("LIBIDX", audioMarker, marker);
+  } else if (Storage.exists(audioMarker)) Storage.remove(audioMarker);
+#endif
   dirtyInMemory = false;
   if (Storage.exists(DIRTY_PATH) && !Storage.remove(DIRTY_PATH)) {
     LOG_ERR("LIBIDX", "cannot clear dirty marker");
@@ -1123,6 +1135,9 @@ bool isLibraryBookFile(const std::string_view path) {
     }
     start = slash + 1;
   }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (audioFile(path)) return listAudio();
+#endif
   return FsHelpers::checkFileExtension(path, ".epub") || FsHelpers::checkFileExtension(path, ".txt") ||
          FsHelpers::checkFileExtension(path, ".md") || FsHelpers::hasXtcExtension(path);
 }
@@ -1143,7 +1158,11 @@ bool markLibraryIndexDirty() {
   return true;
 }
 
-bool isLibraryIndexDirty() { return dirtyInMemory || Storage.exists(DIRTY_PATH); }
+bool isLibraryIndexDirty() {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (Storage.exists(audioMarker) != listAudio()) return true;
+#endif
+  return dirtyInMemory || Storage.exists(DIRTY_PATH); }
 
 bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readMetadata) {
   const uint32_t startMs = millis();

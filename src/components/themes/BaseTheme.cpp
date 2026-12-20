@@ -1,3 +1,6 @@
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <AudioListing.h>
+#endif
 #include "BaseTheme.h"
 
 #include <BoardConfig.h>
@@ -19,6 +22,10 @@
 #include "HintLayout.h"
 #include "I18n.h"
 #include "RecentBooksStore.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <AudioListing.h>
+#include "components/HomeAudioCover.h"
+#endif
 #include "clippings/SelectionGeometry.h"
 #include "components/HeaderBackTapTarget.h"
 #include "components/UIScale.h"
@@ -615,7 +622,15 @@ void BaseTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
   int bookWidth, bookX;
   bool hasCoverImage = false;
 
-  if (hasContinueReading && !recentBooks[0].coverBmpPath.empty()) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  const bool audio = hasContinueReading && library::audioFile(recentBooks.front().path);
+#else
+  constexpr bool audio = false;
+#endif
+  if (audio) {
+    bookWidth = std::min(baseHeight, rect.width * 9 / 10);
+    hasCoverImage = true;
+  } else if (hasContinueReading && !recentBooks[0].coverBmpPath.empty()) {
     // Try to get actual image dimensions from BMP header
     const std::string coverBmpPath =
         UITheme::getCoverThumbPath(recentBooks[0].coverBmpPath, BaseMetrics::values.homeCoverHeight);
@@ -651,8 +666,8 @@ void BaseTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
   }
 
   bookX = rect.x + (rect.width - bookWidth) / 2;
-  const int bookY = rect.y;
-  const int bookHeight = baseHeight;
+  const int bookHeight = audio ? bookWidth : baseHeight;
+  const int bookY = rect.y + (baseHeight - bookHeight) / 2;
 
   // Bookmark dimensions (used in multiple places)
   const int bookmarkWidth = bookWidth / 8;
@@ -665,7 +680,14 @@ void BaseTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
     // Draw cover image as background if available (inside the box)
     // Only load from SD on first render, then use stored buffer
 
-    if (hasContinueReading && !recentBooks[0].coverBmpPath.empty() && !coverRendered) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (audio && !coverRendered) {
+      homeAudio::drawCard(renderer, recentBooks.front(), bookX, bookY, bookWidth);
+      coverBufferStored = storeCoverBuffer();
+      coverRendered = coverBufferStored;
+    }
+#endif
+    if (!audio && hasContinueReading && !recentBooks[0].coverBmpPath.empty() && !coverRendered) {
       const std::string coverBmpPath =
           UITheme::getCoverThumbPath(recentBooks[0].coverBmpPath, BaseMetrics::values.homeCoverHeight);
 
@@ -699,7 +721,7 @@ void BaseTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
       }
     }
 
-    if (!bufferRestored && !coverRendered) {
+    if (!audio && !bufferRestored && !coverRendered) {
       // No cover image: draw border or fill, plus bookmark as visual flair
       if (bookSelected) {
         renderer.fillRect(bookX, bookY, bookWidth, bookHeight);
@@ -733,7 +755,7 @@ void BaseTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
     }
 
     // If buffer was restored, draw selection indicators if needed
-    if (bufferRestored && bookSelected && coverRendered) {
+    if (bookSelected && (audio || (bufferRestored && coverRendered))) {
       // Draw selection border (no bookmark inversion needed since cover has no bookmark)
       renderer.drawRect(bookX + 1, bookY + 1, bookWidth - 2, bookHeight - 2);
       renderer.drawRect(bookX + 2, bookY + 2, bookWidth - 4, bookHeight - 4);
@@ -764,7 +786,7 @@ void BaseTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
                                      : renderer.truncatedText(UI_10_FONT_ID, lastBookAuthor.c_str(), bookWidth - 40);
 
     // If cover image was rendered, draw box behind title and author
-    if (coverRendered) {
+    if (audio || coverRendered) {
       constexpr int boxPadding = 8;
       // Calculate the max text width for the box
       int maxTextWidth = 0;
@@ -804,9 +826,17 @@ void BaseTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
 
     // "Continue Reading" label at the bottom
     const int continueY = bookY + bookHeight - renderer.getLineHeight(UI_10_FONT_ID) * 3 / 2;
-    if (coverRendered) {
+    const char* continueText = tr(STR_CONTINUE_READING);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    std::string listeningLabel;
+    if (audio) {
+      // Keep the centered label clear of the badge at the bottom right.
+      listeningLabel = renderer.truncatedText(UI_10_FONT_ID, tr(STR_CONTINUE_LISTENING), std::max(1, bookWidth - 100));
+      continueText = listeningLabel.c_str();
+    }
+#endif
+    if (audio || coverRendered) {
       // Draw box behind "Continue Reading" text (inverted when selected: black box instead of white)
-      const char* continueText = tr(STR_CONTINUE_READING);
       const int continueTextWidth = renderer.getTextWidth(UI_10_FONT_ID, continueText);
       constexpr int continuePadding = 6;
       const int continueBoxWidth = continueTextWidth + continuePadding * 2;
@@ -817,7 +847,7 @@ void BaseTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
       renderer.drawRect(continueBoxX, continueBoxY, continueBoxWidth, continueBoxHeight, !bookSelected);
       renderer.drawCenteredText(UI_10_FONT_ID, continueY, continueText, !bookSelected);
     } else {
-      renderer.drawCenteredText(UI_10_FONT_ID, continueY, tr(STR_CONTINUE_READING), !bookSelected);
+      renderer.drawCenteredText(UI_10_FONT_ID, continueY, continueText, !bookSelected);
     }
   } else {
     // No book to continue reading. Keep each line inside the empty cover frame: a longer translation

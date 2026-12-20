@@ -60,6 +60,9 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                          "refreshFrequency", StrId::STR_CAT_DISPLAY));
   emit(SettingInfo::Enum(StrId::STR_UI_THEME, &CrossPointSettings::uiTheme, homeThemeValues(), "uiTheme",
                          StrId::STR_CAT_DISPLAY));
+  emit(SettingInfo::Enum(StrId::STR_THEME_FONT_WEIGHT, &CrossPointSettings::themeFontWeight,
+                         {StrId::STR_WEIGHT_REGULAR, StrId::STR_WEIGHT_BOLD},
+                         "themeFontBold", StrId::STR_CAT_DISPLAY));
   emit(SettingInfo::Toggle(StrId::STR_CONTINUE_READING_CAROUSEL, &CrossPointSettings::continueReadingCarousel,
                            "continueReadingCarousel", StrId::STR_CAT_DISPLAY));
   emit(SettingInfo::Enum(StrId::STR_SETTINGS_NAVIGATION, &CrossPointSettings::settingsNavigation,
@@ -262,6 +265,10 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                            StrId::STR_CAT_SYSTEM));
   emit(SettingInfo::Toggle(StrId::STR_SHOW_FILE_EXTENSIONS, &CrossPointSettings::showFileExtensions,
                            "showFileExtensions", StrId::STR_CAT_SYSTEM));
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  emit(SettingInfo::Toggle(StrId::STR_LIST_AUDIOBOOKS, &CrossPointSettings::listAudiobooks,
+                           "listAudiobooks", StrId::STR_CAT_SYSTEM));
+#endif
   emit(SettingInfo::Toggle(StrId::STR_LIBRARY_USE_METADATA, &CrossPointSettings::libraryUseMetadata,
                            "libraryUseMetadata", StrId::STR_CAT_SYSTEM));
   emit(SettingInfo::Toggle(StrId::STR_LIBRARY_RECENT_OPENED_ONLY, &CrossPointSettings::libraryRecentOpenedOnly,

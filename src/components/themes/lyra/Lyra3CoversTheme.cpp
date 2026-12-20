@@ -9,6 +9,10 @@
 #include <vector>
 
 #include "RecentBooksStore.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <AudioListing.h>
+#include "components/HomeAudioCover.h"
+#endif
 #include "components/UITheme.h"
 #include "components/icons/cover.h"
 #include "fontIds.h"
@@ -43,6 +47,15 @@ void Lyra3CoversTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, con
         std::string coverPath = recentBooks[i].coverBmpPath;
         bool hasCover = true;
         int tileX = rect.x + Lyra3CoversMetrics::values.contentSidePadding + tileWidth * i;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+        if (library::audioFile(recentBooks[i].path)) {
+          const int height = Lyra3CoversMetrics::values.homeCoverHeight;
+          const int side = std::min(tileWidth - 2 * hPaddingInSelection, height);
+          homeAudio::drawCard(renderer, recentBooks[i], tileX + (tileWidth - side) / 2,
+                              tileY + hPaddingInSelection + (height - side) / 2, side);
+          continue;
+        }
+#endif
         if (coverPath.empty()) {
           hasCover = false;
         } else {

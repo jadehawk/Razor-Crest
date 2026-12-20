@@ -10,12 +10,16 @@
 // One application-task-owned session, independent of the activity stack.
 // Only atomic snapshots and render-lock-protected artwork/strings are read
 // by the render task. The decoder's worker is joined by HalAudio on release.
+struct RecentBook;
 class AudiobookSession final {
  public:
   enum class State { Empty, Loading, Paused, Playing, Finished, Failed };
   enum class DisconnectPolicy : unsigned { Pause, Continue, RetryPause, RetryContinue };
   // Feature preference is initialized once after SD mount, before the homepage.
   void initializeFeature();
+  void begin();
+  bool playbackHealthProbesEnabled() const { return playbackHealthProbes.load(); }
+  void setPlaybackHealthProbes(bool on) { playbackHealthProbes = on; }
   void prepareForNetwork();
   bool networkPreparationActive() const;
   bool featureEnabled() const { return enabled.load(); }
@@ -37,6 +41,9 @@ class AudiobookSession final {
   unsigned currentSpeed() const { return speedPercent.load(); }
   bool setSpeed(unsigned percent, const Redraw& redraw = {});
   void setVolume(uint8_t value);
+  void addToRecents();
+  int homeProgress(const std::string& file, RecentBook* card = nullptr) const;
+  static bool readHomeCover(const RecentBook& card, HalMemory::PsramBuffer& mono, HalMemory::PsramBuffer& gray);
   void checkpoint();
   void release(bool confirmSpeaker = false);
   bool tick();
@@ -50,6 +57,7 @@ class AudiobookSession final {
   friend class AudiobookActivity;
   AudiobookSession() = default;
   HalAudio audio;
+  std::string coverBitmap;
   std::string path, title, author, narrator, outputName;
   HalMemory::PsramBuffer coverPixels, coverGrayPixels;
   uint16_t coverWidth=0, coverHeight=0;
@@ -65,6 +73,8 @@ class AudiobookSession final {
   std::atomic<unsigned> speedPercent{100};
   std::atomic<unsigned> outputState{0};
   std::atomic<bool> outputUnresponsive{false}, playbackHealthProbes{true};
+  uint32_t recoveryStarted = 0;
+  bool startupRecovery = false;
   std::atomic<bool> recovering{false};
   DisconnectPolicy disconnectPolicy=DisconnectPolicy::Pause;
   std::atomic<bool> resumeAfterRecovery{false};
@@ -77,7 +87,7 @@ class AudiobookSession final {
   uint32_t savedPosition=UINT32_MAX;
   uint8_t savedVolume=255;
   unsigned savedSpeed=0;
-  void begin();
+
   void persistAudioSettings();
   void rememberOutput();
   bool preparePlaybackRestart(bool bluetooth);

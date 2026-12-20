@@ -362,7 +362,8 @@ void GfxRenderer::insertUiFont(const int fontId, const EpdFontFamily& font) {
   insertFont(fontId, EpdFontFamily(pointSize, faces[0], faces[1], faces[2], faces[3]));
 }
 
-int GfxRenderer::resolveTextFontId(const int fontId, const char* text, const EpdFontFamily::Style style) const {
+int GfxRenderer::resolveTextFontId(const int fontId, const char* text, const EpdFontFamily::Style requestedStyle) const {
+  const auto style = effectiveStyle(fontId, requestedStyle);
   if (fallbackFontMap_.empty() || text == nullptr || *text == '\0') {
     return fontId;
   }
@@ -396,7 +397,8 @@ int GfxRenderer::resolveTextFontId(const int fontId, const char* text, const Epd
 }
 
 void GfxRenderer::prewarmFallbackText(const int fontId, const TextGetter getter, const void* ctx,
-                                      const uint32_t textCount, const EpdFontFamily::Style style) const {
+                                      const uint32_t textCount, const EpdFontFamily::Style requestedStyle) const {
+  const auto style = effectiveStyle(fontId, requestedStyle);
   if (getter == nullptr || textCount == 0) {
     return;
   }
@@ -434,8 +436,9 @@ void GfxRenderer::prewarmFallbackText(const int fontId, const TextGetter getter,
                         /*loadKernLig=*/false);
 }
 
-void GfxRenderer::ensureSdGlyphsResident(const int fontId, const char* text, const EpdFontFamily::Style style,
+void GfxRenderer::ensureSdGlyphsResident(const int fontId, const char* text, const EpdFontFamily::Style requestedStyle,
                                          const bool metadataOnly) const {
+  const auto style = effectiveStyle(fontId, requestedStyle);
   const auto sdIt = sdCardFonts_.find(fontId);
   if (sdIt == sdCardFonts_.end()) {
     return;
@@ -1158,8 +1161,9 @@ void GfxRenderer::drawPixel(const int x, const int y, const bool state) const {
   }
 }
 
-int GfxRenderer::getTextWidth(const int fontId, const char* text, const EpdFontFamily::Style style,
+int GfxRenderer::getTextWidth(const int fontId, const char* text, const EpdFontFamily::Style requestedStyle,
                               const BidiUtils::BidiBaseDir baseDir) const {
+  const auto style = effectiveStyle(fontId, requestedStyle);
   if (uiScaleActive_) {
     const PhysicalScope off(*this);
     return lp(getTextWidth(fontId, text, style, baseDir));
@@ -1198,14 +1202,16 @@ int GfxRenderer::getTextWidth(const int fontId, const char* text, const EpdFontF
 }
 
 void GfxRenderer::drawCenteredText(const int fontId, const int y, const char* text, const bool black,
-                                   const EpdFontFamily::Style style, const BidiUtils::BidiBaseDir baseDir) const {
+                                   const EpdFontFamily::Style requestedStyle, const BidiUtils::BidiBaseDir baseDir) const {
+  const auto style = effectiveStyle(fontId, requestedStyle);
   const int x = (getScreenWidth() - getTextWidth(fontId, text, style, baseDir)) / 2;
   drawText(fontId, x, y, text, black, style, baseDir);
 }
 
 void GfxRenderer::drawText(const int fontId, const int x, const int y, const char* text, const bool black,
-                           const EpdFontFamily::Style style, const BidiUtils::BidiBaseDir baseDir,
+                           const EpdFontFamily::Style requestedStyle, const BidiUtils::BidiBaseDir baseDir,
                            const int8_t tracking) const {
+  const auto style = effectiveStyle(fontId, requestedStyle);
   if (uiScaleActive_) {
     const PhysicalScope off(*this);
     drawText(fontId, sp(x), sp(y), text, black, style, baseDir, tracking);
@@ -1248,8 +1254,9 @@ void GfxRenderer::drawText(const int fontId, const int x, const int y, const cha
 }
 
 void GfxRenderer::drawText(const int fontId, const int x, const int y, const LaidOutText& text, const bool black,
-                           const EpdFontFamily::Style style, const BidiUtils::BidiBaseDir baseDir,
+                           const EpdFontFamily::Style requestedStyle, const BidiUtils::BidiBaseDir baseDir,
                            const int8_t tracking) const {
+  const auto style = effectiveStyle(fontId, requestedStyle);
   if (uiScaleActive_) {
     const PhysicalScope off(*this);
     drawText(fontId, sp(x), sp(y), text, black, style, baseDir, tracking);
@@ -1266,7 +1273,8 @@ void GfxRenderer::drawText(const int fontId, const int x, const int y, const Lai
 
 void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, const int x, const int y,
                                  const char* renderedText, const bool shapedText, const bool black,
-                                 const EpdFontFamily::Style style, const int8_t tracking) const {
+                                 const EpdFontFamily::Style requestedStyle, const int8_t tracking) const {
+  const auto style = effectiveStyle(fontId, requestedStyle);
   // Baseline from the resolved font; when the string was redirected to the
   // fallback, the caller positioned this line with the REQUESTED font's
   // metrics (row bands, icon centering), so center the fallback's line box
@@ -3110,7 +3118,8 @@ void GfxRenderer::writeFramebufferRegion(int x, int y, int w, int h, const uint8
 }
 
 std::string GfxRenderer::truncatedText(const int fontId, const char* text, const int maxWidth,
-                                       const EpdFontFamily::Style style) const {
+                                       const EpdFontFamily::Style requestedStyle) const {
+  const auto style = effectiveStyle(fontId, requestedStyle);
   if (!text || maxWidth <= 0) return "";
 
   std::string item = text;
@@ -3157,7 +3166,8 @@ std::string GfxRenderer::truncatedText(const int fontId, const char* text, const
 }
 
 std::vector<std::string> GfxRenderer::wrappedText(const int fontId, const char* text, const int maxWidth,
-                                                  const int maxLines, const EpdFontFamily::Style style) const {
+                                                  const int maxLines, const EpdFontFamily::Style requestedStyle) const {
+  const auto style = effectiveStyle(fontId, requestedStyle);
   std::vector<std::string> lines;
 
   if (!text || maxWidth <= 0 || maxLines <= 0) return lines;
@@ -3386,7 +3396,8 @@ bool GfxRenderer::copyRegionToBuffer(int lx, int ly, int lw, int lh, uint8_t* bu
 #if CROSSPOINT_GRAY_UI
   if (bufSize >= needed + 1 + needed * 8) {
     uint8_t* levels = buf + needed;
-    *levels++ = grayFrameActive_ ? 1 : 0;
+    // A photo snapshot must restore the full-tone transfer curve with its ink.
+    *levels++ = grayFrameActive_ ? (grayPhotoFrame_ ? 2 : 1) : 0;
     if (grayFrameActive_) {
       for (int row = 0; row < rowCount; row++) {
         memcpy(levels + static_cast<size_t>(row) * bytesPerRow * 8, grayInk_ + (y0 + row) * panelWidth + byteX0 * 8,
@@ -3417,7 +3428,8 @@ bool GfxRenderer::copyBufferToRegion(int lx, int ly, int lw, int lh, const uint8
 #if CROSSPOINT_GRAY_UI
   if (grayFrameActive_) {
     // A snapshot without levels cannot serve a gray frame: the caller redraws.
-    if (bufSize < needed + 1 + needed * 8 || buf[needed] != 1) return false;
+    if (bufSize < needed + 1 + needed * 8 || (buf[needed] != 1 && buf[needed] != 2)) return false;
+    if (buf[needed] == 2) grayPhotoFrame_ = true;
     const uint8_t* levels = buf + needed + 1;
     for (int row = 0; row < rowCount; row++) {
       memcpy(grayInk_ + (y0 + row) * panelWidth + byteX0 * 8, levels + static_cast<size_t>(row) * bytesPerRow * 8,
@@ -3432,7 +3444,8 @@ bool GfxRenderer::copyBufferToRegion(int lx, int ly, int lw, int lh, const uint8
   return true;
 }
 
-int GfxRenderer::getSpaceWidth(const int fontId, const EpdFontFamily::Style style) const {
+int GfxRenderer::getSpaceWidth(const int fontId, const EpdFontFamily::Style requestedStyle) const {
+  const auto style = effectiveStyle(fontId, requestedStyle);
   if (uiScaleActive_) {
     const PhysicalScope off(*this);
     return lp(getSpaceWidth(fontId, style));
@@ -3454,7 +3467,8 @@ int GfxRenderer::getSpaceWidth(const int fontId, const EpdFontFamily::Style styl
 }
 
 int GfxRenderer::getSpaceAdvance(const int fontId, const uint32_t leftCp, const uint32_t rightCp,
-                                 const EpdFontFamily::Style style) const {
+                                 const EpdFontFamily::Style requestedStyle) const {
+  const auto style = effectiveStyle(fontId, requestedStyle);
   if (uiScaleActive_) {
     const PhysicalScope off(*this);
     return lp(getSpaceAdvance(fontId, leftCp, rightCp, style));
@@ -3480,7 +3494,8 @@ int GfxRenderer::getSpaceAdvance(const int fontId, const uint32_t leftCp, const 
 }
 
 int GfxRenderer::getKerning(const int fontId, const uint32_t leftCp, const uint32_t rightCp,
-                            const EpdFontFamily::Style style, const int8_t tracking) const {
+                            const EpdFontFamily::Style requestedStyle, const int8_t tracking) const {
+  const auto style = effectiveStyle(fontId, requestedStyle);
   if (uiScaleActive_) {
     const PhysicalScope off(*this);
     return lp(getKerning(fontId, leftCp, rightCp, style, tracking));
@@ -3491,8 +3506,9 @@ int GfxRenderer::getKerning(const int fontId, const uint32_t leftCp, const uint3
   return fp4::toPixel(kernFP) + trackingBetween(leftCp, rightCp, tracking);  // snap 4.4 fixed-point to nearest pixel
 }
 
-int GfxRenderer::getTextAdvanceX(const int fontId, const char* text, EpdFontFamily::Style style, const int8_t tracking,
+int GfxRenderer::getTextAdvanceX(const int fontId, const char* text, EpdFontFamily::Style requestedStyle, const int8_t tracking,
                                  const BidiUtils::BidiBaseDir baseDir, const TextMeasureMode mode) const {
+  const auto style = effectiveStyle(fontId, requestedStyle);
   if (uiScaleActive_) {
     const PhysicalScope off(*this);
     return lp(getTextAdvanceX(fontId, text, style, tracking, baseDir, mode));
@@ -3510,9 +3526,10 @@ int GfxRenderer::getTextAdvanceX(const int fontId, const char* text, EpdFontFami
   return measureVisualText(resolvedFontId, visualText.text, visualText.shaped, style, tracking, mode);
 }
 
-int GfxRenderer::getTextAdvanceX(const int fontId, const LaidOutText& text, const EpdFontFamily::Style style,
+int GfxRenderer::getTextAdvanceX(const int fontId, const LaidOutText& text, const EpdFontFamily::Style requestedStyle,
                                  const int8_t tracking, const BidiUtils::BidiBaseDir baseDir,
                                  const TextMeasureMode mode) const {
+  const auto style = effectiveStyle(fontId, requestedStyle);
   if (uiScaleActive_) {
     const PhysicalScope off(*this);
     return lp(getTextAdvanceX(fontId, text, style, tracking, baseDir, mode));
@@ -3653,8 +3670,9 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
   return widthPx;
 }
 
-bool GfxRenderer::resolveForDisplay(const int fontId, const char* text, const EpdFontFamily::Style style,
+bool GfxRenderer::resolveForDisplay(const int fontId, const char* text, const EpdFontFamily::Style requestedStyle,
                                     std::string& out) const {
+  const auto style = effectiveStyle(fontId, requestedStyle);
   if (!ComplexShaper::containsComplexScript(text)) return false;
   // What getTextAdvanceX measures with its default base direction.
   std::string visual;
@@ -3684,8 +3702,9 @@ GfxRenderer::ShapingMemoScope::~ShapingMemoScope() {
   if (enabled) ComplexShaper::endMemo();
 }
 
-bool GfxRenderer::getCodepointMetrics(const int fontId, const uint32_t cp, const EpdFontFamily::Style style,
+bool GfxRenderer::getCodepointMetrics(const int fontId, const uint32_t cp, const EpdFontFamily::Style requestedStyle,
                                       int32_t& advanceFP, int& top) const {
+  const auto style = effectiveStyle(fontId, requestedStyle);
   if (uiScaleActive_) {
     const PhysicalScope off(*this);
     const bool ok = getCodepointMetrics(fontId, cp, style, advanceFP, top);
@@ -3702,8 +3721,9 @@ bool GfxRenderer::getCodepointMetrics(const int fontId, const uint32_t cp, const
   return true;
 }
 
-int GfxRenderer::drawScaledCodepoint(const int fontId, const uint32_t cp, const EpdFontFamily::Style style, const int x,
+int GfxRenderer::drawScaledCodepoint(const int fontId, const uint32_t cp, const EpdFontFamily::Style requestedStyle, const int x,
                                      const int baselineY, const int scale256) const {
+  const auto style = effectiveStyle(fontId, requestedStyle);
   if (uiScaleActive_) {
     const PhysicalScope off(*this);
     return lp(drawScaledCodepoint(fontId, cp, style, sp(x), sp(baselineY), scale256));
@@ -3832,7 +3852,8 @@ int GfxRenderer::getTextHeight(const int fontId) const {
 }
 
 void GfxRenderer::drawTextRotated90CW(const int fontId, const int x, const int y, const char* text, const bool black,
-                                      const EpdFontFamily::Style style) const {
+                                      const EpdFontFamily::Style requestedStyle) const {
+  const auto style = effectiveStyle(fontId, requestedStyle);
   if (uiScaleActive_) {
     const PhysicalScope off(*this);
     drawTextRotated90CW(fontId, sp(x), sp(y), text, black, style);

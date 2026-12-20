@@ -1,0 +1,10 @@
+# Manifest for src/components/icons/readAloudIcons.h (read-aloud builds only) — regenerate with:
+#   python3 freeink-sdk/libs/assets/Icons/tools/gen_icons.py \
+#     --manifest src/components/icons/readAloudIcons.manifest \
+#     --svgdir freeink-sdk/libs/assets/Icons/lucide/icons \
+#     --sizes 24,32 --out src/components/icons/readAloudIcons.h
+# then run ./bin/clang-format-fix -g. Needs the Lucide submodule
+# (git -C freeink-sdk submodule update --init libs/assets/Icons/lucide).
+# Licenses and copyright notices: freeink-sdk/libs/assets/Icons/lucide/LICENSE.
+read-aloud = audio-lines
+close = x

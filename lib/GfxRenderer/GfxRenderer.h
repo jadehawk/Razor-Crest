@@ -241,7 +241,15 @@ class GfxRenderer {
   template <Color color>
   void fillRectImpl(int x, int y, int width, int height, DitherMode mode = DitherMode::Replace) const;
 
+  using BoldUiPredicate = bool (*)(int);
+  BoldUiPredicate boldUi_ = nullptr;
+  EpdFontFamily::Style effectiveStyle(int fontId, EpdFontFamily::Style style) const {
+    if (!boldUi_ || !boldUi_(fontId)) return style;
+    return static_cast<EpdFontFamily::Style>(style | EpdFontFamily::BOLD);
+  }
+
  public:
+  void setBoldUiPredicate(BoldUiPredicate predicate) { boldUi_ = predicate; }
   explicit GfxRenderer(HalDisplay& halDisplay)
       : display(halDisplay), renderMode(BW), orientation(Portrait), fadingFix(false) {}
   ~GfxRenderer() { freeBwBufferChunks(); }

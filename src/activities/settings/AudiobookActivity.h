@@ -6,12 +6,15 @@
 #include "AudiobookSession.h"
 #include "util/ButtonNavigator.h"
 
+std::unique_ptr<Activity> makeHeadphonePicker(GfxRenderer&, MappedInputManager&);
+
 class AudiobookActivity final : public Activity, private UiAppHost {
  public:
   AudiobookActivity(GfxRenderer& renderer, MappedInputManager& input,
                     bool resumePlayback = false, bool resumeBluetooth = false)
       : Activity("Audiobook",renderer,input), UiAppHost(renderer),
         resumePlayback(resumePlayback), resumeBluetooth(resumeBluetooth) {}
+  void selectBook(std::string path) { requestedBook = std::move(path); }
   void onEnter() override;
   void loop() override;
   void render(RenderLock&&) override;
@@ -52,6 +55,7 @@ class AudiobookActivity final : public Activity, private UiAppHost {
   std::atomic<bool>& playbackHealthProbes=session.playbackHealthProbes;
   ButtonNavigator volumeButtons{200, 500};
   char loadingText[40]{};
+  std::string requestedBook;
   bool resumePlayback=false, resumeBluetooth=false;
   bool startupFallbackNotice=false;
   void adjustVolume(int delta);
@@ -66,6 +70,7 @@ class AudiobookActivity final : public Activity, private UiAppHost {
   void restoreAudioOutput();
   void resumeAfterWifiRestart();
   void connectStartupHeadphones(const std::string& address,const std::string& name);
+  void openSelection(const std::string& selected);
   void openBook(const std::string&);
   void pause();
   void seekTo(uint32_t);

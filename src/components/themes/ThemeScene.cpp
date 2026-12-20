@@ -1,3 +1,6 @@
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <AudioListing.h>
+#endif
 #include "ThemeScene.h"
 
 #include <ArduinoJson.h>
@@ -1029,6 +1032,9 @@ bool ThemeScene::drawOperations(const GfxRenderer& renderer, Region region, cons
       const int textX = x + 64;
       const int usable = std::max(1, width - 116);
       const char* heading = hasBook ? tr(STR_CONTINUE_READING) : tr(STR_NO_OPEN_BOOK);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+      if (hasBook && library::audioFile((*recentBooks)[bookIndex].path)) heading = tr(STR_CONTINUE_LISTENING);
+#endif
       const auto upper = upperAscii(renderer.truncatedText(UI_10_FONT_ID, heading, usable));
       renderer.drawText(UI_10_FONT_ID, textX, y + 12, upper.c_str(), selected, EpdFontFamily::BOLD);
       const RecentBook* first = hasBook ? &(*recentBooks)[bookIndex] : nullptr;

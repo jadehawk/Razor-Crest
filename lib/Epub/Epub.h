@@ -94,6 +94,10 @@ class Epub {
   // Extract an item to a file on SD. On failure the partial file is removed.
   bool extractItemToFile(const std::string& itemHref, const std::string& destPath) const;
   bool getItemSize(const std::string& itemHref, size_t* size) const;
+  // The package document's path in the archive, from META-INF/container.xml.
+  bool getContentOpfPath(std::string& path) const { return findContentOpfFile(&path); }
+  // An encrypted item reads only through readItemContents*, never in place from the archive.
+  bool isItemEncrypted(const std::string& itemHref) const;
   BookMetadataCache::SpineEntry getSpineItem(int spineIndex) const;
   BookMetadataCache::TocEntry getTocItem(int tocIndex) const;
   int getSpineItemsCount() const;

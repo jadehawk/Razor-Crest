@@ -33,6 +33,11 @@ class Activity {
   // Last chance to queue activity-owned state before sleep events are drained.
   virtual void prepareForSleep() {}
   virtual void loop() {}
+#if CROSSPOINT_TTS
+  // Once per main-loop pass while another screen is on top (read-aloud keeps reading). It must not
+  // navigate, request a render or draw.
+  virtual void coveredLoop() {}
+#endif
 
   virtual void render(RenderLock&&) {}
 

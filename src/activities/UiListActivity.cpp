@@ -1,3 +1,6 @@
+#if CROSSPOINT_TTS
+#include "audio/ReadAloudService.h"
+#endif
 #include "UiListActivity.h"
 
 #include <GfxRenderer.h>
@@ -277,5 +280,12 @@ void UiListActivity::render(RenderLock&&) {
   }
   drawFooter();
   renderOverlay();
+#if CROSSPOINT_TTS
+  // A covered reader cannot clean its highlight until the menu closes.
+  if (READ_ALOUD.consumeListClean()) {
+    renderer.displayBuffer(HalDisplay::FULL_REFRESH);
+    return;
+  }
+#endif
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }

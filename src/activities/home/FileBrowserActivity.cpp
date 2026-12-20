@@ -1,3 +1,10 @@
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <AudioListing.h>
+#endif
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "components/icons/listIcons.h"
+#include <FreeInkUIIcon.h>
+#endif
 #include "FileBrowserActivity.h"
 
 #include <Arduino.h>
@@ -170,6 +177,10 @@ void FileBrowserActivity::loadFiles() {
             FsHelpers::checkFileExtension(filename, ".m4b") || FsHelpers::checkFileExtension(filename, ".mp4")) {
           files.emplace_back(filename);
         }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+      } else if (library::listAudio() && library::audioFile(filename)) {
+        files.emplace_back(filename);
+#endif
       } else if (FsHelpers::hasReflowableBookExtension(filename) || FsHelpers::hasXtcExtension(filename) ||
                  FsHelpers::hasImageExtension(filename) || FsHelpers::checkFileExtension(filename, ".lcpl")) {
         files.emplace_back(filename);
@@ -203,6 +214,9 @@ void FileBrowserActivity::provideRow(void* ctx, const uint16_t index, fui::ListI
     }
   }
   item.icon = listIconFor(UITheme::getFileIcon(entry));
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (library::audioFile(entry)) item.icon = freeink::ui::bitmapFromIcon(icon_book_headphones_32);
+#endif
   item.actionValue = static_cast<int16_t>(index);
 }
 

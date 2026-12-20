@@ -6,10 +6,15 @@
 #include <HalTiltSensor.h>
 #include <I18n.h>
 
+#include <algorithm>
+
 #include "CrossPointSettings.h"
 #include "KOReaderCredentialStore.h"
 #include "MappedInputManager.h"
 #include "ReaderUtils.h"
+#if CROSSPOINT_TTS
+#include "audio/ReadAloudService.h"
+#endif
 #include "components/UITheme.h"
 #include "util/PluginEvents.h"
 #include "util/SlideSwitch.h"
@@ -20,7 +25,12 @@ EpubReaderMenuActivity::EpubReaderMenuActivity(GfxRenderer& renderer, MappedInpu
                                                const std::string& title, const int currentPage, const int totalPages,
                                                const int bookProgressPercent, const uint8_t currentOrientation,
                                                const bool hasFootnotes, const bool hasBookmarks,
-                                               const bool hasClippings, MenuAction& selectedAction)
+                                               const bool hasClippings, MenuAction& selectedAction
+#if CROSSPOINT_TTS
+                                               ,
+                                               const ReadAloudState readAloud
+#endif
+                                               )
     : UiListActivity("EpubReaderMenu", renderer, mappedInput),
       selectedAction(selectedAction),
       title(title),
@@ -32,7 +42,12 @@ EpubReaderMenuActivity::EpubReaderMenuActivity(GfxRenderer& renderer, MappedInpu
     orientationLabels.pop_back();
     if (pendingOrientation >= orientationLabels.size()) pendingOrientation = SETTINGS.orientation;
   }
+#if CROSSPOINT_TTS
+  readAloudKey = readAloudRowsKey();
+  buildMenuItems(menuItems, hasFootnotes, hasBookmarks, hasClippings, readAloud);
+#else
   buildMenuItems(menuItems, hasFootnotes, hasBookmarks, hasClippings);
+#endif
   buildMenuRowItems();
 }
 
@@ -113,6 +128,38 @@ void EpubReaderMenuActivity::buildMenuItems(std::vector<MenuItem>& items, const 
   items.push_back({MenuAction::STATUS_BAR_TOGGLE, StrId::STR_SB_ENABLED});
   items.push_back({MenuAction::STATUS_BAR_SETTINGS, StrId::STR_CUSTOMISE_STATUS_BAR});
 }
+
+#if CROSSPOINT_TTS
+void EpubReaderMenuActivity::buildMenuItems(std::vector<MenuItem>& items, const bool hasFootnotes,
+                                            const bool hasBookmarks, const bool hasClippings,
+                                            const ReadAloudState readAloud) {
+  buildMenuItems(items, hasFootnotes, hasBookmarks, hasClippings);
+  // After the lookup row, before the screen rows: the reading rows sit with the page actions.
+  auto at = std::find_if(items.begin(), items.end(),
+                         [](const MenuItem& item) { return item.action == MenuAction::ROTATE_SCREEN; });
+  // Each feature's panel: both on every book, as finding out whether a book has narration reads the card.
+  const MenuItem rows[] = {{MenuAction::READ_ALOUD_PANEL, StrId::STR_TTS_READ_ALOUD},
+                           {MenuAction::READ_ALONG_PANEL, StrId::STR_AUDIOBOOK_NAME_NARRATION},
+                           {MenuAction::READ_ALOUD_GO_TO_POSITION, StrId::STR_TTS_GO_TO_POSITION}};
+  for (const MenuItem& row : rows) {
+    if (row.action == MenuAction::READ_ALOUD_GO_TO_POSITION && !(readAloud.active && !readAloud.following)) continue;
+    at = items.insert(at, row) + 1;
+  }
+}
+
+uint8_t EpubReaderMenuActivity::readAloudRowsKey() {
+  if (!READ_ALOUD.isActive()) return 0;
+  return ROWS_OPEN | (READ_ALOUD.narrating() ? ROWS_NARRATION : 0) | (READ_ALOUD.isPaused() ? ROWS_PAUSED : 0) |
+         (READ_ALOUD.isStarting() ? ROWS_STARTING : 0);
+}
+
+const char* EpubReaderMenuActivity::readAloudRowValue(const MenuAction row, const uint8_t key) {
+  if (row != MenuAction::READ_ALOUD_PANEL && row != MenuAction::READ_ALONG_PANEL) return "";
+  if ((key & ROWS_OPEN) == 0 || ((key & ROWS_NARRATION) != 0) != (row == MenuAction::READ_ALONG_PANEL)) return "";
+  if ((key & ROWS_STARTING) != 0) return tr(STR_TTS_STARTING);
+  return (key & ROWS_PAUSED) != 0 ? tr(STR_AUDIOBOOK_PAUSED) : tr(STR_AUDIOBOOK_PLAYING);
+}
+#endif
 
 void EpubReaderMenuActivity::toggleBluetooth() {
   SETTINGS.ble.enabled = SETTINGS.ble.enabled ? 0 : 1;
@@ -205,6 +252,14 @@ void EpubReaderMenuActivity::activateIndex(const int index) {
 }
 
 bool EpubReaderMenuActivity::handleCustomInput() {
+#if CROSSPOINT_TTS
+  // The control center or the power button may start, pause, resume or end reading under the menu.
+  const uint8_t key = readAloudRowsKey();
+  if (key != readAloudKey.load()) {
+    readAloudKey = key;
+    requestUpdate();
+  }
+#endif
   return optionPopup.handleInput(mappedInput, [this] { requestUpdate(); });
 }
 
@@ -259,6 +314,10 @@ void EpubReaderMenuActivity::buildScreen(UiScreen& screen) {
       GUI.setCheckboxRow(menuRowItems[i], SETTINGS.ble.enabled);
     } else if (action == MenuAction::FRONTLIGHT) {
       GUI.setCheckboxRow(menuRowItems[i], Frontlight.isOn());
+#if CROSSPOINT_TTS
+    } else if (action == MenuAction::READ_ALOUD_PANEL || action == MenuAction::READ_ALONG_PANEL) {
+      menuRowItems[i].value = readAloudRowValue(action, readAloudKey.load());
+#endif
     }
   }
 

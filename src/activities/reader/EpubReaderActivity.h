@@ -20,6 +20,13 @@
 #include "ReaderToolbarUi.h"
 #include "components/OptionPopup.h"
 #include "components/ReaderStatusBar.h"
+#if CROSSPOINT_TTS
+#include <PaintGate.h>
+#include <ShadeOwed.h>
+#include <SyncWatch.h>
+
+#include "FeatureReader.h"
+#endif
 
 class EpubReaderActivity final : public ReaderActivity {
 #ifdef BOARD_HAS_PSRAM
@@ -263,6 +270,104 @@ class EpubReaderActivity final : public ReaderActivity {
                       int orientedMarginBottom, int orientedMarginLeft);
   bool drawClippingHighlights(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft) const;
   void renderStatusBar() const;
+#if CROSSPOINT_TTS
+  // --- Read aloud: the session state and the sentence logic are in FeatureReader and its parts. ---
+  readaloud::FeatureReader readAloud;
+  // A failed start or an unexpected stop, over the page until dismissed.
+  OptionPopup readAloudPopup;
+  // The message is about a pause: it closes when reading goes on, since the reader does not feed the speech
+  // while it is up.
+  bool readAloudPopupEndsOnPlay = false;
+  // The settings changed the voice or speed: start again from the sentence being read.
+  bool pendingReadAloudRestart = false;
+  uint16_t readAloudRestartSpine = 0;
+  uint32_t readAloudRestartOffset = 0;
+  // Read aloud was enabled or its voice changed: check the voice files once the page is shown.
+  bool pendingReadAloudCheck = false;
+  // A start asked for under another screen that has to wait for the page (the word-list import
+  // draws on it).
+  bool pendingReadAloudStart = false;
+  // The highlight or the view moved under the toolbar: its stored page is out of date.
+  bool overlaySpeechMoved = false;
+  // The step of a start or resume drawn over the page (under the render lock; a paint clears it,
+  // so the next tick draws it again), the step seen last and since when.
+  readaloud::Step readAloudStepShown = readaloud::Step::None;
+  readaloud::Step readAloudStepSeen = readaloud::Step::None;
+  unsigned long readAloudStepSinceMs = 0;
+  // The shown step's text, as an FNV-1a hash and a pixel width, and the output revision it was read
+  // at: its countdown is drawn again when the output moves on, and a narrower text first repaints the page.
+  uint32_t readAloudStepHash = 0;
+  uint32_t readAloudStepRevision = 0;
+  int16_t readAloudStepWidth = 0;
+  // A control-center start: the next tick claims the speaker without the render lock, the one after
+  // starts the session under it.
+  enum class StartPhase : uint8_t { None, Claim, Finish };
+  StartPhase readAloudStartPhase = StartPhase::None;
+  // A start shows its steps at once; a resume only once one takes this long.
+  uint32_t readAloudStepDelayMs = 0;
+  // The output reason a message last reported for the paused session; a newer reason is reported too.
+  audiocore::OutputCause readAloudOutputFailureShown = audiocore::OutputCause::None;
+  // The read-aloud rows' state the toolbar's More panel draws (loop writes, render task reads): the panel is
+  // drawn again when reading changes under it.
+  std::atomic<uint8_t> moreReadAloudKey{0};
+  // The next paint only moves the sentence highlight (loop task sets, render task takes).
+  std::atomic<bool> highlightOnlyPending{false};
+  // True while the render task paints for the highlight only: fast refresh, no refresh count used.
+  bool highlightOnlyPaint = false;
+  // The highlight moved while too little speech was ready and waits for a paint (loop task sets,
+  // the next page paint clears).
+  std::atomic<bool> highlightPaintDeferred{false};
+  // A low-memory hold of the read-aloud view was logged.
+  bool readAloudHeldLogged = false;
+  // Whether the read-aloud view may move on this pass; the speech never waits for it.
+  audiocore::PaintGate readAloudPaintGate;
+  // Whether the highlight keeps up with the speech, for the log; a stall kicks a repaint.
+  audiocore::SyncWatch readAloudWatch;
+  // The page the last full paint showed. A highlight-only paint is allowed only on the same page.
+  struct FullPaint {
+    int spine = -1;
+    int page = -1;
+    uint32_t layout = 0;
+    uint8_t paragraphIndent = 0;  // not in the layout signature, but a section cache checks it
+    bool inverted = false;
+    bool hasImages = false;
+  } lastFullPaint;
+  readaloud::FeatureReader::Context readAloudView(bool covered, bool displayHeld = false) const;
+  EpubReaderMenuActivity::ReadAloudState readAloudMenuState() const;
+  void readAloudTick(bool stacked);
+  // Feeds the highlight watch one pass; Stalled asks for a repaint.
+  audiocore::SyncVerdict watchReadAloud(audiocore::SyncHold hold, bool covered);
+  // What the page shows, for whether a highlight can be owed on it.
+  audiocore::ShadeView readAloudShadeView(bool covered) const;
+  // The watch's figures for the session that ended, once.
+  void logReadAloudWatch();
+  // Shows the note that the voice could not keep up, once for each voice and speed until a restart. Only while
+  // nothing is read: at a pause, or when the session ends with the page shown.
+  void showVoiceNote();
+  void showReadAloudStatus(bool covered);
+  // True when it moved the view or asked for a highlight paint.
+  bool applyReadAloudAction(const readaloud::FeatureReader::Action& action, bool covered, bool stacked,
+                            bool displayHeld);
+  // True when a paint was asked for; false when the highlight waits.
+  bool requestHighlightPaint(bool waitForSpeech);
+  // The page's highlight moves only with the next page paint (a picture on the 4 Plus).
+  bool highlightWaitsForPagePaint() const;
+  bool prepareReadAloudStart(bool stacked, readaloud::Feature feature);
+  void finishReadAloudStart(bool stacked);
+  void startReadAloud(readaloud::Feature feature);
+  void pauseOrResumeReadAloud();
+  void restartReadAloud();
+  void checkReadAloud();
+  void stopReadAloud();
+  void oweReadAloudClean();
+  void goToReadingPosition();
+  void openReadAloudPanel(readaloud::Feature feature);
+  void showReadAloudMessage(const std::string& text, bool repaint);
+  void showReadAloudError(readaloud::Error error, bool repaint);
+  void refreshMoreReadAloudRows();
+  bool canPaintHighlightOnly() const;
+  void drawReadAloudHighlight(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft) const;
+#endif
   void applyOrientation(uint8_t orientation, bool manual = true);
   void applyInitialOrientation() override;
   // The orientation the current layout was built for. The control center's
@@ -312,6 +417,11 @@ class EpubReaderActivity final : public ReaderActivity {
       : ReaderActivity("EpubReader", renderer, mappedInput, std::move(bookPath), allowFastInitialRefresh) {}
   ~EpubReaderActivity() override;
 
+#if CROSSPOINT_TTS
+  void onEnter() override;
+  void onExit() override;
+  void coveredLoop() override;
+#endif
   void loop() override;
   void render(RenderLock&& lock) override;
 

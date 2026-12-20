@@ -2,6 +2,7 @@
 #include <Epub.h>
 #include <I18n.h>
 
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,12 @@ class EpubReaderMenuActivity final : public UiListActivity {
     DICTIONARY,
     STATUS_BAR_TOGGLE,
     STATUS_BAR_SETTINGS
+#if CROSSPOINT_TTS
+    ,
+    READ_ALOUD_PANEL,
+    READ_ALONG_PANEL,
+    READ_ALOUD_GO_TO_POSITION
+#endif
   };
 
   struct MenuItem {
@@ -41,13 +48,40 @@ class EpubReaderMenuActivity final : public UiListActivity {
     StrId labelId;
   };
 
+#if CROSSPOINT_TTS
+  // What the read-aloud rows depend on.
+  struct ReadAloudState {
+    bool active = false;
+    bool following = true;
+    bool paused = false;
+  };
+#endif
+
   static void toggleBluetooth();
   static void buildMenuItems(std::vector<MenuItem>& items, bool hasFootnotes, bool hasBookmarks, bool hasClippings);
+#if CROSSPOINT_TTS
+  // As above, plus the read-aloud rows: "Go to reading position" only while reading and not following.
+  static void buildMenuItems(std::vector<MenuItem>& items, bool hasFootnotes, bool hasBookmarks, bool hasClippings,
+                             ReadAloudState readAloud);
+  // What the read-aloud rows' values depend on, as ROWS_ bits. Main loop (the service's step).
+  static constexpr uint8_t ROWS_OPEN = 1;  // a session is open
+  static constexpr uint8_t ROWS_NARRATION = 2;
+  static constexpr uint8_t ROWS_PAUSED = 4;
+  static constexpr uint8_t ROWS_STARTING = 8;
+  static uint8_t readAloudRowsKey();
+  // The value of the panel row `row` for `key`: the state of a session of that row's feature, or "".
+  static const char* readAloudRowValue(MenuAction row, uint8_t key);
+#endif
 
   explicit EpubReaderMenuActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const std::string& title,
                                   const int currentPage, const int totalPages, const int bookProgressPercent,
                                   const uint8_t currentOrientation, const bool hasFootnotes, bool hasBookmarks,
-                                  bool hasClippings, MenuAction& selectedAction);
+                                  bool hasClippings, MenuAction& selectedAction
+#if CROSSPOINT_TTS
+                                  ,
+                                  ReadAloudState readAloud
+#endif
+  );
 
   void onEnter() override;
   void onExit() override;
@@ -60,7 +94,11 @@ class EpubReaderMenuActivity final : public UiListActivity {
   // fixed-capacity array avoids any heap allocation for the row list. Labels
   // are set once in the constructor (buildMenuRowItems()); buildScreen()
   // only refreshes rows whose values reflect live state.
+#if CROSSPOINT_TTS
+  static constexpr size_t MAX_MENU_ITEMS = 22 + 3;  // + the three read-aloud rows
+#else
   static constexpr size_t MAX_MENU_ITEMS = 22;
+#endif
   freeink::ui::ListItem menuRowItems[MAX_MENU_ITEMS]{};
   void buildMenuRowItems();
 
@@ -91,4 +129,9 @@ class EpubReaderMenuActivity final : public UiListActivity {
   int currentPage = 0;
   int totalPages = 0;
   int bookProgressPercent = 0;
+#if CROSSPOINT_TTS
+  // Reading goes on under the menu: the loop updates this from readAloudRowsKey(), the render task draws the
+  // read-aloud rows' values from it.
+  std::atomic<uint8_t> readAloudKey{0};
+#endif
 };

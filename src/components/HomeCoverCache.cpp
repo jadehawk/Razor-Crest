@@ -7,6 +7,9 @@
 #include <algorithm>
 
 #include "UITheme.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "HomeAudioCover.h"
+#endif
 
 namespace fui = freeink::ui;
 
@@ -42,7 +45,7 @@ void HomeCoverCache::prepare() {
   }
 }
 
-bool HomeCoverCache::paint(fui::Rect rect, size_t index, const std::string& path) {
+bool HomeCoverCache::paint(fui::Rect rect, size_t index, const std::string& path, const RecentBook* audio) {
   if (index >= cachedCovers.size()) return false;
   auto& cached = cachedCovers[index];
   uint8_t* const cacheData = coverCache.get();
@@ -53,7 +56,14 @@ bool HomeCoverCache::paint(fui::Rect rect, size_t index, const std::string& path
   }
   cached.valid = false;
   bool drawn = false;
-  if (!path.empty() && Storage.openFileForRead("HOME", path, coverFile)) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (audio) {
+    drawn = homeAudio::drawCover(renderer, *audio, rect.x, rect.y, rect.width);
+  }
+#else
+  (void)audio;
+#endif
+  if (!audio && !path.empty() && Storage.openFileForRead("HOME", path, coverFile)) {
     if (coverBitmap.parseHeaders() == BmpReaderError::Ok && coverBitmap.getWidth() > 0 && coverBitmap.getHeight() > 0) {
       // The art nudges a few px right of center; the spine below hugs its
       // left edge either way.
@@ -77,6 +87,9 @@ bool HomeCoverCache::paint(fui::Rect rect, size_t index, const std::string& path
     GUI.drawCoverPlaceholder(renderer, Rect{rect.x, rect.y, rect.width, rect.height});
     renderer.drawRect(rect.x, rect.y, rect.width, rect.height);
   }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (audio) homeAudio::drawBadge(renderer, rect.x, rect.y, rect.width);
+#endif
   if (coverCache) {
     const size_t needed = renderer.getRegionByteSize(rect.x, rect.y, rect.width, rect.height);
     if (needed > cached.bytes && needed <= coverCacheCapacity - coverCacheUsed) {

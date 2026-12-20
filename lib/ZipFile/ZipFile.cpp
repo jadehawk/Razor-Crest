@@ -323,6 +323,24 @@ bool ZipFile::getInflatedFileSize(const char* filename, size_t* size) {
   return true;
 }
 
+bool ZipFile::entryDataRange(const char* filename, EntryRange* range) {
+  const ScopedOpenClose zip{*this};
+  if (!zip) return false;
+
+  FileStatSlim fileStat = {};
+  if (!loadFileStatSlim(filename, &fileStat)) return false;
+  const long dataOffset = getDataOffset(fileStat);
+  if (dataOffset < 0) return false;
+
+  const uint64_t end = static_cast<uint64_t>(dataOffset) + fileStat.compressedSize;
+  if (end > UINT32_MAX || end > file.size()) {
+    LOG_ERR("ZIP", "Entry %s runs past the end of the archive", filename);
+    return false;
+  }
+  *range = {static_cast<uint32_t>(dataOffset), fileStat.compressedSize, fileStat.uncompressedSize, fileStat.method};
+  return true;
+}
+
 int ZipFile::fillUncompressedSizes(std::deque<SizeTarget>& targets, std::deque<uint32_t>& sizes) {
   if (targets.empty()) {
     return 0;

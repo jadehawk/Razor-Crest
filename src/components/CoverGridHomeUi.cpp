@@ -15,6 +15,7 @@
 #include "icons/folder.h"
 #include "icons/library.h"
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <AudioListing.h>
 #include "icons/listIcons.h"
 #endif
 #include "icons/settings2.h"
@@ -323,6 +324,12 @@ void CoverGridHomeUi::drawTabs(UiScreen& screen, fui::Rect rect) {
     int icon = self.slotTab == SlotTab::NONE && index >= 2 ? index + 1 : index;
     if (!self.hasAudiobookShortcut && icon >= 4) ++icon;
     const uint8_t* bitmap = icon == 2 && self.slotTab == SlotTab::OPDS ? BookIcon : ICONS[icon];
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (icon == 4) {
+      self.renderer.drawMask(bitmap, 32, 32, true, iconRect.x, iconRect.y, iconRect.width, iconRect.height);
+      return true;
+    }
+#endif
     self.renderer.drawIcon(bitmap, iconRect.x, iconRect.y, iconRect.width);
     return true;
   };
@@ -334,6 +341,16 @@ void CoverGridHomeUi::drawTabs(UiScreen& screen, fui::Rect rect) {
 }
 
 bool CoverGridHomeUi::paintFramedCover(fui::DrawTarget& target, fui::Rect rect, size_t index) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (index < coverPaths.size() && index < books->size() && library::audioFile((*books)[index].path)) {
+    // Preserve grid spacing and touch targets while centering square art.
+    const auto side = std::min(rect.width, rect.height);
+    rect.x += (rect.width - side) / 2;
+    rect.y += (rect.height - side) / 2;
+    rect.width = rect.height = side;
+    return coverCache.paint(rect, index, coverPaths[index], &(*books)[index]);
+  }
+#endif
   constexpr int16_t SHADOW_OFFSET = 2;
   const auto ink = fui::Paint::solid(fui::Color::Black);
   target.fill(fui::Rect{rect.right(), static_cast<int16_t>(rect.y + SHADOW_OFFSET), SHADOW_OFFSET, rect.height}, ink);

@@ -89,6 +89,9 @@ bool showOnDevice(const SettingInfo& setting) {
 // End = not a row here: other categories (KOReader Sync, Status Bar, ...)
 // only group the web UI; their rows live on their own sub-screens.
 SettingsSection sectionFor(const SettingInfo& setting) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (setting.valuePtr == &CrossPointSettings::listAudiobooks) return SettingsSection::Library;
+#endif
   if (setting.valuePtr == &CrossPointSettings::libraryUseMetadata ||
       setting.valuePtr == &CrossPointSettings::libraryRecentOpenedOnly ||
       setting.valuePtr == &CrossPointSettings::removeReadBooksFromRecents ||
@@ -506,6 +509,10 @@ void SettingsActivity::applyUiSettingChange(uint8_t CrossPointSettings::* valueP
   // and re-derive the app's tokens so the very next repaint is in the new look.
   if (valuePtr == &CrossPointSettings::settingsNavigation) {
     finish();  // Root activity will open the chosen list or tabs view.
+    return;
+  }
+  if (valuePtr == &CrossPointSettings::themeFontWeight) {
+    resetUi();
     return;
   }
   if (valuePtr != &CrossPointSettings::uiTheme) return;

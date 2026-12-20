@@ -250,6 +250,9 @@ inline std::vector<ShortPowerButtonOption> shortPowerButtonOptions() {
     options.push_back({StrId::STR_KOSYNC, CrossPointSettings::PWR_SYNC});
     options.push_back({StrId::STR_READER_MENU, CrossPointSettings::PWR_READER_MENU});
   }
+#if CROSSPOINT_AUDIOBOOK
+  options.push_back({StrId::STR_AUDIOBOOK_PLAY_PAUSE, CrossPointSettings::PWR_AUDIOBOOK});
+#endif
   return options;
 }
 

@@ -1,0 +1,79 @@
+ERR|TTS|A task did not stop; keeping its buffers
+ERR|TTS|Arena size unavailable
+ERR|TTS|Audio bus did not open
+ERR|TTS|Audio channel not held: output cause %u
+ERR|TTS|Could not load chapter %u page %d
+ERR|TTS|Could not start the narration tasks
+ERR|TTS|Could not start the tasks
+ERR|TTS|Highlight stalled: unit %s owed for %lu ms of reader passes (sound held: %s); last painted %s; reader generation %lu
+ERR|TTS|Model block is not 16-byte aligned: %p
+ERR|TTS|Narration: %s could not be read (error %u)
+ERR|TTS|Narration: %s is missing or compressed in the book
+ERR|TTS|Narration: a track could not be read (spine %u)
+ERR|TTS|Narration: cannot open %s
+ERR|TTS|Narration: decoder start failed (%s), track %u; internal free %u largest %u; PSRAM free %u largest %u
+ERR|TTS|Narration: no memory for %u clips of chapter %d
+ERR|TTS|Narration: no memory for the MP3 seek index; seeks are approximate
+ERR|TTS|Narration: the package document could not be read
+ERR|TTS|Narration: the text of chapter %d could not be read
+ERR|TTS|Not enough PSRAM for the narration
+ERR|TTS|Not enough memory for the narration: %s %u KB, needs %u KB
+ERR|TTS|Not enough memory for this voice
+ERR|TTS|OOM: arena %u B
+ERR|TTS|OOM: narration buffers
+ERR|TTS|OOM: narration speed pipeline at %u Hz
+ERR|TTS|OOM: session buffers
+ERR|TTS|OOM: speed pipeline
+ERR|TTS|Output lease dropped while streaming
+ERR|TTS|Paused: output cause %u
+ERR|TTS|Read aloud did not start: error %u
+ERR|TTS|Read aloud is not ready: error %u
+ERR|TTS|Runtime block rejected
+ERR|TTS|Second core worker did not start; using one core
+ERR|TTS|Selftest: synthesis failed on pass %d
+ERR|TTS|Skip: could not load chapter %u page %d
+ERR|TTS|Skipping chapter %u page %d
+ERR|TTS|Start refused: output cause %u
+ERR|TTS|The narration cannot play: status %u
+ERR|TTS|Voice does not support text mode %s
+ERR|TTS|Voice file is not a valid model
+ERR|TTS|Voice file read failed at %u of %u
+ERR|TTS|u%u engine error %d
+INF|PANEL|Card: %s
+INF|TTS|Alloc: model %p %u B, arena %p %u B, runtime %u B, workspace %u B
+INF|TTS|Chapter %d is not built: showing it so it builds
+INF|TTS|DMA RAM with the audio channel held: free %u largest %u
+INF|TTS|End of the book
+INF|TTS|End of the narration (error %u)
+INF|TTS|Language: book tag '%s' (%s), page text %s, speaking %s
+INF|TTS|Memory after: PSRAM free %u largest %u; internal free %u largest %u
+INF|TTS|Memory before: PSRAM free %u largest %u need %u; internal free %u largest %u
+INF|TTS|Narration decoder: %s, track %u; internal free %u largest %u low %u
+INF|TTS|Narration from chapter %d clip %u (offset %u)
+INF|TTS|Narration memory before: PSRAM free %u largest %u need %u; internal free %u largest %u; DMA free %u largest %u
+INF|TTS|Narration speed pipeline: %u Hz %u ch; internal free %u largest %u low %u
+INF|TTS|Narration start: %u tracks, speed %.2f, battery %u%%; PSRAM free %u; internal free %u largest %u
+INF|TTS|Narration stop: %lu s, %u clips, %u seeks, underruns %u, stack free min dec %u rd %u out %u B, battery %u%% (start %u%%)
+INF|TTS|Narration: chapter %d: %u clips, %u in the text, %lu ms; internal free %u, low %u%s
+INF|TTS|Narration: one step read for %lu ms (a seek in a long MP3 file)
+INF|TTS|Narration: status %u, %u of %u chapters, tracks mp3 %u mp4 %u other %u, %u ms
+INF|TTS|No narration from chapter %u offset %u on
+INF|TTS|Output up after %lu ms
+INF|TTS|Paused for output cause %u
+INF|TTS|Read-aloud build: kernels %s, parallel runner %s
+INF|TTS|Reading starts at chapter %u offset %u, view chapter %d page %d%s
+INF|TTS|Ready: load %lu ms (slowest %u KB chunk %lu ms), model %u B, arena %u B, runtime %u B, cores %u (par %s), fast scratch %s, out stage %s, lexicon mmap %u B, kernels %s
+INF|TTS|Selftest: 1 core hash %08x %u samples %u ms; 2 cores hash %08x %u samples %u ms (rtf %.2f); %s%s
+INF|TTS|Selftest: start read-aloud first
+INF|TTS|Skip %s: chapter %u offset %u -> %u
+INF|TTS|Skip: chapter %u is not built
+INF|TTS|Sound ready after %lu ms: waits for the first highlight
+INF|TTS|Sound released after %lu ms waiting for the first highlight
+INF|TTS|Start: voice %u (%s) method %u speed %.2f (%.3f) cores %u, length scale %.3f, pipeline speed %.3f, battery %u%%
+INF|TTS|Stop: %lu s, %u utterances, engine %u ms, synth %u ms, underruns %u, stack free min synth %u out %u B, battery %u%% (start %u%%)
+INF|TTS|The session ended outside the reader (error %u)
+INF|TTS|The view is on the spoken sentence again: following
+INF|TTS|The view moved to chapter %d page %d: not following
+INF|TTS|Waiting: chapter %d is not built
+INF|TTS|Waiting: chapter %u is not built and is not on screen
+INF|TTS|u%u %s cp=%u ids=%d eng=%ums out=%ums syn=%ums rtf=%.2f req=%.2f first=%ums low=%dms und=%u wait=%ums

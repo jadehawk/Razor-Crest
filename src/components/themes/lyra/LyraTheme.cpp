@@ -25,6 +25,9 @@
 #include "components/icons/library.h"
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
 #include "components/icons/listIcons.h"
+#include "components/HomeAudioCover.h"
+#include <AudioListing.h>
+#include "AudioCard.h"
 #endif
 #include "components/icons/recent.h"
 #include "components/icons/settings2.h"
@@ -232,11 +235,27 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
   // Draw cover image as background if available (inside the box)
   // Only load from SD on first render, then use stored buffer
   if (hasContinueReading) {
-    RecentBook book = recentBooks[0];
+    const auto& book = recentBooks[0];
+    int artHeight = LyraMetrics::values.homeCoverHeight;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    const bool listening = library::audioFile(book.path);
+    if (listening) {
+      coverWidth = artHeight = lyraCard::audioSide(artHeight, tileWidth - 2*hPaddingInSelection);
+      if (book.carouselProgress >= 0) progress = book.carouselProgress;
+    }
+#endif
+    const int padY = (LyraMetrics::values.homeCoverHeight - artHeight)/2;
     if (!coverRendered) {
       std::string coverPath = book.coverBmpPath;
       bool hasCover = true;
       int tileX = rect.x + LyraMetrics::values.contentSidePadding;
+      const int left = tileX + hPaddingInSelection;
+      const int top = tileY + hPaddingInSelection + padY;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+      if (listening) {
+        hasCover = homeAudio::drawCover(renderer, book, left, top, coverWidth);
+      } else
+#endif
       if (coverPath.empty()) {
         hasCover = false;
       } else {
@@ -261,13 +280,20 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
       }
 
       // Draw either way
-      renderer.drawRect(tileX + hPaddingInSelection, tileY + hPaddingInSelection, coverWidth,
-                        LyraMetrics::values.homeCoverHeight, true);
-
-      if (!hasCover) {
-        drawCoverPlaceholder(renderer, Rect{tileX + hPaddingInSelection, tileY + hPaddingInSelection, coverWidth,
-                                            LyraMetrics::values.homeCoverHeight});
+      renderer.drawRect(left, top, coverWidth, artHeight, true);
+      if (!hasCover) drawCoverPlaceholder(renderer, Rect{left,top,coverWidth,artHeight});
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+      if (coverWidth >= 44 && artHeight >= 44 && AudiobookSession::instance().featureEnabled()) {
+        if (listening) {
+          homeAudio::drawBadge(renderer, left, top, coverWidth);
+        } else {
+          const int x = left + coverWidth - 40, y = top + artHeight - 40;
+          renderer.fillRoundedRect(x, y, 36, 36, 18, Color::White);
+          renderer.drawRoundedRect(x, y, 36, 36, 2, 18, true);
+          renderer.drawIcon(icon_book_open_24_bits, x + 6, y + 6, 24);
+        }
       }
+#endif
 
       coverBufferStored = storeCoverBuffer();
       coverRendered = coverBufferStored;  // Only consider it rendered if we successfully stored the buffer
@@ -279,6 +305,13 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
     int textWidth = tileWidth - 2 * hPaddingInSelection - LyraMetrics::values.verticalSpacing - coverWidth;
 
     if (bookSelected) {
+      // The square cover leaves two bands inside the portrait slot.
+      if (padY > 0) {
+        const int top = tileY + hPaddingInSelection;
+        renderer.fillRectDither(tileX+hPaddingInSelection,top,coverWidth,padY,Color::LightGray);
+        renderer.fillRectDither(tileX+hPaddingInSelection,top+padY+artHeight,coverWidth,
+                                LyraMetrics::values.homeCoverHeight-artHeight-padY,Color::LightGray);
+      }
       // Draw selection box
       renderer.fillRoundedRect(tileX, tileY, tileWidth, hPaddingInSelection, cornerRadius, true, true, false, false,
                                Color::LightGray);
@@ -291,7 +324,12 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
                                hPaddingInSelection, cornerRadius, false, false, true, true, Color::LightGray);
     }
 
-    auto titleLines = renderer.wrappedText(UI_12_FONT_ID, book.title.c_str(), textWidth, 3, EpdFontFamily::BOLD);
+    const char* title = book.title.c_str();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    const auto cleaned = listening ? lyraCard::cleanTitle(book.title,book.author) : std::string{};
+    if (!cleaned.empty()) title = cleaned.c_str();
+#endif
+    auto titleLines = renderer.wrappedText(UI_12_FONT_ID, title, textWidth, 3, EpdFontFamily::BOLD);
 
     auto author = renderer.truncatedText(UI_10_FONT_ID, book.author.c_str(), textWidth);
     const int titleLineHeight = renderer.getLineHeight(UI_12_FONT_ID);
@@ -305,7 +343,17 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
     constexpr int barHeight = 6;
     const bool showProgress = progress >= 0 && textWidth > renderer.getTextWidth(UI_10_FONT_ID, "100%") + labelGap;
     const int progressHeight = showProgress ? progressGap + smallLineHeight : 0;
-    const int totalBlockHeight = titleBlockHeight + authorHeight + progressHeight;
+    int totalBlockHeight = titleBlockHeight + authorHeight + progressHeight;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    std::string chapter;
+    if (listening && book.audioChapter && book.audioChapters &&
+        lyraCard::chapterFits(tileHeight,totalBlockHeight,smallLineHeight)) {
+      chapter = std::string(tr(STR_CHAPTER)) + " " + std::to_string(book.audioChapter) +
+                " / " + std::to_string(book.audioChapters);
+      if (renderer.getTextWidth(UI_10_FONT_ID,chapter.c_str()) <= textWidth) totalBlockHeight += smallLineHeight;
+      else chapter.clear();
+    }
+#endif
     int titleY = tileY + tileHeight / 2 - totalBlockHeight / 2;
     const int textX = tileX + hPaddingInSelection + coverWidth + LyraMetrics::values.verticalSpacing;
     for (const auto& line : titleLines) {
@@ -317,6 +365,12 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
       renderer.drawText(UI_10_FONT_ID, textX, titleY, author.c_str(), true);
       titleY += smallLineHeight;
     }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (!chapter.empty()) {
+      renderer.drawText(UI_10_FONT_ID,textX,titleY,chapter.c_str(),true);
+      titleY += smallLineHeight;
+    }
+#endif
     if (showProgress) {
       const int progressY = titleY + progressGap;
       char label[12];
@@ -379,6 +433,10 @@ void LyraTheme::drawButtonMenu(GfxRenderer& renderer, Rect rect, int buttonCount
       }
     }
 
-    renderer.drawText(UI_12_FONT_ID, textX, textY, label, true);
+    const int available = tileRect.x + tileRect.width - 16 - textX;
+    if (available > 0) {
+      const auto fitted = renderer.truncatedText(UI_12_FONT_ID, label, available);
+      renderer.drawText(UI_12_FONT_ID, textX, textY, fitted.c_str(), true);
+    }
   }
 }

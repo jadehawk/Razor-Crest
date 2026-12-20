@@ -24,4 +24,6 @@ class HalMemory {
   static HeapStats getDefaultHeap();
   static HeapStats getInternalHeap();
   static HeapStats getPsramHeap();
+  // Internal RAM a DMA engine can reach: I2S buffers come from here.
+  static HeapStats getDmaHeap();
 };

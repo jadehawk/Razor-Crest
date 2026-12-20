@@ -21,6 +21,14 @@ class ZipFile {
     bool isSet;
   };
 
+  // Where an entry's data lies in the archive, so a stored entry can be read in place.
+  struct EntryRange {
+    uint32_t dataOffset;  // first byte of the data, after the local header
+    uint32_t compressedSize;
+    uint32_t uncompressedSize;
+    uint16_t method;  // 0 stored, 8 deflated
+  };
+
   // Target for batch uncompressed size lookup (sorted by hash, then len)
   struct SizeTarget {
     uint64_t hash;   // FNV-1a 64-bit hash of normalized path
@@ -72,6 +80,9 @@ class ZipFile {
     lastLookupValid = false;
   }
   bool getInflatedFileSize(const char* filename, size_t* size);
+  // False when the entry is missing, its local header is not valid, or its data runs past the end
+  // of the file.
+  bool entryDataRange(const char* filename, EntryRange* range);
   // Batch lookup: scan ZIP central dir once and fill sizes for matching targets.
   // targets must be sorted by (hash, len). sizes[target.index] receives uncompressedSize.
   // Returns number of targets matched.

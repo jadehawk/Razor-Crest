@@ -20,7 +20,11 @@
 #include "components/icons/readerToolbarIcons.h"
 #include "util/SlideSwitch.h"
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-#include "activities/settings/AudiobookActivity.h"
+#include "activities/settings/AudiobookSession.h"
+#include <NowPlaying.h>
+#include <Logging.h>
+#include "components/icons/readAloudIcons.h"
+#include "audio/ReadAloudService.h"
 #include "components/icons/AudiobookTransportIcons.h"
 #include <Memory.h>
 #endif
@@ -28,6 +32,17 @@
 namespace fui = freeink::ui;
 
 namespace {
+#if CROSSPOINT_TTS
+enum class AudioControl { PlayPause = 1, ReadAloudPlayPause = 4 };
+
+audiocore::NowPlayingFacts nowPlayingFacts() {
+  audiocore::NowPlayingFacts facts;
+  facts.readAloudSession = READ_ALOUD.isActive();
+  facts.audiobookOpen = AudiobookSession::instance().isPlaying();
+  facts.readerOpen = READ_ALOUD.readerOpen();
+  return facts;
+}
+#endif
 constexpr fui::ActionId ACTION_BRIGHTNESS = 1;
 constexpr fui::ActionId ACTION_WARMTH = 2;
 constexpr fui::ActionId ACTION_TOGGLE = 3;
@@ -71,7 +86,7 @@ void FrontlightPanelActivity::onEnter() {
 
   // A stored 0% predates the 1% floor (or came from the web settings): show it
   // as the floor rather than a level the slider can no longer produce. onExit
-  // persists that, which is the intent — 0 is not a brightness any more.
+  // persists that, which is the intent â€” 0 is not a brightness any more.
   brightness = std::max(MIN_BRIGHTNESS, Frontlight.brightness());
   warmth = Frontlight.warmth();
   lightOn = Frontlight.isOn();
@@ -79,9 +94,11 @@ void FrontlightPanelActivity::onEnter() {
   if (media) volume=static_cast<uint8_t>(std::clamp(media->controlCenterVolume(),0,100));
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   const auto& audiobook = AudiobookSession::instance();
-  audiobookVolume = mappedInput.hasTouch() && !media && audiobook.featureEnabled() && audiobook.hasBook();
+  readAloudShown = audiocore::nowPlayingCard(nowPlayingFacts()) == audiocore::NowPlayingCard::ReadAloud;
+  audiobookVolume = mappedInput.hasTouch() && !media && (readAloudShown || (audiobook.featureEnabled() && audiobook.hasBook()));
   audiobookControls = audiobookVolume && !activityManager.hasAudiobookActivity();
   if (audiobookVolume) volume = audiobook.currentVolume();
+  LOG_INF("PANEL", "Card: %s", readAloudShown ? "read aloud" : "audiobook");
 #endif
 
   // Seed the touch tile's restore mode from the live setting, so toggling off
@@ -106,7 +123,7 @@ void FrontlightPanelActivity::onEnter() {
 void FrontlightPanelActivity::persistLightSettings() {
   if (!Frontlight.present()) return;
   // brightness/warmth are always restored unconditionally on boot (see
-  // main.cpp), so they never diverge from SETTINGS at onEnter() — comparing
+  // main.cpp), so they never diverge from SETTINGS at onEnter() â€” comparing
   // against SETTINGS here only fires on a genuine user change. lightOn has
   // no such guarantee (see lightOnChanged's declaration), so it's gated on
   // the user actually having touched it this session instead.
@@ -158,19 +175,36 @@ void FrontlightPanelActivity::onVolumeStepEvent(const fui::ActionEvent& event, v
   static_cast<FrontlightPanelActivity*>(user)->adjustVolume(event.value);
 }
 
-void FrontlightPanelActivity::runAudiobookControl(int index) {
+#if CROSSPOINT_TTS
+int FrontlightPanelActivity::shownPlayControl() const {
+  if (readAloudShown) return static_cast<int>(AudioControl::ReadAloudPlayPause);
+  return static_cast<int>(AudioControl::PlayPause);
+}
+#endif
+
+void FrontlightPanelActivity::runAudioControl(int index, bool fromKey) {
+  (void)fromKey;
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  if(!audiobookControls)return;
+  if (!audiobookControls) return;
+  if (readAloudShown) {
+    using Request = readaloud::ReadAloudSession::ReaderRequest;
+    if (index == 0 && READ_ALOUD.isActive()) READ_ALOUD.request(Request::Back);
+    if (index == 2 && READ_ALOUD.isActive()) READ_ALOUD.request(Request::Forward);
+    if (index == 3 && READ_ALOUD.isActive()) READ_ALOUD.stop();
+    if (index == 1 || index == static_cast<int>(AudioControl::ReadAloudPlayPause)) {
+      if (READ_ALOUD.isActive()) READ_ALOUD.toggle();
+      else if (!AudiobookSession::instance().isPlaying()) READ_ALOUD.request(Request::Start);
+    }
+    requestUpdate();
+    return;
+  }
   auto& audiobook=AudiobookSession::instance();
   switch(index){
     case 0: audiobook.previousChapter();break;
     case 1: audiobook.togglePlayback();break;
     case 2: audiobook.nextChapter();break;
     case 3: {
-      // Keep the reader and its position on the activity stack. Back from
-      // the full player returns to this sheet, then to the same reader.
-      auto player=makeUniqueNoThrow<AudiobookActivity>(renderer,mappedInput);
-      if (player) startActivityForResult(std::move(player), nullptr);
+      activityManager.goToAudiobook();
       return;
     }
     default:return;
@@ -306,6 +340,12 @@ bool FrontlightPanelActivity::handleHomeGesture() {
 
 void FrontlightPanelActivity::loop() {
   if (media) media->controlCenterTick();
+#if CROSSPOINT_TTS
+  if (readAloudShown && shownRevision != READ_ALOUD.revision()) {
+    shownRevision = READ_ALOUD.revision();
+    requestUpdate();
+  }
+#endif
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   // Returning from the full player may have changed volume with its side keys.
   if (audiobookVolume && !draggingSlider && volume != AudiobookSession::instance().currentVolume()) {
@@ -319,7 +359,7 @@ void FrontlightPanelActivity::loop() {
     if (touch) {
       if (touch.event.action == ACTION_VOLUME) onVolumeEvent(touch.event, this);
       else if (touch.event.action == ACTION_VOLUME_STEP) onVolumeStepEvent(touch.event, this);
-      else if (touch.event.action == ACTION_AUDIOBOOK && touch.snap.touchReleased) runAudiobookControl(touch.event.value);
+      else if (touch.event.action == ACTION_AUDIOBOOK && touch.snap.touchReleased) runAudioControl(touch.event.value, false);
       if (touch.event.dragPermille >= 0) draggingSlider = true;
       return;
     }
@@ -332,7 +372,7 @@ void FrontlightPanelActivity::loop() {
     // panelBottom > 0 guards the frame the sheet opens in: the release that
     // opened it (a status-bar tap) is still in the input snapshot when the panel
     // runs its first loop(), and panelBottom is only known once render() has
-    // measured the layout — so at 0 that release read as "tapped below the
+    // measured the layout â€” so at 0 that release read as "tapped below the
     // sheet" and closed it again before it was ever drawn.
     if (touch.snap.touchReleased && !draggingSlider && panelBottom > 0 && touch.snap.touchY >= panelBottom) {
       close();
@@ -354,6 +394,13 @@ void FrontlightPanelActivity::loop() {
   }
   if (!Frontlight.present() && !media) return;
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+#if CROSSPOINT_TTS
+    if (audiobookControls) {
+      const int control = shownPlayControl();
+      runAudioControl(control, true);
+      return;
+    }
+#endif
     if (Frontlight.present() && !slideSwitchOwnsLight()) toggleLight();
     return;
   }
@@ -408,7 +455,7 @@ void FrontlightPanelActivity::addSliderRow(UiScreen& screen, const char* label, 
   snprintf(pct, sizeof(pct), "%u%%", static_cast<unsigned>(value));
 
   // rowProps is a member (fui::SliderRowProps embeds a 324-byte StyleSet, well
-  // past the 256-byte budget a local gets — AGENTS.md). Every field that
+  // past the 256-byte budget a local gets â€” AGENTS.md). Every field that
   // varies between the two rows is reassigned here; the rest keep their
   // constructed defaults, which already match the panel's card language.
   rowProps.label = label;
@@ -430,7 +477,7 @@ void FrontlightPanelActivity::addSliderRow(UiScreen& screen, const char* label, 
   }
   screen.sliderRow(rowProps, kSliderRowHeight);
   // The wrapper's own trailing gap is one spaceMd; double it so the rows
-  // breathe — a control band this tall reads cramped at the list cadence.
+  // breathe â€” a control band this tall reads cramped at the list cadence.
   screen.spacer(screen.theme().spaceMd);
 }
 
@@ -481,15 +528,18 @@ void FrontlightPanelActivity::buildPanelScreen(UiScreen& screen) {
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   if (audiobookControls) {
     const auto& audiobook = AudiobookSession::instance();
-    const bool playing = audiobook.isPlaying() || audiobook.hasPendingResume();
+    const bool playing = readAloudShown ? READ_ALOUD.isActive() && !READ_ALOUD.isPaused() : (audiobook.isPlaying() || audiobook.hasPendingResume());
     const fui::Rect row = screen.takeTop(kQuickControlSize, theme.spaceMd);
     const fui::BitmapRef icons[] = {
         {audiobook_icons::PREV_ICON, 24, 24, fui::BitmapFormat::BW1, true},
         {playing ? audiobook_icons::PAUSE_ICON : audiobook_icons::PLAY_ICON, 24, 24, fui::BitmapFormat::BW1, true},
         {audiobook_icons::NEXT_ICON, 24, 24, fui::BitmapFormat::BW1, true},
-        fui::bitmapFromIcon(icon_book_headphones_24)};
-    const bool enabled[] = {audiobook.currentChapter() > 0, audiobook.canPlay() || playing,
-                            audiobook.currentChapter() < audiobook.chapterCount(), true};
+        fui::bitmapFromIcon(readAloudShown ? icon_close_24 : icon_book_headphones_24)};
+    const bool active = READ_ALOUD.isActive();
+    const bool enabled[] = {readAloudShown ? active : audiobook.currentChapter() > 1,
+                            readAloudShown || audiobook.canPlay() || playing,
+                            readAloudShown ? active : audiobook.currentChapter() < audiobook.chapterCount(),
+                            !readAloudShown || active};
     for (int i = 0; i < 4; ++i) {
       const int left = row.width * i / 4, right = row.width * (i + 1) / 4;
       const fui::Rect rect{static_cast<int16_t>(row.x + left + 3), row.y,

@@ -164,6 +164,9 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   }
 
   bleturner::writeJson(ble, doc);
+#if CROSSPOINT_TTS
+  readaloud::writeJson(readAloud, doc);
+#endif
 }
 
 bool CrossPointSettings::fromJson(JsonVariantConst doc) {
@@ -279,6 +282,12 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   sanitize(bar);
 
   autoRotate = clamp(doc["autoRotate"] | static_cast<uint8_t>(0), 2, 0);
+
+  // The previous three-way setting used 1 for Regular and 2 for Bold.
+  if (doc["themeFontBold"].isNull() && !doc["themeFontWeight"].isNull()) {
+    themeFontWeight = (doc["themeFontWeight"] | 0) == 2 ? WEIGHT_BOLD : WEIGHT_REGULAR;
+    needsResave = true;
+  }
 
   // This is a requested physical count, not a hardware-specific enum index.
   const int bookLimit = doc["continueReadingBookLimit"] | 0;
@@ -423,6 +432,9 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   if (!bleturner::readJson(ble, doc)) {
     needsResave = true;
   }
+#if CROSSPOINT_TTS
+  readaloud::readJson(readAloud, doc);
+#endif
 
   if (needsResave) {
     LOG_DBG("CPS", "Resaving settings to update format");

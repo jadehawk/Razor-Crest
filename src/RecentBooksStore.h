@@ -20,6 +20,12 @@ struct RecentBook {
   // Transient Home cache. -2 means not probed; -1 is unknown progress.
   int8_t carouselProgress = -2;
   bool carouselMetadataLoaded = false;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Resolved on Home entry, never written to recent.json.
+  unsigned audioChapter = 0, audioChapters = 0;
+  unsigned audioWidth = 0, audioHeight = 0;
+  uint32_t audioChecksum = 0;
+#endif
 
   bool operator==(const RecentBook& other) const { return path == other.path; }
 };

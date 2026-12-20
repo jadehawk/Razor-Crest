@@ -1,6 +1,8 @@
 #include "AudiobookSession.h"
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
 #include <Arduino.h>
+#include "audio/AudioOwner.h"
+#include "audio/ReadAloudService.h"
 #include <AudiobookTimeStretch.h>
 #include <FsHelpers.h>
 #include <Logging.h>
@@ -39,6 +41,8 @@ void AudiobookSession::startRouteRecovery(bool retry,bool resume) {
   resumeAfterRecovery=resume&&state==State::Paused&&(retry||disconnectPolicy==DisconnectPolicy::Continue);
   std::string address,name;
   if(retry)recoveryTarget(address,name);
+  recoveryStarted=millis();
+  startupRecovery=false;
   recovering=true;
   if(bt::beginRouteRecovery(address.c_str(),name.c_str(),retry)==bt::RouteRecoveryResult::Failed){
     recovering=false;resumeAfterRecovery=false;
@@ -57,6 +61,13 @@ void AudiobookSession::deferSpeakerRecovery() {
 }
 
 bool AudiobookSession::serviceRouteRecovery() {
+  if (millis() - recoveryStarted >= 10000UL) {
+    LOG_INF("AUDIO","Reconnect timed out, playback paused");
+    cancelAudioRouteChange();
+    deferSpeakerRecovery();
+    updateAudioOutput();
+    return true;
+  }
   const auto result=bt::serviceRouteRecovery();
   if(result==bt::RouteRecoveryResult::Pending)return false;
   recovering=false;
@@ -67,7 +78,7 @@ bool AudiobookSession::serviceRouteRecovery() {
   updateAudioOutput();
   // Never resume automatically when speaker mode has not been acknowledged.
   if(resume && (result==bt::RouteRecoveryResult::Connected ||
-      (result==bt::RouteRecoveryResult::Speaker&&(disconnectPolicy==DisconnectPolicy::Continue ||
+      (!startupRecovery&&result==bt::RouteRecoveryResult::Speaker&&(disconnectPolicy==DisconnectPolicy::Continue ||
                           disconnectPolicy==DisconnectPolicy::RetryContinue))))play({}, false);
   return true;
 }
@@ -132,6 +143,8 @@ void AudiobookSession::play(const Redraw& redraw, bool allowRestart) {
   if(!featureEnabled())return;
   updateAudioOutput();
   if(!canPlay()||isPlaying())return;
+  AUDIO_OWNER.claim(audiocore::AudioUser::Audiobook);
+  if (READ_ALOUD.tasksStuck()) return;
   if(position.load()>=duration.load())position=0;
   // Wi-Fi can leave S31 internal heap fragmented even after the radio is off.
   // Check before allocating playback buffers; a clean boot never repeats this.
@@ -211,7 +224,12 @@ void AudiobookSession::nextChapter(const Redraw& redraw) {
 }
 
 void AudiobookSession::togglePlayback(const Redraw& redraw) {
-  if(isPlaying()||isRecovering())pause();else play(redraw);
+  if (isPlaying() || isRecovering()) {
+    pause();
+  } else {
+    play(redraw);
+    if (isPlaying()) addToRecents();
+  }
   if(redraw)redraw(false);
 }
 
@@ -242,6 +260,7 @@ void AudiobookSession::checkpoint() {
 }
 
 bool AudiobookSession::tick() {
+  if (READ_ALOUD.isActive()) return false;
   if(!featureEnabled())return false;
   if(!engaged)return false;
   if(isRecovering())return serviceRouteRecovery();
@@ -267,6 +286,8 @@ bool AudiobookSession::tick() {
 }
 
 void AudiobookSession::release(bool confirmSpeaker) {
+  READ_ALOUD.stop();
+  AUDIO_OWNER.release(audiocore::AudioUser::Audiobook);
   if(!engaged)return;
   pause();checkpoint();
   if(isRecovering())bt::cancelRouteRecovery();

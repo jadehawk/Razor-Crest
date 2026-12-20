@@ -1,3 +1,7 @@
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <AudioListing.h>
+#include "activities/settings/AudiobookSession.h"
+#endif
 #include "HomeActivity.h"
 
 #include <Bitmap.h>
@@ -77,6 +81,16 @@ void HomeActivity::loadRecentBooks(int maxBooks) {
       continue;
     }
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (library::audioFile(book.path)) {
+      auto& player = AudiobookSession::instance();
+      if (!player.featureEnabled()) continue;
+      recentBooks.push_back(book);
+      auto& card = recentBooks.back();
+      card.carouselProgress = player.homeProgress(card.path, &card);
+      continue;
+    }
+#endif
     // Keep the current file on its card; other recents follow Library eligibility.
     if (!recentBooks.empty() && !library::isLibraryBookFile(book.path)) continue;
     // Completion is checked lazily when this candidate reaches the card.
@@ -119,7 +133,11 @@ void HomeActivity::fillCoverGridFromLibrary() {
   }
   auto& index = reader->index;
   auto& record = reader->record;
-  if (!index.open(library::libraryIndexPath())) {
+  if (
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+      library::isLibraryIndexDirty() ||
+#endif
+      !index.open(library::libraryIndexPath())) {
     index.close();
     GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
     library::BuildStats stats;
@@ -134,6 +152,9 @@ void HomeActivity::fillCoverGridFromLibrary() {
     if (!index.readRecord(index.ordinalForRow(library::SortOrder::RecentDesc, row), record) ||
         !index.readPath(record, book.path))
       continue;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (library::audioFile(book.path) && !library::listAudio()) continue;
+#endif
     if (std::any_of(recentBooks.begin(), recentBooks.end(),
                     [&](const RecentBook& existing) { return existing.path == book.path; }) ||
         RecentBooksStore::isMissing(book))
@@ -141,6 +162,10 @@ void HomeActivity::fillCoverGridFromLibrary() {
     if (!index.readTitle(record, book.title) && !index.readName(record, book.title)) continue;
     index.readAuthor(record, book.author);
     if (index.ioFailed()) break;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (library::audioFile(book.path))
+      book.carouselProgress = AudiobookSession::instance().homeProgress(book.path, &book);
+#endif
     recentBooks.push_back(std::move(book));
   }
 }
@@ -261,6 +286,14 @@ bool HomeActivity::loadRecentCovers(int coverHeight) {
   int progress = 0;
   for (RecentBook& book : recentBooks) {
     if (singleCardMode && &book != &recentBooks[cardPager.current()]) continue;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    // Player artwork already has mono and grayscale copies. Never feed it
+    // through an ebook thumbnail generator or clear its metadata path.
+    if (library::audioFile(book.path)) {
+      ++progress;
+      continue;
+    }
+#endif
     // The cover grid shares one slot size; generating at any other height
     // would rescale the dithered thumb at draw time and alias badly.
     const int thumbHeight = coverGridUi ? coverGridUi->thumbHeightFor() : coverHeight;
@@ -415,6 +448,12 @@ void HomeActivity::onEnter() {
                   : singleCardMode ? (carouselEnabled ? carouselLimit : 1)
                                    : metrics.homeRecentBooksCount);
   cardPager = {recentBooks.size(), 0, carouselEnabled};
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  static std::string previousFront;
+  const auto front = recentBooks.empty() ? std::string{} : recentBooks.front().path;
+  if (front != previousFront) selectedHomeCardPath.clear();
+  previousFront = front;
+#endif
   if (cardPager.enabled && !selectedHomeCardPath.empty()) {
     const auto it = std::find_if(recentBooks.begin(), recentBooks.end(),
                                  [](const RecentBook& b) { return b.path == selectedHomeCardPath; });
@@ -945,12 +984,20 @@ bool HomeActivity::renderGridHome() {
 
   std::function<std::string(int)> menuLabel = [this, menuHasResume, top](int row) {
     const int index = top + row;
-    return menuHasResume && index == 0 ? std::string(tr(STR_CONTINUE_READING))
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+        if (menuHasResume && index == 0 && library::audioFile(recentBooks[singleCardMode ? cardPager.current() : 0].path))
+          return std::string(tr(STR_CONTINUE_LISTENING));
+#endif
+        return menuHasResume && index == 0 ? std::string(tr(STR_CONTINUE_READING))
                                       : homeButtons[index - (menuHasResume ? 1 : 0)].label;
   };
   std::function<UIIcon(int)> menuIcon = [this, menuHasResume, top](int row) {
     const int index = top + row;
-    return menuHasResume && index == 0 ? Book : homeButtons[index - (menuHasResume ? 1 : 0)].icon;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+        if (menuHasResume && index == 0 && library::audioFile(recentBooks[singleCardMode ? cardPager.current() : 0].path))
+          return UIIcon::Audiobook;
+#endif
+        return menuHasResume && index == 0 ? Book : homeButtons[index - (menuHasResume ? 1 : 0)].icon;
   };
   std::function<bool()> storeSnapshot = [this, snapshotAllowed] {
     return snapshotAllowed && storeCoverBuffer();
@@ -1180,11 +1227,19 @@ void HomeActivity::render(RenderLock&&) {
       renderer, menuRect, shownRows, selectedRow >= 0 && selectedRow < shownRows ? selectedRow : -1,
       [this, menuHasResume, viewportTop](int row) {
         const int index = viewportTop + row;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+        if (menuHasResume && index == 0 && library::audioFile(recentBooks[singleCardMode ? cardPager.current() : 0].path))
+          return std::string(tr(STR_CONTINUE_LISTENING));
+#endif
         return menuHasResume && index == 0 ? std::string(tr(STR_CONTINUE_READING))
                                            : homeButtons[index - (menuHasResume ? 1 : 0)].label;
       },
       [this, menuHasResume, viewportTop](int row) {
         const int index = viewportTop + row;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+        if (menuHasResume && index == 0 && library::audioFile(recentBooks[singleCardMode ? cardPager.current() : 0].path))
+          return UIIcon::Audiobook;
+#endif
         return menuHasResume && index == 0 ? Book : homeButtons[index - (menuHasResume ? 1 : 0)].icon;
       });
 

@@ -1,3 +1,6 @@
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <AudioListing.h>
+#endif
 #include "ActivityManager.h"
 
 #include <Arduino.h>
@@ -248,6 +251,10 @@ void ActivityManager::loop() {
 
     // Note: do not hold a lock here, the loop() method must be responsible for acquire one if needed
     currentActivity->loop();
+#if CROSSPOINT_TTS
+    // Navigation above is only queued, so the stack cannot change while it is walked.
+    for (const auto& covered : stackActivities) covered->coveredLoop();
+#endif
   }
 
   while (pendingAction != PendingAction::None) {
@@ -478,6 +485,16 @@ void ActivityManager::goToPluginDashboard(std::string deviceManifest) {
 
 bool ActivityManager::goToReader(std::string path, const bool allowFastInitialRefresh, const bool allowAutoSyncOnOpen,
                                  std::string acquiredLcplPath, const bool xtcRecoveryRetry) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (library::audioFile(path)) {
+    if (!AudiobookSession::instance().featureEnabled()) return false;
+    auto player = makeUniqueNoThrow<AudiobookActivity>(renderer, mappedInput);
+    if (!player) return false;
+    player->selectBook(std::move(path));
+    replaceActivity(std::move(player));
+    return true;
+  }
+#endif
   if (xtcRecoveryRetry && !FsHelpers::hasXtcExtension(path)) {
     LOG_ERR("ACT", "Invalid XTC recovery destination");
     return false;
