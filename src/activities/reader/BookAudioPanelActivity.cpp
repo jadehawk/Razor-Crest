@@ -24,11 +24,6 @@ namespace fui = freeink::ui;
 namespace {
 using namespace readaloud;
 
-constexpr StrId VOICE_LABELS[] = {StrId::STR_TTS_VOICE_AUTO, StrId::STR_TTS_VOICE_ENGLISH,
-                                  StrId::STR_TTS_VOICE_VIETNAMESE, StrId::STR_TTS_VOICE_VIETNAMESE_ENGLISH};
-constexpr StrId SIZE_LABELS[] = {StrId::STR_TTS_SIZE_S, StrId::STR_TTS_SIZE_M};
-constexpr StrId METHOD_LABELS[] = {StrId::STR_TTS_METHOD_NATIVE, StrId::STR_TTS_METHOD_SONIC,
-                                   StrId::STR_TTS_METHOD_HYBRID};
 // The highlight popup, lightest to darkest, then Off; the stored values are in another order.
 constexpr HighlightStyle HIGHLIGHT_ORDER[] = {HighlightStyle::Underline, HighlightStyle::ShadeLight,
                                               HighlightStyle::ShadeMedium, HighlightStyle::ShadeDark,
@@ -36,9 +31,6 @@ constexpr HighlightStyle HIGHLIGHT_ORDER[] = {HighlightStyle::Underline, Highlig
 constexpr StrId HIGHLIGHT_LABELS[] = {StrId::STR_TTS_HIGHLIGHT_UNDERLINE, StrId::STR_TTS_HIGHLIGHT_SHADE_LIGHT,
                                       StrId::STR_TTS_HIGHLIGHT_SHADE_MEDIUM, StrId::STR_TTS_HIGHLIGHT_SHADE_DARK,
                                       StrId::STR_STATE_OFF};
-static_assert(sizeof(VOICE_LABELS) / sizeof(VOICE_LABELS[0]) == VOICE_CHOICE_COUNT, "voice labels");
-static_assert(sizeof(SIZE_LABELS) / sizeof(SIZE_LABELS[0]) == VOICE_SIZE_COUNT, "size labels");
-static_assert(sizeof(METHOD_LABELS) / sizeof(METHOD_LABELS[0]) == METHOD_COUNT, "method labels");
 static_assert(sizeof(HIGHLIGHT_LABELS) / sizeof(HIGHLIGHT_LABELS[0]) == HIGHLIGHT_STYLE_COUNT, "highlight labels");
 static_assert(sizeof(HIGHLIGHT_ORDER) / sizeof(HIGHLIGHT_ORDER[0]) == HIGHLIGHT_STYLE_COUNT, "highlight order");
 
@@ -75,8 +67,6 @@ constexpr StrId ROW_NAMES[] = {StrId::STR_TTS_STATUS,
                                StrId::STR_TTS_NARRATION_AUDIO,
                                StrId::STR_TTS_NARRATED,
                                StrId::STR_TTS_VOICE,
-                               StrId::STR_TTS_SIZE,
-                               StrId::STR_TTS_METHOD,
                                StrId::STR_TTS_SPEED,
                                StrId::STR_TTS_CORES,
                                StrId::STR_TTS_HIGHLIGHT};
@@ -149,8 +139,6 @@ void BookAudioPanelActivity::layoutRows(const Shown now, const Row keep) {
     add(RowSpeed);  // 1x is the narrator's own pace
   } else {
     add(RowVoice);
-    add(RowSize);
-    add(RowMethod);
     add(RowSpeed);
     add(RowCores);
   }
@@ -259,12 +247,10 @@ std::string BookAudioPanelActivity::valueText(const Row row) const {
       return {};
     case RowOutput:
       return outputLine;
-    case RowVoice:
-      return I18N.get(VOICE_LABELS[static_cast<uint8_t>(s.voiceChoice)]);
-    case RowSize:
-      return I18N.get(SIZE_LABELS[static_cast<uint8_t>(s.size)]);
-    case RowMethod:
-      return I18N.get(METHOD_LABELS[static_cast<uint8_t>(s.method)]);
+    case RowVoice: {
+      const auto id = installedVoice(s.voiceChoice);
+      return voiceInstalled(id) ? voiceInfo(id).label : "-";
+    }
     case RowSpeed:
       return speedText(speedFor(s, feature));
     case RowCores:
@@ -333,25 +319,25 @@ void BookAudioPanelActivity::activateIndex(const int index) {
       startActivityForResult(std::move(next), [this](const ActivityResult&) { requestUpdate(); });
       return;
     }
-    case RowVoice:
-      popup.show(StrId::STR_TTS_VOICE, VOICE_LABELS, VOICE_CHOICE_COUNT, static_cast<int>(s.voiceChoice),
-                 [this](int i) {
-                   SETTINGS.readAloud.voiceChoice = static_cast<VoiceChoice>(i);
-                   requestUpdate();
-                 });
-      break;
-    case RowSize:
-      popup.show(StrId::STR_TTS_SIZE, SIZE_LABELS, VOICE_SIZE_COUNT, static_cast<int>(s.size), [this](int i) {
-        SETTINGS.readAloud.size = static_cast<VoiceSize>(i);
+    case RowVoice: {
+      std::vector<std::string> labels;
+      std::vector<VoiceChoice> choices;
+      int selected = 0;
+      const auto current = installedVoice(s.voiceChoice);
+      for (const auto choice : VOICE_CHOICES) {
+        const auto id = voiceForChoice(choice);
+        if (!voiceInstalled(id)) continue;
+        if (id == current) selected = static_cast<int>(choices.size());
+        choices.push_back(choice);
+        labels.emplace_back(choiceLabel(choice));
+      }
+      if (choices.empty()) break;
+      popup.show(StrId::STR_TTS_VOICE, labels, selected, [this, choices](int i) {
+        if (i >= 0 && static_cast<size_t>(i) < choices.size()) SETTINGS.readAloud.voiceChoice = choices[i];
         requestUpdate();
       });
       break;
-    case RowMethod:
-      popup.show(StrId::STR_TTS_METHOD, METHOD_LABELS, METHOD_COUNT, static_cast<int>(s.method), [this](int i) {
-        SETTINGS.readAloud.method = static_cast<Method>(i);
-        requestUpdate();
-      });
-      break;
+    }
     case RowSpeed: {
       std::vector<std::string> speeds;
       for (uint8_t i = 0; i < audiobook::PLAYBACK_SPEED_COUNT; ++i) speeds.push_back(speedText(i));

@@ -60,6 +60,8 @@ class MarkedPcmOutput {
   // Sends one message, waiting for room. False when its generation went stale or the session stops.
   bool send(MessageType type, uint32_t gen, uint32_t id, const int16_t* samples, size_t count, SendStats* stats);
   bool stale(uint32_t gen) const { return quit_.load() || gen != generation.load(); }
+  // A visual-only lookahead, never moves the actual playback position.
+  uint64_t preview(uint64_t current) const;
 
   // --- shared ---
   std::atomic<uint32_t> generation{0};
@@ -86,6 +88,20 @@ class MarkedPcmOutput {
 
   static void entry(void* self);
   void loop();
+
+  // Single producer publishes the start sample of each unit after its first PCM
+  // message is accepted; the output counts all written or discarded samples.
+  // The reader checks both key loads so a reused ring slot can't mix units.
+  struct Boundary {
+    std::atomic<uint64_t> key{UINT64_MAX};
+    std::atomic<uint32_t> sample{0};
+  };
+  static constexpr size_t BOUNDARY_COUNT = 8;
+  Boundary boundaries_[BOUNDARY_COUNT];
+  uint32_t sentSamples_ = 0;  // producer only, reset before tasks start
+  uint64_t firstPcmKey_ = UINT64_MAX;
+  std::atomic<uint32_t> consumedSamples_{0};
+  bool boundary(uint64_t key, uint32_t& sample) const;
 
   const std::atomic<bool>& quit_;
   std::atomic<uint32_t>& revision_;

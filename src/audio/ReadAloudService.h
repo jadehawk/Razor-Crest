@@ -32,6 +32,7 @@
 #include "MarkedPcmOutput.h"
 #include "ReadAloudSession.h"
 #include "ReadAloudSettings.h"
+#include "VttsVoiceCatalog.h"
 
 namespace audiobook {
 class PcmPipeline;
@@ -39,16 +40,9 @@ class PcmPipeline;
 
 namespace readaloud {
 
-enum class VoiceId : uint8_t { EnS, EnM, ViS, ViM, ViEnS, ViEnM };
-inline constexpr uint8_t VOICE_COUNT = 6;
-// The larger voice of each language: Voice size M.
-inline constexpr bool isVoiceSizeM(const VoiceId voice) {
-  return voice == VoiceId::EnM || voice == VoiceId::ViM || voice == VoiceId::ViEnM;
-}
-
 struct Config {
-  VoiceId voice = VoiceId::EnS;
-  Method method = Method::Sonic;
+  VoiceId voice = VoiceId::Emma;
+  Method method = Method::Hybrid;  // resolved from speedIndex when the session starts
   uint8_t speedIndex = 1;  // into audiobook::PLAYBACK_SPEEDS
   uint8_t cores = 2;       // 1 or 2
 };
@@ -66,7 +60,7 @@ class ReadAloudService final : public SessionEngine {
 
   // Logs which engine kernels are linked. Once, at boot.
   static void logBoot();
-  // The file `voice` needs in the /voices/ folder of the card, without the folder. For messages.
+  // The required model path on the SD card, for missing-file messages.
   static const char* voiceFileName(VoiceId voice);
 
   Error prepare(const Config& config);
@@ -156,6 +150,10 @@ class ReadAloudService final : public SessionEngine {
   uint8_t* lexData_ = nullptr;
   size_t lexLoaded_ = 0;
   size_t lexBytes_ = 0;
+  HalFile auxFile_;
+  uint8_t* auxData_ = nullptr;
+  size_t auxLoaded_ = 0;
+  size_t auxBytes_ = 0;
   float lengthScale_ = 1.0f;
   float pipelineSpeed_ = 1.0f;
   float gain_ = 1.0f;

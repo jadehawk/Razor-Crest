@@ -167,6 +167,7 @@ class ReadAloudSession {
   uint32_t generation() const { return out_.generation.load(); }
   // The utterance whose audio started last. Valid only for the current generation.
   Playing playing() const;
+  Playing highlightPlaying(Playing actual) const;
   // The id of the utterance that was played to its end last.
   uint32_t finishedId() const { return out_.finishedId.load(); }
   // Queued, being synthesized, or buffered utterances; with narration, also while clips remain.

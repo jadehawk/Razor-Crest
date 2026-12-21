@@ -19,6 +19,7 @@
 #include <vtts_par.h>
 #include <vtts_runtime.h>
 #include <vtts_text.h>
+#include <vtts_external_tables.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -34,39 +35,6 @@
 
 namespace readaloud {
 namespace {
-
-// --- voices (the files are copied to /voices/ on the card) ---
-constexpr const char* LEXICON_FILE = "/voices/lex_en.bin";
-
-enum class TextMode : uint8_t { En, Vi, Auto };
-
-struct VoiceInfo {
-  const char* file;
-  float calibration;  // engine length scale that sounds like normal speed
-  float gainDb;       // makeup gain: the voices differ in loudness
-  TextMode mode;
-};
-
-constexpr VoiceInfo VOICES[VOICE_COUNT] = {
-    {"/voices/vtts-en-nuen-s-v0.11.q8.vtts", 1.49f, 12.5f, TextMode::En},
-    {"/voices/vtts-en-nuen-m-v0.11.q8.vtts", 1.47f, 11.0f, TextMode::En},
-    {"/voices/vtts-vien-nu10-s-v0.11.q8.vtts", 1.00f, 4.8f, TextMode::Vi},
-    {"/voices/vtts-vien-nu10-m-v0.11.q8.vtts", 1.00f, 4.0f, TextMode::Vi},
-    {"/voices/vtts-vien-nuen-s-v0.13.q8.vtts", 1.00f, -4.0f, TextMode::Auto},
-    {"/voices/vtts-vien-nuen-m-v0.13.q8.vtts", 1.00f, -4.0f, TextMode::Auto},
-};
-
-const char* textModeName(const TextMode mode) {
-  switch (mode) {
-    case TextMode::En:
-      return "en";
-    case TextMode::Vi:
-      return "vi";
-    case TextMode::Auto:
-      break;
-  }
-  return "auto";
-}
 
 // --- engine ---
 constexpr int STREAM_IDS = VTTS_TEXT_MAX_IDS;
@@ -92,7 +60,7 @@ constexpr size_t OUT_STAGE_BYTES = 32 * 1024;
 constexpr bool USE_OUT_STAGE = false;
 
 // --- tasks and timing ---
-constexpr uint32_t SYNTH_STACK = 20 * 1024;  // in PSRAM: it must not write flash or NVS
+constexpr uint32_t SYNTH_STACK = 24 * 1024;  // in PSRAM: it must not write flash or NVS
 constexpr uint8_t MAX_SILENT_FAILURES = 3;
 constexpr UBaseType_t SYNTH_PRIORITY = 5;
 constexpr size_t LOAD_CHUNK_BYTES = 64 * 1024;
@@ -140,6 +108,8 @@ struct ReadAloudService::Slot {
 struct ReadAloudService::Engine {
   vtts_model model;
   vtts_lex lex;
+  vtts_jlex ja;
+  vtts_zlex zh;
   vtts_text_opts options;
   vtts_text_ws* workspace;
 };
@@ -174,18 +144,17 @@ void ReadAloudService::logBoot() {
 }
 
 const char* ReadAloudService::voiceFileName(const VoiceId voice) {
-  constexpr size_t FOLDER_BYTES = sizeof("/voices/") - 1;
-  const uint8_t index = static_cast<uint8_t>(voice);
-  return VOICES[index < VOICE_COUNT ? index : 0].file + FOLDER_BYTES;
+  return voiceInfo(voice).file;
 }
 
 // ---------------------------------------------------------------------------
 // Voice and word list checks
 
 Error ReadAloudService::prepare(const Config& config) {
-  if (static_cast<uint8_t>(config.voice) >= VOICE_COUNT) return Error::VoiceFileMissing;
-  if (!Storage.exists(VOICES[static_cast<uint8_t>(config.voice)].file)) return Error::VoiceFileMissing;
-  return Storage.exists(LEXICON_FILE) ? Error::None : Error::LexiconFileMissing;
+  if (!voiceEnabled(config.voice)) return Error::VoiceFileMissing;
+  if (!Storage.exists(voicePath(config.voice))) return Error::VoiceFileMissing;
+  const char* aux = voiceAuxPath(config.voice);
+  return Storage.exists(englishLexPath()) && (!aux || Storage.exists(aux)) ? Error::None : Error::LexiconFileMissing;
 }
 
 // ---------------------------------------------------------------------------
@@ -199,7 +168,7 @@ bool ReadAloudService::allocateSession() {
 
   const auto internal = HalMemory::getInternalHeap();
   const auto psram = HalMemory::getPsramHeap();
-  const size_t psramNeeded = lexBytes_ + modelBytes_ + arenaReserve_ + MESSAGE_BYTES + MarkedPcmOutput::receiveBytes() +
+  const size_t psramNeeded = lexBytes_ + auxBytes_ + modelBytes_ + arenaReserve_ + MESSAGE_BYTES + MarkedPcmOutput::receiveBytes() +
                              sizeof(vtts_text_ws) + runtimeBytes_ + SLOT_COUNT * SLOT_BYTES + sizeof(Engine) +
                              SYNTH_STACK;
   LOG_INF("TTS", "Memory before: PSRAM free %u largest %u need %u; internal free %u largest %u",
@@ -209,7 +178,7 @@ bool ReadAloudService::allocateSession() {
   const auto dma = HalMemory::getDmaHeap();
   LOG_INF("TTS", "DMA RAM with the audio channel held: free %u largest %u", static_cast<unsigned>(dma.freeBytes),
           static_cast<unsigned>(dma.largestBlockBytes));
-  if (psram.largestBlockBytes < std::max(lexBytes_, std::max(modelBytes_, arenaReserve_)) || psram.freeBytes < psramNeeded + PSRAM_MARGIN ||
+  if (psram.largestBlockBytes < std::max(std::max(lexBytes_, auxBytes_), std::max(modelBytes_, arenaReserve_)) || psram.freeBytes < psramNeeded + PSRAM_MARGIN ||
       internal.freeBytes < MIN_INTERNAL_FREE || internal.largestBlockBytes < MIN_INTERNAL_LARGEST ||
       dma.freeBytes < MIN_DMA_FREE || dma.largestBlockBytes < MIN_DMA_LARGEST) {
     LOG_ERR("TTS", "Not enough memory for this voice");
@@ -223,6 +192,7 @@ bool ReadAloudService::allocateSession() {
     return false;
   }
   lexData_ = allocatePsram(lexBytes_);
+  if (auxBytes_) auxData_ = allocatePsram(auxBytes_);
   arena_ = allocatePsram(arenaReserve_);
   out_.allocate(allocatePsram);
   engine_ = reinterpret_cast<Engine*>(allocatePsram(sizeof(Engine)));
@@ -232,7 +202,7 @@ bool ReadAloudService::allocateSession() {
   if (slots_) memset(slots_, 0, SLOT_COUNT * SLOT_BYTES);
   if (engine_) engine_->workspace = reinterpret_cast<vtts_text_ws*>(allocatePsram(sizeof(vtts_text_ws)));
   slotMutex_ = xSemaphoreCreateMutex();
-  if (!lexData_ || !model_ || !arena_ || !out_.allocated() || !engine_ || !slots_ || !runtime_ || !engine_->workspace ||
+  if (!lexData_ || (auxBytes_ && !auxData_) || !model_ || !arena_ || !out_.allocated() || !engine_ || !slots_ || !runtime_ || !engine_->workspace ||
       !slotMutex_) {
     LOG_ERR("TTS", "OOM: session buffers");
     return false;
@@ -246,6 +216,11 @@ bool ReadAloudService::allocateSession() {
 
 void ReadAloudService::freeSession() {
   // Reverse of the allocation order.
+  vtts_ext_unbind();
+  if (auxFile_) auxFile_.close();
+  if (auxData_) heap_caps_free(auxData_);
+  auxData_ = nullptr;
+  auxBytes_ = auxLoaded_ = 0;
   if (lexFile_) lexFile_.close();
   if (lexData_) heap_caps_free(lexData_);
   lexData_ = nullptr;
@@ -286,9 +261,9 @@ Error ReadAloudService::startTts(const Config& requested) {
   const Error closed = READ_ALOUD.closeForStart();
   if (closed != Error::None) return closed;
   Config config = requested;
-  if (static_cast<uint8_t>(config.voice) >= VOICE_COUNT) config.voice = VoiceId::EnS;
-  if (static_cast<uint8_t>(config.method) >= METHOD_COUNT) config.method = Method::Sonic;
+  if (static_cast<uint8_t>(config.voice) >= VOICE_COUNT) config.voice = VoiceId::Emma;
   if (config.speedIndex >= audiobook::PLAYBACK_SPEED_COUNT) config.speedIndex = audiobook::DEFAULT_SPEED_INDEX;
+  config.method = automaticMethod(audiobook::playbackSpeed(config.speedIndex));
   if (config.cores != 1) config.cores = 2;
 
   silentFailures_ = 0;  // no synth task runs yet
@@ -303,9 +278,9 @@ Error ReadAloudService::startTts(const Config& requested) {
   READ_ALOUD.open(*this);
 
   const VoiceInfo& voice = VOICES[static_cast<uint8_t>(config.voice)];
-  if (!Storage.openFileForRead("TTS", voice.file, modelFile_)) return Error::VoiceFileMissing;
+  if (!Storage.openFileForRead("TTS", voicePath(config.voice), modelFile_)) return Error::VoiceFileMissing;
   // Preserve the Plus OTA layout. The SD lexicon lives only for this voice session.
-  if (!Storage.openFileForRead("TTS", LEXICON_FILE, lexFile_)) {
+  if (!Storage.openFileForRead("TTS", englishLexPath(), lexFile_)) {
     modelFile_.close();
     return Error::LexiconFileMissing;
   }
@@ -313,6 +288,16 @@ Error ReadAloudService::startTts(const Config& requested) {
       !modelFile_.fileSize64() || modelFile_.fileSize64() > 8 * 1024 * 1024) {
     freeSession();
     return Error::EngineInitFailed;
+  }
+  auxBytes_ = auxLoaded_ = 0;
+  if (const char* aux = voiceAuxPath(config.voice)) {
+    if (!Storage.openFileForRead("TTS", aux, auxFile_) || !auxFile_.fileSize64() ||
+        auxFile_.fileSize64() > MAX_VOICE_AUX_BYTES) {
+      freeSession();
+      return Error::LexiconFileMissing;
+    }
+    auxBytes_ = static_cast<size_t>(auxFile_.fileSize64());
+    LOG_INF("TTS", "Voice auxiliary data: %s, %u B", aux, static_cast<unsigned>(auxBytes_));
   }
   lexBytes_ = static_cast<size_t>(lexFile_.fileSize64());
   lexLoaded_ = 0;
@@ -371,10 +356,11 @@ void ReadAloudService::resetSessionCounters() {
 void ReadAloudService::loadStep() {
   const unsigned long chunkStartMs = millis();
   const bool readingLex = lexLoaded_ < lexBytes_;
-  auto& file = readingLex ? lexFile_ : modelFile_;
-  auto& loaded = readingLex ? lexLoaded_ : modelLoaded_;
-  auto* destination = readingLex ? lexData_ : model_;
-  const size_t total = readingLex ? lexBytes_ : modelBytes_;
+  const bool readingAux = !readingLex && auxLoaded_ < auxBytes_;
+  auto& file = readingLex ? lexFile_ : (readingAux ? auxFile_ : modelFile_);
+  auto& loaded = readingLex ? lexLoaded_ : (readingAux ? auxLoaded_ : modelLoaded_);
+  auto* destination = readingLex ? lexData_ : (readingAux ? auxData_ : model_);
+  const size_t total = readingLex ? lexBytes_ : (readingAux ? auxBytes_ : modelBytes_);
   const size_t chunk = std::min(LOAD_CHUNK_BYTES, total - loaded);
   size_t done = 0;
   while (done < chunk) {
@@ -383,7 +369,7 @@ void ReadAloudService::loadStep() {
     if (n <= 0) {
       LOG_ERR("TTS", "Voice file read failed at %u of %u", static_cast<unsigned>(modelLoaded_ + done),
               static_cast<unsigned>(modelBytes_));
-      fail(readingLex ? Error::LexiconFileMissing : Error::VoiceFileMissing);
+      fail((readingLex || readingAux) ? Error::LexiconFileMissing : Error::VoiceFileMissing);
       return;
     }
     memcpy(destination + loaded + done, loadBuffer_, static_cast<size_t>(n));
@@ -398,13 +384,14 @@ void ReadAloudService::loadStep() {
       return;
     }
   }
+  if (readingAux && loaded == total) auxFile_.close();
   revision_++;
   if (modelLoaded_ >= modelBytes_) finishLoading();
 }
 
 uint8_t ReadAloudService::loadPercent() const {
   if (READ_ALOUD.state() != State::Loading || modelBytes_ == 0) return READ_ALOUD.state() == State::Active ? 100 : 0;
-  return static_cast<uint8_t>((modelLoaded_ + lexLoaded_) * 100 / (modelBytes_ + lexBytes_));
+  return static_cast<uint8_t>((modelLoaded_ + lexLoaded_ + auxLoaded_) * 100 / (modelBytes_ + lexBytes_ + auxBytes_));
 }
 
 void ReadAloudService::fail(const Error error) {
@@ -432,13 +419,22 @@ void ReadAloudService::finishLoading() {
     return;
   }
   vtts_lang lang;
-  if (vtts_text_lang_for(vtts_token_set(&e.model), textModeName(voice.mode), &lang) != 0) {
-    LOG_ERR("TTS", "Voice does not support text mode %s", textModeName(voice.mode));
+  if (vtts_text_lang_for(vtts_token_set(&e.model), voice.mode, &lang) != 0) {
+    LOG_ERR("TTS", "Voice does not support text mode %s", voice.mode);
     fail(Error::EngineInitFailed);
     return;
   }
   e.options.lang = lang;
   e.options.lex = &e.lex;
+  if (lang == VTTS_LANG_JA) {
+    if (vtts_jlex_init(&e.ja, auxData_, auxBytes_) != 0) { fail(Error::LexiconImportFailed); return; }
+    e.options.ja = &e.ja;
+  } else if (lang == VTTS_LANG_ZH) {
+    if (vtts_zlex_init(&e.zh, auxData_, auxBytes_) != 0) { fail(Error::LexiconImportFailed); return; }
+    e.options.zh = &e.zh;
+  } else if (lang == VTTS_LANG_TH) {
+    if (vtts_ext_bind(lang, auxData_, auxBytes_) != 0) { fail(Error::LexiconImportFailed); return; }
+  }
   const size_t arenaNeeded = vtts_stream_arena_bytes(&e.model, STREAM_IDS, CHUNK_FRAMES);
   if (arenaNeeded == 0) {
     LOG_ERR("TTS", "Arena size unavailable");
@@ -447,8 +443,7 @@ void ReadAloudService::finishLoading() {
   }
   if (arenaNeeded > arenaReserve_) {
     heap_caps_free(arena_);
-    lexData_ = allocatePsram(lexBytes_);
-  arena_ = allocatePsram(arenaNeeded);
+    arena_ = allocatePsram(arenaNeeded);
     if (!arena_) {
       LOG_ERR("TTS", "OOM: arena %u B", static_cast<unsigned>(arenaNeeded));
       fail(Error::NotEnoughMemory);

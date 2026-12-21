@@ -45,7 +45,6 @@ INF|TTS|Chapter %d is not built: showing it so it builds
 INF|TTS|DMA RAM with the audio channel held: free %u largest %u
 INF|TTS|End of the book
 INF|TTS|End of the narration (error %u)
-INF|TTS|Language: book tag '%s' (%s), page text %s, speaking %s
 INF|TTS|Memory after: PSRAM free %u largest %u; internal free %u largest %u
 INF|TTS|Memory before: PSRAM free %u largest %u need %u; internal free %u largest %u
 INF|TTS|Narration decoder: %s, track %u; internal free %u largest %u low %u
@@ -74,6 +73,7 @@ INF|TTS|Stop: %lu s, %u utterances, engine %u ms, synth %u ms, underruns %u, sta
 INF|TTS|The session ended outside the reader (error %u)
 INF|TTS|The view is on the spoken sentence again: following
 INF|TTS|The view moved to chapter %d page %d: not following
+INF|TTS|Voice auxiliary data: %s, %u B
 INF|TTS|Waiting: chapter %d is not built
 INF|TTS|Waiting: chapter %u is not built and is not on screen
 INF|TTS|u%u %s cp=%u ids=%d eng=%ums out=%ums syn=%ums rtf=%.2f req=%.2f first=%ums low=%dms und=%u wait=%ums

@@ -127,7 +127,7 @@ std::string FeatureReader::errorText(const Error error, const VoiceId voice) {
 
 std::string FeatureReader::voiceNoteText() const {
   char text[200];
-  snprintf(text, sizeof(text), isVoiceSizeM(voice()) ? tr(STR_TTS_NOTE_VOICE_M) : tr(STR_TTS_NOTE_VOICE_S),
+  snprintf(text, sizeof(text), tr(STR_TTS_NOTE_VOICE_S),
            static_cast<double>(audiobook::playbackSpeed(speedIndex_)));
   return text;
 }
@@ -137,12 +137,13 @@ std::string FeatureReader::voiceNoteText() const {
 
 bool FeatureReader::readingPosition(uint16_t& spine, uint32_t& offset) const {
   if (!active()) return false;
+  if (!narrated()) return aloud_.position(spine, offset);
   if (hasPlaying()) {
     spine = playing().spine;
     offset = playing().start;
     return known(offset);
   }
-  return narrated() ? along_.position(spine, offset) : aloud_.position(spine, offset);
+  return along_.position(spine, offset);
 }
 
 bool FeatureReader::skipParagraph(const Context& view, const bool forward) {

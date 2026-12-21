@@ -15,7 +15,11 @@ bool known(const uint32_t offset) { return offset != UNKNOWN_OFFSET; }
 uint64_t PageFollower::shadeTarget() const {
   if (!active_) return audiocore::NO_UNIT;
   const Playing playing = READ_ALOUD.playing();
-  return audiocore::shadeTarget({playing.valid, playing.gen, playing.id, generation_, movedTo_});
+  const uint64_t target = audiocore::shadeTarget({playing.valid, playing.gen, playing.id, generation_, movedTo_});
+  // A valid visual lookahead was already accepted by the reader on this page.
+  if (previewed_ && playing.valid && playing.gen == generation_ && movedTo_ != audiocore::NO_UNIT &&
+      static_cast<uint32_t>(movedTo_ >> 32) == generation_ && movedTo_ > target) return movedTo_;
+  return target;
 }
 
 uint16_t PageFollower::takeHighlightRepaints() {
@@ -44,6 +48,7 @@ void PageFollower::startFollowing(const Context& view, const uint32_t generation
   relayoutPending_ = false;
   havePlaying_ = false;
   highlight_ = {};
+  previewed_ = false;
   movedTo_ = audiocore::NO_UNIT;
   settled_ = audiocore::NO_UNIT;
   shown_ = audiocore::NO_UNIT;  // unit ids start again with each session
@@ -61,6 +66,7 @@ void PageFollower::endFollowing() {
 
 void PageFollower::newGeneration(const uint32_t generation) {
   generation_ = generation;
+  previewed_ = false;
   movedTo_ = audiocore::NO_UNIT;  // until the first unit of the new generation
   followPending_ = false;         // a turn that waited was for the old generation's unit
 }
@@ -106,7 +112,8 @@ void PageFollower::checkView(const Context& view, Action& action) {
   }
 }
 
-void PageFollower::showPlaying(const Meta& meta, const Context& view, Action& action) {
+void PageFollower::showPlaying(const Meta& meta, const Context& view, Action& action, bool preview) {
+  previewed_ = preview;
   playing_ = meta;
   havePlaying_ = true;
   const Highlight before = highlight_;
@@ -136,6 +143,7 @@ void PageFollower::showPlaying(const Meta& meta, const Context& view, Action& ac
 }
 
 void PageFollower::moveSilently(const Meta& meta) {
+  previewed_ = false;
   playing_ = meta;
   havePlaying_ = true;
   movedTo_ = settled_ = audiocore::unitKey(generation_, meta.id);

@@ -6,9 +6,13 @@
 
 #include "vtts.h"
 #include "vtts_rt.h"
+#include "vtts_langs.h"
+#if VTTS_ENABLE_NX
+void vtts_nx_rt_bind(void *mem);
+#endif
 
 size_t vtts_runtime_bytes(void) {
-    return vtts_synth_rt_bytes() + vtts_text_rt_bytes() + vtts_text_en_rt_bytes();
+    return vtts_synth_rt_bytes() + vtts_text_rt_bytes() + vtts_text_en_rt_bytes() + (VTTS_ENABLE_NX ? 4096 : 0);
 }
 
 int vtts_runtime_bind(void *mem, size_t bytes) {
@@ -16,6 +20,9 @@ int vtts_runtime_bind(void *mem, size_t bytes) {
         vtts_synth_rt_bind(NULL);
         vtts_text_rt_bind(NULL);
         vtts_text_en_rt_bind(NULL);
+#if VTTS_ENABLE_NX
+        vtts_nx_rt_bind(NULL);
+#endif
         return VTTS_OK;
     }
     if ((uintptr_t)mem & 15u) return VTTS_ERR_ARGS;
@@ -27,5 +34,8 @@ int vtts_runtime_bind(void *mem, size_t bytes) {
     vtts_text_rt_bind(p);
     p += vtts_text_rt_bytes();
     vtts_text_en_rt_bind(p);
+#if VTTS_ENABLE_NX
+    vtts_nx_rt_bind(p + vtts_text_en_rt_bytes());
+#endif
     return VTTS_OK;
 }

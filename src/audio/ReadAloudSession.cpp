@@ -18,7 +18,8 @@
 namespace readaloud {
 namespace {
 
-constexpr size_t PREBUFFER_SAMPLES = 16000;  // 1 s
+constexpr size_t PREBUFFER_SAMPLES = 16000;  // narration: 1 s
+constexpr size_t VOICE_PREBUFFER_SAMPLES = 32000;  // voice: 2 s
 constexpr uint32_t DRAIN_STOP_MS = 2000;
 // A start's sound waits for the page to show its first highlight; false starts it as soon as it is ready. The
 // reader's highlight watch ends a wait that lasts: it counts a held start as owed (EpubReaderActivity).
@@ -270,6 +271,13 @@ Playing ReadAloudSession::playing() const {
   return {static_cast<uint32_t>(packed >> 32), static_cast<uint32_t>(packed & 0xFFFFFFFFu), true};
 }
 
+Playing ReadAloudSession::highlightPlaying(Playing actual) const {
+  if (!actual.valid || narrating()) return actual;
+  const uint64_t current = (static_cast<uint64_t>(actual.gen) << 32) | actual.id;
+  const uint64_t next = out_.preview(current);
+  return {static_cast<uint32_t>(next >> 32), static_cast<uint32_t>(next), true};
+}
+
 int ReadAloudSession::outstanding() const {
   const SessionEngine* engine = engine_.load();
   return out_.pending.load() + (engine ? engine->held() : 0);
@@ -402,11 +410,13 @@ void ReadAloudSession::tickOutput() {
   }
   nextKind_ = audiocore::RequestKind::Continue;
 
-  // Start with about a second buffered, or when the first utterance is complete, or when nothing
-  // more is coming.
+  // Give synthesis a head start, including after a resume. Narration keeps
+  // its original startup policy; a short last utterance must still play.
   const bool moreComing = engine.moreComing();
-  const bool prebuffered = out_.bufferedSamples.load() >= static_cast<int32_t>(PREBUFFER_SAMPLES) ||
-                           out_.sentEnds.load() != out_.endsAtStreamOff || !moreComing;
+  const size_t target = narrating() ? PREBUFFER_SAMPLES : VOICE_PREBUFFER_SAMPLES;
+  const bool prebuffered = out_.bufferedSamples.load() >= static_cast<int32_t>(target) ||
+                           (narrating() && out_.sentEnds.load() != out_.endsAtStreamOff) ||
+                           out_.producerBlocked.load() || !moreComing;
   if (!prebuffered || out_.bufferedSamples.load() <= 0) return;
   if (holdForShade_) {
     if (!heldForShade_) {

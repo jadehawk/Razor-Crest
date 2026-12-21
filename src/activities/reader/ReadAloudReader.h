@@ -81,7 +81,7 @@ class ReadAloudReader {
   PageFollower& follower_;
   std::shared_ptr<Epub> epub_;
   GfxRenderer* renderer_ = nullptr;
-  VoiceId voice_ = VoiceId::EnS;
+  VoiceId voice_ = VoiceId::Emma;
   Config config_;
   // After a start or a skip the first sentence queued stands in as playing, so the highlight shows
   // it while the voice loads or the session is paused.

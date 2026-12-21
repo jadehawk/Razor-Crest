@@ -116,6 +116,7 @@ Razor-Crest retains the CrossPoint reading experience while adding customization
 
 ### Reading experience
 
+- **Read Aloud (Metalio E-Ink 4 Plus)** — Offline EPUB text-to-speech with six named voices, adjustable playback speed and sentence highlighting. [Install the required voice pack](#install-the-read-aloud-voice-pack-metalio-e-ink-4-plus).
 - **Customizable reader status bars** — Configure independent top and bottom text bars, book and chapter progress bars, chapter markers, font sizes, vertical offsets, separators, and title wrapping. Choose Classic, Balanced, Detailed, Minimal, Immersive, or Custom presets. Available indicators include book/chapter titles, page numbers, chapter percentage, session pages, and estimated time remaining in the chapter or book. Available metrics depend on the book format.
 - **Text weight** — Choose Normal, Medium, or Heavy text without changing the font family.
 - **Expanded vector font sizes** — Select sizes from 8 pt up to 22 pt on standard non-PSRAM readers or 48 pt on standard PSRAM readers; scaled high-resolution boards can reach 72 pt with PSRAM. Actual limits depend on the board and font type.
@@ -272,6 +273,69 @@ The fork's release workflow covers X3/X4, X4 Pro, X4 Classic, Seeed reTerminal S
 > **Recovery risk:** If the device cannot boot or its installed firmware can no longer perform SD-card or OTA updates, USB flashing restrictions can prevent ordinary recovery. Restoring a working device may require invasive hardware procedures.
 >
 > **Recommendation:** For a validated installation path on USB-locked hardware, use officially supported CrossPoint firmware. Installing Razor-Crest on locked hardware remains at your own risk until the installation and recovery process has been tested.
+
+### Install the Read Aloud voice pack (Metalio E-Ink 4 Plus)
+
+Read Aloud converts EPUB text to speech on the reader without an internet connection. The voice models are stored on the SD card, not in the firmware. The pack is required for synthesised speech; playback of audiobooks and a book's embedded narration does not require it.
+
+**[Download Razor-Crest-Voices.zip](https://github.com/jadehawk/Razor-Crest/raw/refs/heads/razor-crest/docs/downloads/Razor-Crest-Voices.zip)** (approximately 16 MB)
+
+1. Download the ZIP and insert the reader's SD card into your computer.
+2. Extract the **contents of the ZIP directly to the root of the SD card**. The archive already includes the `.voices` folder; do not create another folder for the ZIP or extract into an existing `.voices` directory.
+3. Confirm the folder and files match the tree below, then safely eject the card and return it to the reader.
+4. Open an EPUB, open the reader menu, choose **Read Aloud**, select a voice, speed and highlighting preference, then choose **Start**.
+
+The six included voices are Emma, Sofia, Isabella, Maya, Hana and Lily. Emma is the initial choice; the reader remembers your selected voice. All six can read English text.
+
+> **A note on quality:** Read Aloud is a lightweight, on-device text-to-speech convenience, not a replacement for a professionally narrated audiobook. Pronunciation, pacing, expressiveness and highlight synchronization can vary by voice, book and playback speed. At higher speeds the reader may struggle to keep up, skip sentence highlights or produce brief audio gaps. Lowering the speed can help. Your mileage may vary (YMMV).
+
+**Expected SD-card layout**
+
+```text
+SD card root/
+  .voices/
+    Emma.vtts
+    Sofia.vtts
+    Isabella.vtts
+    Maya.vtts
+    Hana.vtts
+    Lily.vtts
+    data/
+      lex_en.bin
+      ja_lex.bin
+      zh_lex.bin
+      manifest.json
+      licenses/
+        en/
+          LICENSE
+          NOTICE
+        es/
+          LICENSE
+          NOTICE
+        pt/
+          LICENSE
+          NOTICE
+        id/
+          LICENSE
+          NOTICE
+        ja/
+          LICENSE
+          NOTICE
+          LICENSE-open_jtalk_dic.txt
+        zh/
+          LICENSE
+          NOTICE
+          LICENSE-pypinyin.txt
+```
+
+For example, if the SD card is drive `E:`, the first voice must be at `E:/.voices/Emma.vtts` and the shared dictionary at `E:/.voices/data/lex_en.bin`.
+
+- The leading dot in `.voices` is intentional: it keeps the directory out of the reader's default file browser. Enable **Show Hidden Files** or use your computer to inspect it.
+- An extra folder such as `Razor-Crest-Voices/.voices/` or `.voices/.voices/` will not work. Do not rename the voice files or omit the `data` directory.
+- If you used an earlier six-voice test build with a visible `voices` folder, install the new ZIP at the SD root when upgrading to the new firmware; the new firmware reads `/.voices/` only. Once the new pack works, the old test folder can be removed if no longer needed.
+- The firmware must include Read Aloud support. If the menu is missing, check your device and firmware version. If voices are missing, check the exact paths above.
+
+The pack contains VTTS Medium Q8 models and their associated license and attribution files. See [VTTS upstream](https://github.com/tuanpmt/vtts) for model and engine information.
 
 ### Install plugins, themes, and wallpaper packs
 

@@ -2561,7 +2561,9 @@ static int cjk_end(uint32_t c) {
            c == 0x17D4 || c == 0x17D5 || c == 0x104B; /* Khmer ។ ៕, Burmese ။ */
 }
 
+#include "vtts_external_tables.h"
 int vtts_text_to_ids_ex(const char *utf8, vtts_text_ws *ws, const vtts_text_opts *o, vtts_ids_cb cb, void *user) {
+    if (o && !vtts_ext_ready(o->lang)) return -1; /* missing external data */
     if (!o || o->lang == VTTS_LANG_V1) return vtts_text_to_ids(utf8, ws, cb, user);
     if (!utf8 || !ws || !s_sent || !lang_enabled(o->lang)) return -1; /* not compiled in, or runtime block not bound */
     ctx_t ctx = {ws, cb, user, 0, 0, 0}, *c = &ctx;

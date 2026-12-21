@@ -1,9 +1,11 @@
-# vtts in EchoPoint
+# VTTS vendoring provenance
+
+**Razor-Crest:** the voice catalog offers six named Medium Q8 models. Voice files and dictionaries live in `/.voices/` on the SD card. The build retains the ten released VTTS language frontends, with external data where applicable; not every compiled frontend is exposed as a selectable narrator. See the [Razor-Crest installation guide](../../README.md#install-the-read-aloud-voice-pack-metalio-e-ink-4-plus) for the supported pack and layout. The original vendoring notes below describe the earlier integration.
 
 On-device text-to-speech runtime used by read-aloud (`CROSSPOINT_TTS`, envs
 `metalio_eink4-audiobook-tts`, the release env `metalio_eink4-audiobook-gh_release`, and for the
 Metalio E-Ink 4 Plus `metalio_eink4_plus-audiobook-tts` and its release env). It is
-vendored with local patches. Only the English and Vietnamese front-ends are built.
+vendored with local patches. The original integration built only the English and Vietnamese frontends.
 
 - Upstream: https://github.com/tuanpmt/vtts, tag v0.13.0, commit
   `794e36c52b3b1e73da56e4c7bbb0f4dbf5ad8289`, directory `runtime/`.

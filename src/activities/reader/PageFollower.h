@@ -119,7 +119,7 @@ class PageFollower {
   // waited is made.
   void checkView(const Context& view, Action& action);
   // `meta` plays now: the highlight and the view move to it.
-  void showPlaying(const Meta& meta, const Context& view, Action& action);
+  void showPlaying(const Meta& meta, const Context& view, Action& action, bool preview = false);
   // `meta` plays now and has no highlight: the highlight stays on the unit before; the position moves on.
   void moveSilently(const Meta& meta);
   // Following, the view goes to chapter `spine` so it builds.
@@ -141,6 +141,7 @@ class PageFollower {
   uint32_t generation_ = 0;
   Meta playing_;
   bool havePlaying_ = false;
+  bool previewed_ = false;
   Highlight highlight_;
   uint64_t movedTo_ = audiocore::NO_UNIT;                    // the unit of generation_ the reader moved to last
   uint64_t settled_ = audiocore::NO_UNIT;                    // the last unit that needs no highlight

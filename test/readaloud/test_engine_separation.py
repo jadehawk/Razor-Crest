@@ -161,7 +161,7 @@ bool ReadAlongReader::narrateFrom(const uint16_t spine, const uint32_t offset) {
 // The voice's side of the reader; a narration plays through ReadAlongReader.
 class ReadAloudReader {
   bool jumpTo(uint16_t spine, uint32_t offset, int minPage);
-  VoiceId voice_ = VoiceId::EnS;
+  VoiceId voice_ = VoiceId::Emma;
 };
 """,
     ALOUD_READER[1]: """\
@@ -247,7 +247,7 @@ class PlantedTreeTest(unittest.TestCase):
         cases = {
             "calls the narration": (ALOUD_READER[1], "return READ_ALOUD_VOICE.enqueue(item);",
                                     "return READ_ALONG.narrate(nullptr, 0) != 0;"),
-            "holds the narration": (ALOUD_READER[0], "  VoiceId voice_ = VoiceId::EnS;\n",
+            "holds the narration": (ALOUD_READER[0], "  VoiceId voice_ = VoiceId::Emma;\n",
                                     "  NarrationBook* narration_ = nullptr;\n"),
         }
         for name, change in cases.items():

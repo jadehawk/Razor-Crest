@@ -110,6 +110,9 @@ constexpr uint16_t HIGHLIGHT_REPAINTS_BEFORE_CLEANUP = 20;
 // render runs below the synthesis worker and only shares memory bandwidth, so there the wait mostly
 // delays the highlight.
 constexpr uint32_t HIGHLIGHT_MIN_READY_MS = 1500;
+// Recover the current highlight sooner after a readiness deferral, but don't
+// force a display paint when the speech buffer is nearly empty.
+constexpr uint32_t HIGHLIGHT_RECOVER_READY_MS = 1000;
 // A resume says what it waits for only when that takes this long: each popup is a screen refresh.
 constexpr uint32_t RESUME_STEP_DELAY_MS = 1000;
 // A low-memory hold of the read-aloud view is logged once it lasts this long; shorter dips are routine.
@@ -3719,10 +3722,10 @@ void EpubReaderActivity::openReadAloudPanel(const readaloud::Feature feature) {
         // Choices changed in the panel: a session of this feature restarts at the sentence being read (a paused
         // one stays paused); a newly chosen voice is checked (its word list copied) while nothing reads.
         const readaloud::ReadAloudSettings& now = SETTINGS.readAloud;
-        const bool voiceChanged = before.voiceChoice != now.voiceChoice || before.size != now.size;
+        const bool voiceChanged = before.voiceChoice != now.voiceChoice;
         const bool changed = feature == readaloud::Feature::Narration
                                  ? before.narrationSpeedIndex != now.narrationSpeedIndex
-                                 : voiceChanged || before.method != now.method || before.speedIndex != now.speedIndex ||
+                                 : voiceChanged || before.speedIndex != now.speedIndex ||
                                        before.cores != now.cores;
         uint16_t spine = 0;
         uint32_t offset = 0;
@@ -3880,7 +3883,8 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
     }
     readAloudPaintGate.viewSettled();
   }
-  if (highlightPaintDeferred && !covered && !displayHeld && !READ_ALOUD.speechBufferBelow(HIGHLIGHT_MIN_READY_MS)) {
+  const uint32_t recoverReadyMs = readAloud.narrated() ? HIGHLIGHT_MIN_READY_MS : HIGHLIGHT_RECOVER_READY_MS;
+  if (highlightPaintDeferred && !covered && !displayHeld && !READ_ALOUD.speechBufferBelow(recoverReadyMs)) {
     highlightPaintDeferred = false;
     // With no page shown (end of book, an empty chapter, a failed build) there is nothing to move.
     if (pageShown) {
@@ -4047,7 +4051,9 @@ bool EpubReaderActivity::requestHighlightPaint(const bool waitForSpeech) {
       readAloudSkips.skip(millis(), static_cast<uint8_t>(readAloud.voice()), readAloud.speedIndex());
     }
   }
-  if (waitForSpeech && READ_ALOUD.speechBufferBelow(HIGHLIGHT_MIN_READY_MS)) {
+  const uint32_t readyMs = highlightPaintDeferred && !readAloud.narrated()
+                               ? HIGHLIGHT_RECOVER_READY_MS : HIGHLIGHT_MIN_READY_MS;
+  if (waitForSpeech && READ_ALOUD.speechBufferBelow(readyMs)) {
     highlightPaintDeferred = true;
     readAloud.settleShade();  // the readiness wait may leave this unit unshaded
     return false;

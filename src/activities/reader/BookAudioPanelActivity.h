@@ -44,8 +44,6 @@ class BookAudioPanelActivity final : public UiListActivity {
     RowAudio,
     RowNarrated,
     RowVoice,
-    RowSize,
-    RowMethod,
     RowSpeed,
     RowCores,
     RowHighlight,

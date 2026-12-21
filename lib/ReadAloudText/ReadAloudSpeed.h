@@ -15,6 +15,11 @@ namespace readaloud {
 enum class Method : uint8_t { Native, Sonic, Hybrid };
 inline constexpr uint8_t METHOD_COUNT = 3;
 inline constexpr float HYBRID_NATIVE_LIMIT = 1.4f;
+// The Plus can sustain the mixed path through 1.5x; at higher speeds native
+// synthesis avoids generating extra PCM that would have to be compressed.
+constexpr Method automaticMethod(float label) {
+  return label > 1.5f ? Method::Native : Method::Hybrid;
+}
 
 // The speed labels (0.75x to 2x) sound this much faster than the voices' natural pace: at the
 // natural pace 1x was too slow to listen to.

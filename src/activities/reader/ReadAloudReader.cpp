@@ -6,7 +6,6 @@
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <Logging.h>
-#include <Txt.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -20,68 +19,19 @@
 namespace readaloud {
 namespace {
 
-constexpr size_t SAMPLE_BYTES = 3000;  // enough text to tell the language of a page
 constexpr uint8_t MAX_FAILED_LOADS = 3;
 constexpr unsigned long MISS_RETRY_MS = 1000;
 constexpr unsigned long FEED_RETRY_MS = 250;
 
 bool known(const uint32_t offset) { return offset != UNKNOWN_OFFSET; }
 
-const char* voiceName(const Voice voice) { return voice == Voice::Vi ? "vi" : voice == Voice::En ? "en" : "unknown"; }
-
-// The words of the page, up to SAMPLE_BYTES of text, for language detection.
-std::string sampleText(const std::vector<Word>& words) {
-  std::string text;
-  for (const Word& word : words) {
-    if (word.flags & SKIP) continue;
-    if (text.size() >= SAMPLE_BYTES) break;
-    text += word.text;
-    text += ' ';
-  }
-  return text;
-}
-
-// The language to speak: the book's tag when it has a usable one, else the page text.
-Voice chooseLanguage(const Epub& epub, const std::vector<Word>& sampleWords) {
-  const Voice tag = voiceForTag(epub.getLanguage());
-  const Voice text = detectFromText(sampleText(sampleWords));
-  Voice chosen = tag;
-  // TXT and Markdown books always carry the tag "en", and a book may be tagged wrongly.
-  if (tag == Voice::Unknown || Txt::isTxtOrMd(epub.getPath())) {
-    chosen = text == Voice::Unknown ? Voice::En : text;
-  } else if (tag == Voice::En && text == Voice::Vi) {
-    chosen = Voice::Vi;
-  }
-  LOG_INF("TTS", "Language: book tag '%s' (%s), page text %s, speaking %s", epub.getLanguage().c_str(), voiceName(tag),
-          voiceName(text), voiceName(chosen));
-  return chosen;
-}
-
-VoiceId pickVoice(const VoiceChoice choice, const VoiceSize size, const Voice language) {
-  const bool small = size == VoiceSize::S;
-  switch (choice) {
-    case VoiceChoice::English:
-      return small ? VoiceId::EnS : VoiceId::EnM;
-    case VoiceChoice::Vietnamese:
-      return small ? VoiceId::ViS : VoiceId::ViM;
-    case VoiceChoice::VietnameseEnglish:
-      return small ? VoiceId::ViEnS : VoiceId::ViEnM;
-    case VoiceChoice::Auto:
-      break;
-  }
-  if (language == Voice::Vi) return small ? VoiceId::ViS : VoiceId::ViM;
-  return small ? VoiceId::EnS : VoiceId::EnM;
-}
-
 }  // namespace
 
-Error ReadAloudReader::prepare(const Epub& epub, const std::vector<Word>& sampleWords, const uint8_t speedIndex) {
+Error ReadAloudReader::prepare(const Epub&, const std::vector<Word>&, const uint8_t speedIndex) {
   const ReadAloudSettings& settings = SETTINGS.readAloud;
   config_.speedIndex = speedIndex;
-  const Voice language = settings.voiceChoice == VoiceChoice::Auto ? chooseLanguage(epub, sampleWords) : Voice::Unknown;
-  voice_ = pickVoice(settings.voiceChoice, settings.size, language);
+  voice_ = installedVoice(settings.voiceChoice);
   config_.voice = voice_;
-  config_.method = settings.method;
   config_.cores = settings.cores;
   const Error error = READ_ALOUD_VOICE.prepare(config_);
   if (error != Error::None) LOG_ERR("TTS", "Read aloud is not ready: error %u", static_cast<unsigned>(error));
@@ -121,6 +71,14 @@ void ReadAloudReader::finish() {
 // Reading position
 
 bool ReadAloudReader::position(uint16_t& spine, uint32_t& offset) const {
+  const Playing actual = READ_ALOUD.playing();
+  if (actual.valid && actual.gen == follower_.generation()) {
+    if (const Meta* meta = find(actual.id)) {
+      spine = meta->spine;
+      offset = meta->start;
+      return known(offset);
+    }
+  }
   if (ringCount_ > 0) {
     const Meta& oldest = ring_[(ringNext_ + META_RING - ringCount_) % META_RING];
     spine = oldest.spine;
@@ -150,11 +108,26 @@ void ReadAloudReader::remember(const Meta& meta) {
 // Tick
 
 void ReadAloudReader::tick(const Context& view, Action& action) {
-  // The sentence that is being spoken now.
-  const Playing playing = READ_ALOUD.playing();
+  // Anticipate the next sentence only if both are on the visible page.
+  // Actual audio position remains authoritative for resume and paragraph skips.
+  const Playing actual = READ_ALOUD.playing();
+  Playing playing = actual;
+  const Playing preview = READ_ALOUD.highlightPlaying(actual);
+  if (preview.id != actual.id && actual.gen == follower_.generation() &&
+      view.section && follower_.following() && !view.covered && !view.displayHeld) {
+    const Meta* current = find(actual.id);
+    const Meta* next = find(preview.id);
+    if (current && next && !current->silence && !next->silence &&
+        current->spine == view.spine && next->spine == view.spine &&
+        known(current->start) && known(next->start)) {
+      const auto currentPage = view.section->getPageForVisibleTextOffset(current->start);
+      const auto nextPage = view.section->getPageForVisibleTextOffset(next->start);
+      if (currentPage && nextPage && *currentPage == view.page && *nextPage == view.page) playing = preview;
+    }
+  }
   if (playing.valid && playing.gen == follower_.generation() && playing.id != lastPlayingId_) {
     lastPlayingId_ = playing.id;
-    if (const Meta* meta = find(playing.id)) follower_.showPlaying(*meta, view, action);
+    if (const Meta* meta = find(playing.id)) follower_.showPlaying(*meta, view, action, playing.id != actual.id);
   }
 
   // The sentences after it.

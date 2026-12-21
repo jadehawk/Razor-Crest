@@ -37,8 +37,7 @@ TEST(ReadAloudSettingsJsonTest, EachFeatureKeepsItsSpeedAndHighlight) {
 
 TEST(ReadAloudSettingsJsonTest, ARoundTripKeepsEveryChoice) {
   ReadAloudSettings saved;
-  saved.voiceChoice = readaloud::VoiceChoice::Vietnamese;
-  saved.size = readaloud::VoiceSize::M;
+  saved.voiceChoice = readaloud::VoiceChoice::Sofia;
   saved.speedIndex = 3;
   saved.cores = 1;
   saved.highlight = HighlightStyle::ShadeLight;
@@ -51,7 +50,7 @@ TEST(ReadAloudSettingsJsonTest, ARoundTripKeepsEveryChoice) {
 
   const ReadAloudSettings loaded = fromJson(json.c_str());
   EXPECT_EQ(loaded.voiceChoice, saved.voiceChoice);
-  EXPECT_EQ(loaded.size, saved.size);
+  EXPECT_EQ(doc["readAloud"]["size"].as<int>(), 1);
   EXPECT_EQ(loaded.speedIndex, saved.speedIndex);
   EXPECT_EQ(loaded.cores, saved.cores);
   EXPECT_EQ(loaded.highlight, saved.highlight);
@@ -122,4 +121,15 @@ TEST(ReadAloudSettingsJsonTest, EqualityNoticesEachFeaturesChoices) {
   changed = base;
   changed.highlight = HighlightStyle::Off;
   EXPECT_FALSE(changed == base);
+}
+
+TEST(ReadAloudSettingsJsonTest, LegacyNarratorValuesMigrate) {
+  using readaloud::VoiceChoice;
+  EXPECT_EQ(fromJson(R"({"readAloud":{"voice":0,"size":0}})").voiceChoice, VoiceChoice::Emma);
+  EXPECT_EQ(fromJson(R"({"readAloud":{"voice":5,"size":0}})").voiceChoice, VoiceChoice::Sofia);
+  EXPECT_EQ(fromJson(R"({"readAloud":{"voice":10}})").voiceChoice, VoiceChoice::Isabella);
+  EXPECT_EQ(fromJson(R"({"readAloud":{"voice":7}})").voiceChoice, VoiceChoice::Maya);
+  EXPECT_EQ(fromJson(R"({"readAloud":{"voice":8}})").voiceChoice, VoiceChoice::Hana);
+  EXPECT_EQ(fromJson(R"({"readAloud":{"voice":12}})").voiceChoice, VoiceChoice::Lily);
+  EXPECT_EQ(fromJson(R"({"readAloud":{"voice":4}})").voiceChoice, VoiceChoice::Emma);
 }

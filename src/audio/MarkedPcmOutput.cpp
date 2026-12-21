@@ -4,6 +4,7 @@
 
 #include <Arduino.h>
 #include <HalAudio.h>
+#include <HighlightLead.h>
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
 
@@ -55,6 +56,10 @@ void MarkedPcmOutput::reset() {
   playing = UINT64_MAX;
   finishedId = 0;
   bufferedSamples = 0;
+  sentSamples_ = 0;
+  consumedSamples_ = 0;
+  firstPcmKey_ = UINT64_MAX;
+  for (auto& item : boundaries_) item.key = UINT64_MAX;
   lowWaterSamples = INT32_MAX;
   underruns = 0;
   sentEnds = 0;
@@ -108,6 +113,15 @@ bool MarkedPcmOutput::send(const MessageType type, const uint32_t gen, const uin
     if (stats) stats->blockedUs += now - blockedAt;
   }
   if (type == MessageType::Pcm) {
+    const uint64_t key = (static_cast<uint64_t>(gen) << 32) | id;
+    if (count && key != firstPcmKey_) {
+      auto& item = boundaries_[id % BOUNDARY_COUNT];
+      item.key = UINT64_MAX;
+      item.sample = sentSamples_;
+      item.key = key;
+      firstPcmKey_ = key;
+    }
+    sentSamples_ += static_cast<uint32_t>(count);
     bufferedSamples += static_cast<int32_t>(count);
     if (stats) {
       stats->outSamples += static_cast<uint32_t>(count);
@@ -115,6 +129,22 @@ bool MarkedPcmOutput::send(const MessageType type, const uint32_t gen, const uin
     }
   }
   return true;
+}
+
+bool MarkedPcmOutput::boundary(uint64_t key, uint32_t& sample) const {
+  const auto& item = boundaries_[static_cast<uint32_t>(key) % BOUNDARY_COUNT];
+  if (item.key.load() != key) return false;
+  sample = item.sample.load();
+  return item.key.load() == key;
+}
+
+uint64_t MarkedPcmOutput::preview(uint64_t current) const {
+  if (!streamOn.load() || current == UINT64_MAX || playing.load() != current ||
+      static_cast<uint32_t>(current >> 32) != generation.load() ||
+      static_cast<uint32_t>(current) == UINT32_MAX) return current;
+  uint32_t start = 0, next = 0;
+  if (!boundary(current, start) || !boundary(current + 1, next)) return current;
+  return audiocore::highlightLeadReady(start, next, consumedSamples_.load()) ? current + 1 : current;
 }
 
 // ---------------------------------------------------------------------------
@@ -141,7 +171,10 @@ void MarkedPcmOutput::loop() {
     if (header.generation != generation.load()) {
       // Left over from before a flush. An End still retires its utterance.
       // Only the unwritten part: the written part was subtracted as it went out.
-      if (header.type == MessageType::Pcm) bufferedSamples -= static_cast<int32_t>(header.samples - offset);
+      if (header.type == MessageType::Pcm) {
+        bufferedSamples -= static_cast<int32_t>(header.samples - offset);
+        consumedSamples_ += static_cast<uint32_t>(header.samples - offset);
+      }
       if (header.type == MessageType::End) pending--;
       havePending = false;
       continue;
@@ -182,6 +215,7 @@ void MarkedPcmOutput::loop() {
     lastWriteUs = nowUs();
     offset += wrote;
     bufferedSamples -= static_cast<int32_t>(wrote);
+    consumedSamples_ += static_cast<uint32_t>(wrote);
     // A short write means the module stopped clocking: the rest is retried, and the output counts
     // the stall.
     if (offset >= header.samples) havePending = false;

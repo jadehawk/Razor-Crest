@@ -104,3 +104,12 @@ add_test(NAME log_inventory
 add_test(NAME engine_separation
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_engine_separation.py)
 target_sources(ReadAloudPageWordsTest PRIVATE ${REPO_ROOT}/lib/Epub/Epub/hyphenation/HyphenationCommon.cpp)
+
+
+# Pure speed strategy and 800 ms sample-based highlight lookahead.
+add_executable(HighlightLeadTest HighlightLeadTest.cpp)
+target_include_directories(HighlightLeadTest PRIVATE
+  ${REPO_ROOT}/lib/AudioCore
+  ${REPO_ROOT}/lib/ReadAloudText
+)
+add_test(NAME highlight_lead COMMAND HighlightLeadTest)
