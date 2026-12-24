@@ -2,6 +2,7 @@
 // All statistics come from validated native records; writes are deliberately absent.
 const HEADER_H: i32 = 42;
 
+#[derive(Clone,Copy)]
 struct Current {
     found: bool,
     secs: u32,
@@ -180,6 +181,7 @@ impl Ui {
             3 => b"Your Week",
             4 => b"Reading Calendar",
             5 => "Books • Local".as_bytes(),
+            10 => b"Books",
             7 => b"Settings",
             8 => b"Hidden Books",
             9 => b"Sleep Overlay",
@@ -197,8 +199,7 @@ impl Ui {
 
     #[inline(never)]
     fn dashboard_render(&self, st: &Stats, home: &Home, detail: &Current, page: i32, month_day: u32, clock_ok: bool) {
-        dsn_clear();
-        self.header(page + 1);
+        if page==0{dsn_clear();self.header(page+1);}
         let x = G;
         let w = self.w - G * 2;
         let gap = 7;
@@ -263,6 +264,21 @@ impl Ui {
             self.periods(x, py, w, periods_h, &vals, st.log_source);
             self.week_chart(x, py + periods_h + gap, w, week_h, st);
         } else {
+            self.book_stats_render(home.has_book(),&home.cover[..home.cover_n],home.field(1),home.field(2),home.field(4),home.percent,detail,st.date_known,st.log_source,false);
+        }
+        if st.sessions == 0 && page == 0 {
+            let msg: &[u8] = if st.err == ERR_UNAVAILABLE { b"Reading stats need newer firmware." }
+                else { b"No reading sessions yet. Read a book and come back." };
+            dsn_text_box(x + 10, top + self.lt + self.lb + 8, w - 20, self.lb * 2,
+                msg, BODY, CENTER, 2, BOLD);
+        }
+    }
+    #[inline(never)]
+    fn book_stats_render(&self,has_book:bool,cover:&[u8],title:&[u8],author:&[u8],series:&[u8],percent:i32,detail:&Current,date_known:bool,estimated:bool,all_devices:bool){
+            dsn_clear();self.header(2);
+            if !cfg!(universal) && !self.sleep_render { text(self.w/3,5,self.w/3,self.ls,if all_devices{b"All Devices"}else{b"Local"},SMALL,CENTER,0); }
+            let x=G;let w=self.w-G*2;let gap=7;let top=13+self.ls+self.lt;
+            let available=(self.content_bottom()-top-12-gap*3).max(1);
             let mut metrics = available * 38 / 100;
             let min_metrics = 2 * (self.ls + self.lb + 8) + gap;
             let periods_h = (available * 27 / 100)
@@ -275,9 +291,8 @@ impl Ui {
             }
             let hero = available - metrics - periods_h;
             self.panel(x, top, w, hero);
-            if home.has_book() {
-                self.book_hero(x, top, w, hero, &home.cover[..home.cover_n],
-                    home.field(1), home.field(2), home.field(4), home.percent);
+            if has_book {
+                self.book_hero(x,top,w,hero,cover,title,author,series,percent);
             } else {
                 self.centered(x + 10, top + hero / 3, w - 20, self.lb, b"No book currently being read", false);
             }
@@ -285,7 +300,7 @@ impl Ui {
             let mw = (w - gap) / 2;
             let mh = (metrics - gap) / 2;
             for i in 0..4 {
-                let known=detail.found && (i!=2 || st.date_known);
+                let known=detail.found && (i!=2 || date_known || all_devices);
                 let value=if !known{label!(s(b"--"))}else{match i{
                     0=>label!(n(detail.sessions)),
                     1=>dur(detail.secs),
@@ -298,13 +313,6 @@ impl Ui {
                 self.metric(if right{x+mw+gap}else{x},my+(i/2) as i32*(mh+gap),
                     if right{w-mw-gap}else{mw},mh,LABELS[i],value.get(),ICONS[i]);
             }
-            self.periods(x, my + metrics + gap, w, periods_h, &detail.periods, st.log_source);
-        }
-        if st.sessions == 0 && page == 0 {
-            let msg: &[u8] = if st.err == ERR_UNAVAILABLE { b"Reading stats need newer firmware." }
-                else { b"No reading sessions yet. Read a book and come back." };
-            dsn_text_box(x + 10, top + self.lt + self.lb + 8, w - 20, self.lb * 2,
-                msg, BODY, CENTER, 2, BOLD);
-        }
+            self.periods(x, my + metrics + gap, w, periods_h, &detail.periods, estimated);
     }
 }

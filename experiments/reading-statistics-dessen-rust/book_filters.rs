@@ -1,14 +1,16 @@
 // Preferences only: do not edit the source book or reading history.
 // 24-byte record: document ID, latest log offset, live progress, mode, reserved.
 const FILTER_FILE:&[u8]=b"/book-list.bin";
-struct BookFilter {excluded:u32,hidden:bool,ready:bool}
+struct BookFilter {merged:Option<u32>,excluded:u32,hidden:bool,ready:bool}
 impl BookFilter {
     #[inline(never)]
-    fn new()->Self{Self{excluded:0,hidden:false,ready:false}}
+    fn new()->Self{Self{merged:None,excluded:0,hidden:false,ready:false}}
     #[inline(never)]
-    fn count(&self,total:u32)->u32{if self.hidden{self.excluded}else{total.saturating_sub(self.excluded)}}
+    fn count(&self,total:u32)->u32{if let Some(n)=self.merged{return n;}if self.hidden{self.excluded}else{total.saturating_sub(self.excluded)}}
     #[inline(never)]
     fn index(&self,mut n:u32,total:u32,bits:&[u8])->u32{
+        #[cfg(not(universal))]
+        if let Some(len)=self.merged{return if n<len{unsafe{LIBRARY[n as usize].source}}else{u32::MAX};}
         if self.excluded==0{return if self.hidden{total}else{n};}
         for i in 0..total.min(1024){
             if ((bits[i as usize/8]>>(i%8))&1!=0)==self.hidden{
@@ -19,7 +21,7 @@ impl BookFilter {
     }
     #[inline(never)]
     fn load(&mut self,total:u32,scratch:&mut [u8],bits:&mut [u8])->bool{
-        bits.fill(0);self.excluded=0;self.ready=true;
+        self.merged=None;bits.fill(0);self.excluded=0;self.ready=true;
         let mut path=[0u8;192];
         let n=StatsSettings::path(&mut path,FILTER_FILE);
         if n==0{return false;}
@@ -104,8 +106,8 @@ impl Ui{
         self.panel(G,y,w,self.content_bottom()-y-13);
         let title=&row[12..12+row[10].min(80) as usize];
         dsn_text_box(G+8,y+5,w-16,2*self.lt,title,TITLE,CENTER,2,BOLD);
-        let choices:[&[u8];4]=if hidden{[b"Restore Book",b"Cancel",b"",b""]}else{[b"Open Book",b"Delete from List",b"Hide Book",b"Cancel"]};
-        for i in 0..if hidden{2}else{4}{
+        let choices:[&[u8];5]=if hidden{[b"Restore Book",b"Cancel",b"",b"",b""]}else if cfg!(universal){[b"Open Book",b"Delete from List",b"Hide Book",b"Cancel",b""]}else{[b"Open Book",b"Delete from List",b"Hide Book",b"Reading Stats",b"Cancel"]};
+        for i in 0..if hidden{2}else if cfg!(universal){4}else{5}{
             let (x,y,w,h)=self.book_option(i);
             dsn_stroke(x,y,w,h,BLACK,if focus==i{2}else{1},7,15);
             text(x+4,y+(h-self.ls)/2,w-8,self.ls,choices[i as usize],SMALL,CENTER,BOLD);

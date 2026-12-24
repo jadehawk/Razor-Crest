@@ -30,9 +30,21 @@ impl Ui {
     }
 
     #[inline(never)]
-    fn detailed_book_row(&self, x:i32,y:i32,w:i32,h:i32, first:u32, scratch:&mut [u8],focused:bool) -> i32 {
+    fn detailed_book_row(&self, x:i32,y:i32,w:i32,h:i32, first:u32, scratch:&mut [u8],focused:bool,scope:u64) -> i32 {
+        #[cfg(not(universal))]
+        let cover_id=canonical_cover_id(scope,first,scratch);
+        #[cfg(not(universal))]
+        let combined=if scope!=0 && first<REMOTE {
+            let mut key=[0u8;20];
+            if dsn_reading_stats_read(8,first,&mut key)==20 {
+                cached_book(scope,&key[..16].try_into().unwrap(),scratch)
+            }else{None}
+        }else{None};
+        #[cfg(not(universal))]
+        let n=if first>=REMOTE{remote_row(scope,first,scratch)}else{library_local_row(scope,first,scratch)};
+        #[cfg(universal)]
+        let n=dsn_reading_stats_read(9,first,&mut scratch[..364]);
         let (r,cover)=scratch.split_at_mut(364);
-        let n=dsn_reading_stats_read(9,first,r);
         if n != 364 {return n;}
         if focused{dsn_fill_round(x+3,y,w-6,h-2,LIGHT,5,15);}
         let title=&r[12..12+(r[10] as usize).min(80)];
@@ -41,8 +53,15 @@ impl Ui {
         let old=u16::from_le_bytes([r[8],r[9]]) as i32;
         let live=if path.is_empty(){-1}else{dsn_book_progress(path)};
         let p=if live>=0 {live} else if old<=10000 {(old+50)/100} else {-1};
+        let seconds=native_u32(r,0);
+        #[cfg(not(universal))]
+        let (seconds,p)=combined.map_or((seconds,p),|(stats,pct)|(if stats.found{stats.secs}else{seconds},if pct>=0{pct}else{p}));
         let ch=(h-6).min(144).min(w*3/8); let cw=ch*2/3;
-        let bytes=if path.is_empty(){0}else{dsn_book_cover(path,ch,cover)};
+        #[cfg(not(universal))]
+        let bytes=cover_id.map_or(0,|id|server_cover(scope,&id,cover));
+        #[cfg(universal)]
+        let bytes=0;
+        let bytes=if bytes>4{bytes}else if path.is_empty(){0}else{dsn_book_cover(path,ch,cover)};
         let valid=if bytes>0 && bytes as usize<=cover.len(){bytes as usize}else{0};
         draw_book_cover(x+8,y+(h-ch)/2,cw,ch,&cover[..valid]);
         let tx=x+cw+16; let tw=(w-cw-24).max(1);
@@ -54,7 +73,7 @@ impl Ui {
         let sy=top+self.ls*tl;
         if sl>0{dsn_text_box(tx,sy,tw,self.ls*sl,series,SMALL,LEFT,sl,0);}
         let ty=sy+self.ls*sl;
-        let minutes=native_u32(r,0)/60;
+        let minutes=seconds/60;
         let (hours,m)=(minutes/60,minutes%60);
         let time=label!(s(b"Time: "),s(if hours<10{b"0"}else{b""}),n(hours),s(b"h "),s(if m<10{b"0"}else{b""}),n(m),s(b"m"));
         let val=if p>=0{label!(n(p as u32),s(b"%"))}else{label!(s(b"--"))};
@@ -78,7 +97,7 @@ impl Ui {
         dsn_line(x+12,y+h-3,x+w-12,y+h-3,1,LIGHT);
     }
     #[inline(never)]
-    fn extra_page(&self, st: &Stats, page: i32, book_offset: u32, selected:u32, books_ready: bool, filter:&BookFilter, bits:&[u8], scratch: &mut [u8]) {
+    fn extra_page(&self, st: &Stats, page: i32, book_offset: u32, selected:u32, books_ready: bool, filter:&BookFilter, bits:&[u8], scratch: &mut [u8],scope:u64) {
         let x = G;
         let w = self.w - G * 2;
         let y = 13 + self.ls + self.lt;
@@ -122,7 +141,7 @@ impl Ui {
                     while shown < capacity && !failed && book_offset+shown<count {
                         let index=filter.index(book_offset+shown,st.book_count,bits);
                         let focused=!self.touch && !self.sleep_render && book_offset+shown==selected;
-                        let n=self.detailed_book_row(x,top+shown as i32*row_h,w,row_h,index,scratch,focused);
+                        let n=self.detailed_book_row(x,top+shown as i32*row_h,w,row_h,index,scratch,focused,scope);
                         if n<=0 {failed=n<0;break;}
                         shown+=1;
                     }

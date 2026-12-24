@@ -697,6 +697,8 @@ fn clear_account_cache(){clear_account_cache_impl(false);}
 fn clear_account_cache_preserving_history(){clear_account_cache_impl(true);}
 #[inline(never)]
 fn clear_account_cache_impl(preserve_history:bool){
+        #[cfg(not(universal))]
+        clear_book_pages();
         let mut path = [0u8; 192];
         let n = dsn_fs_app_dir(&mut path);
         if n > 0 {

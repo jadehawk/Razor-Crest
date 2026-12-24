@@ -21,8 +21,10 @@ fn draw_book_cover(x:i32,y:i32,w:i32,h:i32,cover:&[u8]){
     if cover.len()>4 {
         let bw=u16::from_le_bytes([cover[0],cover[1]]) as i32;
         let bh=u16::from_le_bytes([cover[2],cover[3]]) as i32;
-        if bw>0 && bh>0 && bw<=w && bh<=h && ((bw+7)/8*bh) as usize<=cover.len()-4{
-            dsn_bitmap(x+(w-bw)/2,y+(h-bh)/2,bw,bh,&cover[4..],bw,bh,1,0,BLACK,0);
+        if bw>0 && bh>0 && w>0 && h>0 && ((bw+7)/8*bh) as usize<=cover.len()-4{
+            let dh=bh.min(h).min((w*bh/bw).max(1));
+            let dw=(dh*bw/bh).max(1);
+            dsn_bitmap(x+(w-dw)/2,y+(h-dh)/2,dw,dh,&cover[4..],bw,bh,1,0,BLACK,0);
             return;
         }
     }

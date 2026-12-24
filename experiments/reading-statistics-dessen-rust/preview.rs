@@ -5,12 +5,16 @@ struct BookCarousel {
     count: usize,
     selected: usize,
     percent: i32,
+    #[cfg(not(universal))]
+    ids:[Option<[u8;16]>;5],
+    #[cfg(not(universal))]
+    id_checked:[bool;5],
 }
 
 impl BookCarousel {
     const fn new() -> Self {
         Self { fields: [(0,0);5], indices: [0;5],
-               count: 0, selected: 0, percent: 0 }
+               count: 0, selected: 0, percent: 0,#[cfg(not(universal))] ids:[None;5],#[cfg(not(universal))] id_checked:[false;5] }
     }
     fn field<'a>(&self, rec:&'a [u8], n: usize) -> &'a [u8] {
         let (a,b)=self.fields[n];
@@ -58,6 +62,12 @@ impl BookCarousel {
         if self.count > 1 {
             self.select(((self.selected as i32 + delta).rem_euclid(self.count as i32)) as usize,rec);
         }
+    }
+    #[cfg(not(universal))]
+    fn document(&mut self,rec:&[u8],scratch:&mut [u8])->Option<[u8;16]>{
+        let i=self.selected;
+        if !self.id_checked[i]{self.ids[i]=logged_book_id(self.field(rec,0),scratch);self.id_checked[i]=true;}
+        self.ids[i]
     }
     fn current(&self,rec:&[u8]) -> Option<&Self> {
         (self.count!=0 && self.field(rec,0).starts_with(b"/") && (1..100).contains(&self.percent)).then_some(self)
@@ -135,7 +145,7 @@ impl Ui {
 
     #[inline(never)]
     fn overall_preview(&self, carousel: &BookCarousel, rec:&[u8],
-                       server: &ServerOverall, paired: bool, cover_scratch: &mut [u8; 2304],sync_url:&[u8]) {
+                       server: &ServerOverall, paired: bool, cover_scratch: &mut [u8; 2304],sync_url:&[u8],combined:Option<(Current,i32)>,cover_key:Option<(u64,[u8;16])>) {
         dsn_clear();
         self.header(0);
         let source=if server.standard{configured_name(sync_url)}else{b"Techy-Notes Sync"};
@@ -241,12 +251,16 @@ impl Ui {
             // The VM has a fixed 80 KiB budget; use the existing current-book
             // scratch buffer instead of another 4 KiB stack allocation.
             let cover = cover_scratch;
-            let mut bytes = dsn_book_cover(book.field(rec,0), cover_limit, cover);
+            #[cfg(not(universal))]
+            let cached=cover_key.map_or(0,|(scope,id)|server_cover(scope,&id,cover));
+            #[cfg(universal)]
+            let cached=0;
+            let mut bytes = if cached>4{cached}else{dsn_book_cover(book.field(rec,0), cover_limit, cover)};
             // PSRAM hosts may reject oversize images rather than rescale.
             if bytes == -3 { bytes = dsn_book_cover(book.field(rec,0), cover_limit.min(155), cover); }
             let cover_len = if bytes > 4 { (bytes as usize).min(cover.len()) } else { 0 };
             self.book_hero(x, cards_y, w, content_h, &cover[..cover_len],
-                book.field(rec,1), book.field(rec,2), book.field(rec,4), book.percent);
+                book.field(rec,1), book.field(rec,2), book.field(rec,4), combined.map_or(book.percent,|(_,p)|if p>=0{p}else{book.percent}));
         } else {
             text(x + 12, cards_y + cards_h / 2, w - 24, self.ls,
                 b"No unfinished recent books", SMALL, CENTER, 0);

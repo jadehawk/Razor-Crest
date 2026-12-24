@@ -66,7 +66,7 @@ def main(sdk,app):
         (sd/"reading-statistics-token.json").write_text(json.dumps(dict(token=TOKEN)))
         (folder/"stats-settings").write_bytes(b"\1")
         today=(date.today()-date(1970,1,1)).days
-        raw=b'{"doc":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","secs":1200}\n'
+        raw=b'{"doc":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","path":"/books/dune.epub","secs":1200}\n'
         (sd/"reading_sessions.jsonl").write_bytes(raw)
         summary=struct.pack("<8I20Q",1,0,today,today,1,1,2,0,
                             len(raw),0,1200,1,1,0,0,0,1200,1200,1,1,0,0,0,1200,0,0,0,1200)
@@ -81,7 +81,23 @@ def main(sdk,app):
         os.environ["DESSEN_TEST_NATIVE_STATS"]="1"
         os.environ["DESSEN_TEST_HISTORY_UPLOAD"]="1"
         net=root/"network"
-        fixture(net,"overview",{**overview(7200,int(time.time())),"calendar_version":1})
+        full=struct.unpack_from("<I",Path(app).read_bytes(),4)[0]>=128*1024
+        fixture(net,"overview",{**overview(7200,int(time.time())),"calendar_version":1,"book_stats_version":2*int(full)})
+        def wire(i,canonical,at,title,secs=0,pct=0xffffffff,series=b"Series"):
+            return bytes([i])*16+struct.pack("<8I",secs,6 if secs else 0,4,3600,3600,3600,0,pct)+bytes([canonical])*16+struct.pack("<I80s48s60s",at,title,b"Remote Author",series)
+        book_payload=b"RBS2"+struct.pack("<I",1)+wire(170,170,300,b"Dungeon Crawler Carl Book 1",10800,6300,b"#1 - Dungeon Crawler Carl")
+        book_payload+=wire(171,171,100,b"Remote Only",7200,8400)
+        book_payload+=wire(172,171,100,b"Remote Only",7200,8400)
+        book_payload+=wire(187,187,200,b"Standalone Book")
+        book_payload+=b"".join(wire(i,i,1,b"Other") for i in range(188,192))
+        assert len(book_payload)==2056
+        (net/("sync.techy-notes.com/api/device/books?after="+"bf"*16)).write_bytes(
+            b"RBS2"+struct.pack("<I",0)+wire(192,192,50,b"Page Two",1800,5000))
+        (net/"sync.techy-notes.com/api/device/books?after=").write_bytes(book_payload)
+        if full:
+            index=b"RCI1"+struct.pack("<I",0)+bytes([191])*16+bytes([171])*16+struct.pack("<Q",123)
+            (net/"sync.techy-notes.com/api/device/cover-index?after=").write_bytes(index)
+            (net/("sync.techy-notes.com/api/device/cover?doc="+"ab"*16)).write_bytes(struct.pack("<QHH",123,64,96)+bytes([0x5a])*768)
         path=net/"sync.techy-notes.com/api/device/calendar"
         payload=b"RCA1"+struct.pack("<II",today,1)+SOURCE+bytes([0x84,0x03,0,0x58,0x02,0])+bytes(370*6)
         assert len(payload)==2254
@@ -92,8 +108,39 @@ def main(sdk,app):
         assert all("Reading Calendar" in f for f in trace.split("refresh") if "Reading Consistency" in f)
         assert "35m" in trace and "20m" in trace, trace[-8000:]
         assert "Dungeon Crawler Carl Book 1" in trace and "#1 - Dungeon Crawler Carl" in trace
-        assert "Standalone Book" in trace and "Time: 03h 12m" in trace and "Time: 01h 00m" in trace
-        assert "37%" in trace and "22%" in trace and "bitmap" in trace
+        assert "Standalone Book" in trace and ( "Time: 03h 00m" if full else "Time: 03h 12m") in trace and "Time: 01h 00m" in trace
+        assert ("63%" if full else "37%") in trace and "22%" in trace and "bitmap" in trace
+        if full:
+            meta=(folder/"server-books-meta").read_bytes()
+            bank=struct.unpack_from("<I",meta,12)[0]
+            cache=folder/f"server-books-{bank}-0"
+            saved=cache.read_bytes()
+            assert saved[:len(book_payload)]==book_payload
+            cover=folder/("server-cover-"+"ab"*16+".bin")
+            assert cover.is_file() and cover.read_bytes()[16:20]==struct.pack("<HH",64,96)
+            current=run(str(host),app,root,keys=b"ddb",portrait=True,installed=True)
+            assert "All Devices" in current and "63%" in current and "3h 0m" in current,current[-5000:]
+            selected=run(str(host),app,root,keys=b"dddddcnnncb",portrait=True,installed=True)
+            assert "Reading Stats" in selected and "3h 0m" in selected and "63%" in selected and "All Devices" in selected,selected[-6000:]
+            remote=run(str(host),app,root,keys=b"dddddnncb",portrait=True,installed=True)
+            assert "Remote Only" in remote and "Remote Author" in remote and "84%" in remote and "Books tracked: 8" in remote and "src 64x96" in remote,remote[-3500:]
+            # Corrupt page is ignored, without making an HTTP request.
+            cache.write_bytes(saved[:-1]+bytes([saved[-1]^1]))
+            local=run(str(host),app,root,keys=b"ddb",portrait=True,installed=True)
+            assert "63%" not in local and "37%" in local and "Local" in local,local[-5000:]
+            cache.write_bytes(saved)
+            # A local-only hash must not resurrect a deleted server book.
+            original_offsets=offsets.read_bytes()
+            offsets.write_bytes(original_offsets[:20]+bytes.fromhex("ba"*16)+original_offsets[36:])
+            rich_path=sd/"test-native-rich-books.bin"
+            original_rich=rich_path.read_bytes()
+            rich_path.write_bytes(original_rich[:364]+record("Deleted Local Book","/books/removed.epub","",3600,2200))
+            try:
+                missing=run(str(host),app,root,keys=b"ddddd"+b"n"*8+b"b",portrait=True,installed=True)
+                assert "Deleted Local Book" not in missing and "Books tracked: 8" in missing,missing[-3500:]
+            finally:
+                offsets.write_bytes(original_offsets)
+                rich_path.write_bytes(original_rich)
         # Full-row fill follows physical focus; a missing cached cover gets
         # the same 24x36 stack-of-books illustration on any firmware.
         def row_frame(keys, touch=False):
@@ -114,7 +161,10 @@ def main(sdk,app):
             rich.write_bytes(record("Same Title","/books/dune.epub","",11520,10000)+
                              record("Same Title","/books/removed.epub","",3600,6100))
             duplicate=row_frame(b"dddddb")
-            assert duplicate.count("Same Title")==2 and "61%" in duplicate and "src 24x36" in duplicate,duplicate
+            if full:
+                assert "Dungeon Crawler Carl Book 1" in duplicate and "Standalone Book" in duplicate and "61%" in duplicate,duplicate
+            else:
+                assert duplicate.count("Same Title")==2 and "61%" in duplicate and "src 24x36" in duplicate,duplicate
         finally:
             rich.write_bytes(original)
         for keys,expected,launch in (
@@ -183,7 +233,7 @@ def main(sdk,app):
                 assert match and legend and int(match[2])+int(match[4])+5<=int(legend[1]),frame
                 trace=run(str(host),app,root,keys=b"dddddb",portrait=True,installed=True)
                 frame=trace.split("refresh")[-2]
-                assert "Books • Local" in frame and "Standalone Book" in frame
+                assert ("Books" if full else "Books • Local") in frame and "Standalone Book" in frame
                 cover=re.search(r"bitmap (\d+),(\d+) (\d+)x(\d+) src",frame)
                 assert cover and int(cover[4])>=76,frame
                 assert int(cover[3])*3<=int(cover[4])*2+2
@@ -209,7 +259,7 @@ def main(sdk,app):
         result=run(str(host),app,root,keys=b"dddd"+b"r"*12+b"b",touch=True,portrait=True,installed=True)
         assert oldest.strftime("%B %Y") in result.split("refresh")[-2], result[-5000:]
         assert "< Prev" in touch and "Next >" in touch
-        assert "This Device" in touch and "Books • Local" in touch,touch[-5000:]
+        assert "This Device" in touch and ("Books" if full else "Books • Local") in touch,touch[-5000:]
         # A reader with no RTC and no dated sessions still has a server calendar.
         undated=bytearray(summary)
         struct.pack_into("<II",undated,8,0,0)

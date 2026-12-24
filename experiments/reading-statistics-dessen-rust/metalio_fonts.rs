@@ -1,6 +1,6 @@
 // Optional, SD-backed bitmap typography for the 684x1216 panel.
 // Keep the native Dessen font path on all other displays and for unsupported scripts.
-const METALIO_FONT_CAP: usize = 280 * 1024;
+const METALIO_FONT_CAP: usize = 248 * 1024;
 const MF_COUNT: usize = 203;
 const MF_RECORD: usize = 10;
 const MF_FACE: usize = 2 + MF_COUNT * MF_RECORD;

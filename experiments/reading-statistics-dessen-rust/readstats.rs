@@ -53,6 +53,8 @@ include!("history_checkpoint.rs");
 include!("native_history.rs");
 include!("history_upload.rs");
 include!("crosspoint_sync.rs");
+#[cfg(not(universal))]
+include!("server_books.rs");
 include!("server.rs"); // Account-scoped server totals; local offline fallback.
 fn next_page(page: i32, local_only: bool) -> i32 { match page { 5 if local_only => if cfg!(universal){1}else{9}, 9 => 1, 5 => 7, 7 => 0, 6 => 7, _ => page + 1 } }
 fn prev_page(page: i32, local_only: bool) -> i32 { match page { 1 if local_only => if cfg!(universal){5}else{9}, 9 => 5, 0 => 7, 6 => 7, 7 => 5, _ => page - 1 } }
@@ -547,6 +549,14 @@ pub extern "C" fn main() -> i32 {
     let mut book_filter=BookFilter::new();
     let manage_books=ui.rich_books && st.native_stats;
     let mut book_error=false;
+    #[cfg(not(universal))]
+    let mut selected_detail:Option<(Current,i32,bool)>=None;
+    #[cfg(not(universal))]
+    let mut home_doc:Option<[u8;16]>=None;
+    #[cfg(not(universal))]
+    let mut home_doc_checked=false;
+    #[cfg(not(universal))]
+    let mut home_combined:Option<(Current,i32)>=None;
     let mut calendar_all = true;
     let mut calendar_offset = 0u32; // months before the current month
     // Original hosts collapse front and side keys. Confirm selects a temporary
@@ -595,7 +605,11 @@ pub extern "C" fn main() -> i32 {
         if page!=5 {if previous_page==5 && manage_books {carousel.select(carousel.selected,&mut home.rec);carousel_record=true;} book_filter.ready=false;}
         if previous_page!=page && browse_mode==1 {browse_mode=0;}
         previous_page = page;
-        let capture = !book_error && !book_confirm && confirm == Confirmation::None && capture_sleep && work!=NetworkWork::MonthSync && work!=NetworkWork::HistoryUpload &&
+        #[cfg(not(universal))]
+        let showing_detail=selected_detail.is_some();
+        #[cfg(universal)]
+        let showing_detail=false;
+        let capture = !showing_detail && !book_error && !book_confirm && confirm == Confirmation::None && capture_sleep && work!=NetworkWork::MonthSync && work!=NetworkWork::HistoryUpload &&
             !choose_sleep;
         let restore_page=page;
         let restore_month=calendar_offset;
@@ -606,9 +620,17 @@ pub extern "C" fn main() -> i32 {
             calendar_offset=0;
             current_cover_loaded=false;
         }
-        if book_error {
+        if showing_detail {
+            #[cfg(not(universal))]
+            if let Some((selected,pct,combined))=selected_detail {
+            let row=&home.rec[128..492];
+            let title=&row[12..12+row[10].min(80) as usize];
+            let series=&row[268..364];let series=&series[..series.iter().position(|&b|b==0).unwrap_or(series.len())];
+            ui.book_stats_render(true,&home.cover[..home.cover_n],title,if book_filter.index(book_selected,st.book_count,&home.rec[..128])>=REMOTE{field_text(&row[92..140])}else{b""},series,pct,&selected,st.date_known,st.log_source&&!combined,combined);
+            }
+        } else if book_error {
             ui.network_dialog(5,b"Book unavailable",b"Cannot open book or save book list.",false,b"Continue");
-        } else if book_confirm && book_action!=4 {
+        } else if book_confirm && book_action!=5 {
             ui.book_actions(&home.cover,book_action,book_filter.hidden);
         } else if book_confirm {
             let n=home.cover[10].min(80) as usize;
@@ -636,8 +658,20 @@ pub extern "C" fn main() -> i32 {
         } else if page == 0 {
             current_cover_loaded = false;
             if !carousel_record {carousel.select(carousel.selected,&mut home.rec);carousel_record=true;}
+            #[cfg(not(universal))]
+            let doc=if paired && !standard && !ui.sleep_render && server.book_stats_supported && carousel.count>0 && book_cache_meta(pairing.scope()).is_some() {
+                carousel.document(&home.rec,&mut home.cover)
+            }else{None};
+            #[cfg(not(universal))]
+            let combined=doc.and_then(|id|cached_book(pairing.scope(),&id,&mut home.cover));
+            #[cfg(not(universal))]
+            let cover_key=doc.and_then(|id|cover_id_for_hash(pairing.scope(),&id,&mut home.cover)).map(|id|(pairing.scope(),id));
+            #[cfg(universal)]
+            let cover_key=None;
+            #[cfg(universal)]
+            let combined=None;
             ui.overall_preview(carousel, &home.rec, &server,
-                               pairing.phase == PairPhase::Paired, &mut home.cover,sync_url);
+                               pairing.phase == PairPhase::Paired, &mut home.cover,sync_url,combined,cover_key);
         } else if page == 7 {
             ui.settings_page(&settings, &server, mode, settings_focus, sleep_capture_supported, upload_supported, history_message, history_refresh,manage_books,sync_url);
         } else if page == 6 {
@@ -646,16 +680,33 @@ pub extern "C" fn main() -> i32 {
             if page == 2 && !current_cover_loaded {
                 if carousel_record {home.reload();carousel_record=false;}
                 home.cover_n=0;
+                #[cfg(not(universal))]
+                {home_combined=if paired && !standard && server.book_stats_supported && !ui.sleep_render && book_cache_meta(pairing.scope()).is_some() {
+                    if !home_doc_checked{home_doc=logged_book_id(&home.rec[home.f[0].0..home.f[0].1],&mut home.cover);home_doc_checked=true;}
+                    home_doc.and_then(|id|cached_book(pairing.scope(),&id,&mut home.cover))
+                }else{None};}
                 if home.has_book() {
                 let cover_limit = ((ui.content_bottom() - (13 + ui.ls + ui.lt) - 33) * 35 / 100 - 20).clamp(40, 150);
                 let (start, end) = home.f[0];
-                let n = dsn_book_cover(&home.rec[start..end], cover_limit, &mut home.cover);
+                #[cfg(not(universal))]
+                let cached_n=if paired && !standard && !ui.sleep_render{home_doc.and_then(|id|cover_id_for_hash(pairing.scope(),&id,&mut home.cover)).map_or(0,|id|server_cover(pairing.scope(),&id,&mut home.cover))}else{0};
+                #[cfg(universal)]
+                let cached_n=0;
+                let n = if cached_n>4{cached_n}else{dsn_book_cover(&home.rec[start..end], cover_limit, &mut home.cover)};
                 #[cfg(not(universal))]
                 let n = if local_only && n<=4 {cached_cover(&home.rec[start..end],cover_limit,&mut home.cover)}else{n};
                 home.cover_n = if n > 4 { (n as usize).min(home.cover.len()) } else { 0 };
                 }
                 current_cover_loaded = true;
             }
+            #[cfg(not(universal))]
+            if page==2 && !ui.sleep_render && paired {
+                if let Some((combined,pct))=home_combined {
+                    let (shown,all)=if combined.found {(&combined,true)}else{(&detail,false)};
+                    ui.book_stats_render(home.has_book(),&home.cover[..home.cover_n],home.field(1),home.field(2),home.field(4),if pct>=0{pct}else{home.percent},shown,all||st.date_current,!all&&!st.native_stats,all);
+                }else{ui.dashboard_render(&st,&home,&detail,page-1,month_day,have_clock);}
+            }else{ui.dashboard_render(&st, &home, &detail, page - 1, month_day, have_clock);}
+            #[cfg(universal)]
             ui.dashboard_render(&st, &home, &detail, page - 1, month_day, have_clock);
         } else {
             if page == 5 { current_cover_loaded = false; }
@@ -665,12 +716,16 @@ pub extern "C" fn main() -> i32 {
             } else { true };
             if page==5 && manage_books && books_ready && !book_filter.ready{
                 if !book_filter.load(st.book_count,&mut home.cover,&mut home.rec[..128]){book_filter.excluded=0;book_error=true;continue;}
+                #[cfg(not(universal))]
+                if !book_filter.hidden && paired && !standard && server.book_stats_supported && !ui.sleep_render{
+                    book_filter.merged=build_library(pairing.scope(),st.book_count,&home.rec[..128],&mut home.cover);
+                }
                 let count=book_filter.count(st.book_count);
                 book_selected=book_selected.min(count.saturating_sub(1));
                 book_offset=(book_selected/ui.books_capacity())*ui.books_capacity();
             }
             dsn_clear();
-            ui.header(if page==5 && book_filter.hidden{8}else{page});
+            ui.header(if page==5 && book_filter.hidden{8}else if page==5 && book_filter.merged.is_some(){10}else{page});
             // With no reliable RTC, the validated offline server snapshot can
             // supply the month for All Devices even if this reader has no dates.
             let mut calendar_base=if have_clock {st.end}else{0};
@@ -716,7 +771,8 @@ pub extern "C" fn main() -> i32 {
                 current_cover_loaded=false;
                 ui.calendar_page(&st,shown_year,shown_month,shown_day,server_calendar && calendar_all,&home.cover[..size],&local_days,browse_mode==1);
             }else{
-                ui.extra_page(&st, page - 1, book_offset,book_selected, books_ready,&book_filter,&home.rec[..128], &mut home.cover);
+                let scope=if paired && !standard && server.book_stats_supported && !ui.sleep_render {pairing.scope()}else{0};
+                ui.extra_page(&st, page - 1, book_offset,book_selected, books_ready,&book_filter,&home.rec[..128], &mut home.cover,scope);
             }
         }
         if capture {
@@ -729,9 +785,9 @@ pub extern "C" fn main() -> i32 {
             continue;
         }
         if work == NetworkWork::None {
-            ui.draw_footer(if page==5 && book_filter.hidden{8}else{page}, carousel.count, paired, choose_sleep || (book_confirm && book_action!=4),
-                           book_error || (book_confirm && book_action==4) || confirm != Confirmation::None,
-                           browse_mode,have_clock,book_filter.count(st.book_count)>ui.books_capacity());
+            if showing_detail{let _=dsn_button_hints(b"Back\nBack\n\n");}else{ui.draw_footer(if page==5 && book_filter.hidden{8}else{page}, carousel.count, paired, choose_sleep || (book_confirm && book_action!=5),
+                           book_error || (book_confirm && book_action==5) || confirm != Confirmation::None,
+                           browse_mode,have_clock,book_filter.count(st.book_count)>ui.books_capacity());}
         }
         dsn_refresh();
         if work==NetworkWork::HistoryUpload {
@@ -753,6 +809,8 @@ pub extern "C" fn main() -> i32 {
                 history_refresh=Some(server.fetch_combined(&pairing,home,&mut progress));
             }else if history_refresh==Some(true) && !calendar_attempted{server.fetch_calendar(&pairing,&mut home.cover);}
             let _ = dsn_reading_stats_read(4,0,&mut []);
+            #[cfg(not(universal))]
+            if history_refresh==Some(true) && server.book_stats_supported && !pairing.rejected.get(){let _=refresh_book_pages(&pairing,&mut home.cover);}
             #[cfg(not(universal))]
             if history_refresh==Some(true) && (history_message==HISTORY_OK || history_message==HISTORY_ALREADY_UPLOADED) && !pairing.rejected.get(){
                 ui.refresh_overlay(&st,&server,month_day,home.overlay_scratch());
@@ -804,6 +862,8 @@ pub extern "C" fn main() -> i32 {
                 match server.fetch_standard(&mut pairing,&mut home.cover,&mut progress){Ok(())=>{was_paired=true;true},Err(message)=>{history_message=message;false}}
             }else{server.fetch_combined(&pairing,home,&mut progress)};
             #[cfg(not(universal))]
+            if refreshed && server.book_stats_supported && !pairing.rejected.get(){let _=refresh_book_pages(&pairing,&mut home.cover);}
+            #[cfg(not(universal))]
             if refreshed && !pairing.rejected.get(){
                 ui.refresh_overlay(&st,&server,month_day,home.overlay_scratch());
             }
@@ -834,12 +894,19 @@ pub extern "C" fn main() -> i32 {
                 break;
             }
             let e = dsn_wait_event();
+            #[cfg(not(universal))]
+            if selected_detail.is_some(){
+                if e&255==2 || e&255==1 || (e&255==5 && (((e>>8)&0xfff) as i32) < G+55 && (((e>>20)&0xfff) as i32) < 13+ui.ls+ui.lt){
+                    selected_detail=None;home.reload();carousel_record=false;current_cover_loaded=false;book_filter.ready=false;break;
+                }
+                continue;
+            }
             if book_error {
                 if ui.modal_decision(e,b"Continue",false)==0{continue;}
                 book_error=false;break;
             }
-            if book_confirm && book_action!=4{
-                let k=e&255;let count=if book_filter.hidden{2}else{4};
+            if book_confirm && book_action!=5{
+                let k=e&255;let count=if book_filter.hidden{2}else if cfg!(universal){4}else{5};
                 if k==2{book_confirm=false;break;}
                 if matches!(k,3|4|7|8){
                     book_action=(book_action+if matches!(k,4|7){1}else{count-1})%count;
@@ -854,7 +921,31 @@ pub extern "C" fn main() -> i32 {
                     }
                 }
                 if !apply{continue;}
-                if book_action==0 && !book_filter.hidden{book_action=4;break;}
+                if book_action==0 && !book_filter.hidden{book_action=5;break;}
+                #[cfg(not(universal))]
+                if !book_filter.hidden && book_action==3 {
+                    let index=book_filter.index(book_selected,st.book_count,&home.rec[..128]);
+                    let mut key=[0u8;20];
+                    if dsn_reading_stats_read(8,index,&mut key)==20 {
+                        let id:[u8;16]=key[..16].try_into().unwrap();
+                        home.rec[128..492].copy_from_slice(&home.cover[..364]);
+                        let row=&home.rec[128..492];let path=book_row_path(row);
+                        let live=book_row_progress(row);let old=u16::from_le_bytes([row[8],row[9]]) as i32;
+                        let pct=if live>=0{live}else if old<=10000{(old+50)/100}else{-1};
+                        let cached=if paired && !standard && server.book_stats_supported{cached_book(pairing.scope(),&id,&mut home.cover)}else{None};
+                        let synced_pct=cached.as_ref().map_or(pct,|(_,p)|if *p>=0{*p}else{pct});
+                        if let Some((stats,_))=cached.filter(|(stats,_)|stats.found) {selected_detail=Some((stats,synced_pct,true));}
+                        else if let Some(stats)=native_book_detail(&id,st.end){selected_detail=Some((stats,synced_pct,false));}
+                        #[cfg(not(universal))]
+            if selected_detail.is_some(){
+                            let limit=((ui.content_bottom()-(13+ui.ls+ui.lt)-33)*35/100-20).clamp(40,150);
+                            let n=match cover_id_for_hash(pairing.scope(),&id,&mut home.cover){Some(doc)=>server_cover(pairing.scope(),&doc,&mut home.cover),None=>0};
+                            let n=if n>4{n}else if path.is_empty(){0}else{dsn_book_cover(path,limit,&mut home.cover)};
+                            home.cover_n=if n>4 && n as usize<=home.cover.len(){n as usize}else{0};
+                        }else{book_error=true;home.reload();carousel_record=false;book_filter.ready=false;}
+                    }else{book_error=true;}
+                    book_confirm=false;break;
+                }
                 if (book_filter.hidden && book_action==0) || (!book_filter.hidden && matches!(book_action,1|2)){
                     let mode=if book_filter.hidden{0}else{book_action};
                     let index=book_filter.index(book_selected,st.book_count,&home.rec[..128]);
@@ -966,9 +1057,30 @@ pub extern "C" fn main() -> i32 {
                     selected=book_offset+((y-top)/ui.book_row_height()) as u32;
                 }
                 let index=book_filter.index(selected,st.book_count,&home.rec[..128]);
-                if index<st.book_count && native_ensure_books(st.end,&mut home.cover) &&
-                    dsn_reading_stats_read(9,index,&mut home.cover[..364])==364 {
-                    book_selected=selected;book_action=0;book_confirm=true;
+                #[cfg(not(universal))]
+                if index>=REMOTE && index!=u32::MAX{
+                    let scope=pairing.scope();
+                    if let Some(r)=remote_record(scope,index,&mut home.cover){
+                        let p=le32(r,44);
+                        let detail=Current{found:true,secs:le32(r,16),sessions:le32(r,20),turns:0,active:le32(r,24),
+                            periods:[le32(r,28),le32(r,32),le32(r,36),le32(r,40)]};
+                        let row=&mut home.rec[128..492];row.fill(0);
+                        row[10]=field_text(&r[68..148]).len() as u8;
+                        row[12..92].copy_from_slice(&r[68..148]);
+                        row[92..140].copy_from_slice(&r[148..196]);
+                        row[268..328].copy_from_slice(&r[196..256]);
+                        let id:[u8;16]=r[48..64].try_into().unwrap();
+                        home.cover_n=server_cover(scope,&id,&mut home.cover).max(0) as usize;book_selected=selected;
+                        selected_detail=Some((detail,if p<=10000{((p+50)/100) as i32}else{-1},true));
+                    }else{book_error=true;}
+                    break;
+                }
+                if index<st.book_count && native_ensure_books(st.end,&mut home.cover) {
+                    #[cfg(not(universal))]
+                    let n=library_local_row(if book_filter.merged.is_some(){pairing.scope()}else{0},index,&mut home.cover);
+                    #[cfg(universal)]
+                    let n=dsn_reading_stats_read(9,index,&mut home.cover[..364]);
+                    if n==364 {book_selected=selected;book_action=0;book_confirm=true;}
                 }
                 break;
             }

@@ -91,6 +91,7 @@ static OVERVIEW_KEYS: [&[u8]; 9] = [
 ];
 struct ServerOverall {
     calendar_supported: bool,
+    book_stats_supported: bool,
     standard: bool,
     attempted: bool,
     attempts: u8,
@@ -116,7 +117,7 @@ struct ServerOverall {
 impl ServerOverall {
     #[inline(never)]
     fn new() -> Self {
-        Self { calendar_supported: false, standard:false, attempted: false, attempts: 0, available: false, last_synced: 0, icon_revealed: false, total_seconds: 0, month_seconds: 0,
+        Self { calendar_supported: false, book_stats_supported:false, standard:false, attempted: false, attempts: 0, available: false, last_synced: 0, icon_revealed: false, total_seconds: 0, month_seconds: 0,
             month_active_days: 0, current_streak: 0, books: 0, sessions: 0,
             page_turns: 0, best_day_seconds: 0, daily_average_seconds: 0, longest_streak:MISSING_STAT, today_seconds:MISSING_STAT,#[cfg(not(universal))] books_finished:MISSING_STAT,finished_this_year:MISSING_STAT,finished_year:0 }
     }
@@ -163,6 +164,7 @@ impl ServerOverall {
             let [total_seconds, month_seconds, month_active_days, current_streak,
                 books, sessions, page_turns, best_day_seconds, daily_average_seconds] = values;
             self.calendar_supported = json_u32(payload,b"calendar_version")==Some(1);
+            self.book_stats_supported=json_u32(payload,b"book_stats_version")==Some(2);
             self.last_synced = json_u32(payload, b"fetched_at").or_else(|| json_u32(payload, b"synced_at")).unwrap_or(0);
             self.total_seconds = total_seconds;
             self.month_seconds = month_seconds;
@@ -198,6 +200,7 @@ impl ServerOverall {
         writer.field(b"synced_at",self.last_synced as u64);
         writer.field(b"fetched_at",self.last_synced as u64);
         writer.field(b"calendar_version",u64::from(self.calendar_supported));
+        writer.field(b"book_stats_version",2*u64::from(self.book_stats_supported));
         if self.today_seconds!=MISSING_STAT{writer.field(b"today_seconds",self.today_seconds as u64);}
         #[cfg(not(universal))]
         {

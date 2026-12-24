@@ -69,6 +69,18 @@ fn native_load(st: &mut Stats, book: &[u8], anchor: u32, scratch: &mut [u8]) -> 
     Some(detail)
 }
 
+#[inline(never)]
+#[cfg(not(universal))]
+fn native_book_detail(id:&[u8;16],anchor:u32)->Option<Current>{
+    let mut hex=[0u8;32];encode_book_id(id,&mut hex);
+    if dsn_reading_stats_start(&hex,anchor)!=0{return None;}
+    let mut summary=[0u8;192];
+    if dsn_reading_stats_read(1,0,&mut summary)!=192 || le32(&summary,0)!=1{return None;}
+    let sessions=native_u32(&summary,112);
+    Some(Current{found:sessions>0,secs:native_u32(&summary,104),sessions,turns:0,active:le32(&summary,20),
+        periods:[native_u32(&summary,128),native_u32(&summary,136),native_u32(&summary,144),native_u32(&summary,152)]})
+}
+
 // Network operations can release the native snapshot to make room for Wi-Fi.
 #[inline(never)]
 fn native_ensure_books(anchor: u32, scratch: &mut [u8]) -> bool {
