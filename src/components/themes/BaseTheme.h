@@ -43,6 +43,7 @@ struct ThemeMetrics {
 
   int contentSidePadding;
   int listRowHeight;
+  int listWithSubtitleRowHeight;
   // FreeInkUI list shape, consumed by uiThemeTokens() for screens rendered
   // through FreeInkApp: the theme supplies geometry and selection style, the
   // uiScale fonts supply the sizes. Plain data by design — the eventual
@@ -97,6 +98,7 @@ struct ThemeMetrics {
   bool keyboardCenteredText;
   int keyboardVerticalOffset;
   int keyboardTextFieldWidthPercent;
+  int keyboardWidthPercent;
 
   float popupTopOffsetRatio;
   int popupMarginX;
@@ -165,6 +167,7 @@ constexpr ThemeMetrics values = {.batteryWidth = 15,
                                  .previewHeightPercent = 30,
                                  .contentSidePadding = 20,
                                  .listRowHeight = 30,
+                                 .listWithSubtitleRowHeight = 50,
                                  .listRowGap = 0,
                                  .listRowRadius = 0,
                                  .listInset = 0,
@@ -176,6 +179,8 @@ constexpr ThemeMetrics values = {.batteryWidth = 15,
                                  .headerSidePadding = 18,
                                  .headerUnderlineSize = 0,
                                  .headerTitleAlign = 1,  // centered
+                                 .headerBatterySide = 0,
+                                 .headerClockCentered = false,
                                  .menuRowHeight = 45,
                                  .menuSpacing = 8,
                                  .tabSpacing = 10,
@@ -199,6 +204,7 @@ constexpr ThemeMetrics values = {.batteryWidth = 15,
                                  .keyboardCenteredText = false,
                                  .keyboardVerticalOffset = -13,
                                  .keyboardTextFieldWidthPercent = 85,
+                                 .keyboardWidthPercent = 94,
                                  .popupTopOffsetRatio = 0.075f,
                                  .popupMarginX = 15,
                                  .popupMarginY = 15,

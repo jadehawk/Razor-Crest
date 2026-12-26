@@ -340,8 +340,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t orientation = PORTRAIT;
   // Auto rotation keeps orientation as the last physical 0..3 direction.
   uint8_t autoRotate = 0;
-  // Button layouts (front layout retained for migration only)
-  uint8_t frontButtonLayout = BACK_CONFIRM_LEFT_RIGHT;
+  // Button layouts
   uint8_t sideButtonLayout = PREV_NEXT;
   uint8_t frontButtonFollowOrientation = 0;
   uint8_t sideButtonFollowOrientation = 0;
@@ -416,10 +415,6 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t readerMenuStyle = READER_MENU_LIST;
   // SD card font family name (empty = use built-in fontFamily)
   char sdFontFamilyName[32] = "";
-#if CROSSPOINT_DESSEN_APPS
-  // Absolute SD path of a dessen app to use as the home screen (empty = firmware home).
-  char customHomeApp[256] = {0};
-#endif
   // SD card font family to use for the whole UI (menus, home);
   // empty = the built-in UI font. Bound to the UI font slots at boot and on
   // change. Independent of the reader font above.
