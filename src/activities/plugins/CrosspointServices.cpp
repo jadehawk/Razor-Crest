@@ -814,7 +814,9 @@ static std::string cachedBookThumbnail(const std::string& path, uint32_t height)
   std::string best;
   uint32_t bestDistance = UINT32_MAX;
   for (HalFile entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
-    if (entry.isDirectory() || entry.size() < sizeof(BmpHeader)) continue;
+    // BMP file header (14), info header (40), and minimum two-color palette (8).
+    constexpr size_t minThumbnailHeaderBytes = 14 + 40 + 8;
+    if (entry.isDirectory() || entry.size() < minThumbnailHeaderBytes) continue;
     char name[64] = {};
     const size_t len = entry.getName(name, sizeof(name) - 1);
     if (len >= sizeof(name)) continue;

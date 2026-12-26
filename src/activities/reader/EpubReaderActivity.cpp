@@ -1142,7 +1142,7 @@ void EpubReaderActivity::loop() {
         const auto* link = EpubReaderUtils::linkAtPoint(currentPageLinks, touchX, touchY, currentPageLinkMarginLeft,
                                                         currentPageLinkMarginTop);
         if (link) {
-          tappedHref = link->href;
+          tappedHref = link->href();
         }
       }
       if (!tappedHref.empty()) {
