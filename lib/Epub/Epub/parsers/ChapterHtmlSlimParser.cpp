@@ -2345,8 +2345,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
         blockStyle.alignment = CssTextAlign::Center;
       }
       self->applyBlockFontScale(blockStyle, cssStyle, name);
-      // Decorative block spans inside a heading stay with the remaining opener and body.
-      if (strcmp(name, "span") == 0 && self->headingDepth != INT_MAX) blockStyle.keepWithNext = true;
+      // Heading state is inherited by nested blocks through getCombinedBlockStyle.
       self->openBoxScope(blockStyle, cssStyle);
       const auto accumulated =
           self->blockStyleStack.back().getCombinedBlockStyle(blockStyle, BlockStyle::CombineAxis::Horizontal);

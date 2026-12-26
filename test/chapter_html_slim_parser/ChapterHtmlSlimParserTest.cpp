@@ -982,9 +982,9 @@ TEST_F(ChapterBlockDecorationTest, PublisherStyledChapterOpenerKeepsSeparateCent
   EXPECT_STREQ(numeral.wordText(0), "II");
   EXPECT_EQ(numeral.getBlockStyle().alignment, CssTextAlign::Center);
   EXPECT_EQ(numeral.getBlockStyle().marginTop, 100);
-  EXPECT_TRUE(numeral.getBlockStyle().keepWithNext);
-  EXPECT_TRUE(title.getBlockStyle().keepWithNext);
-  EXPECT_TRUE(subtitle.getBlockStyle().keepWithNext);
+  EXPECT_TRUE(numeral.getBlockStyle().isHeading);
+  EXPECT_TRUE(title.getBlockStyle().isHeading);
+  EXPECT_TRUE(subtitle.getBlockStyle().isHeading);
   EXPECT_EQ(title.getBlockStyle().alignment, CssTextAlign::Center);
   ASSERT_EQ(title.wordCount(), 2u);
   EXPECT_STREQ(title.wordText(0), "NOW.");
