@@ -61,7 +61,7 @@ assert "props.status.battery.color = dark ? fui::Color::White : fui::Color::Blac
 
 # Native trailing actions fit below the status strip without adding any height.
 assert "BaseTheme::headerStatusTopY(renderer) + BaseTheme::HEADER_STATUS_HEIGHT" in catalog
-assert "BaseTheme::headerStatusTopY(renderer) + BaseTheme::HEADER_STATUS_HEIGHT" in library
+assert "catalogScreenHeader(screen, renderer, headerTitle(), search, rebuild, ACTION_BACK);" in library
 
 # RoundedRaff uses the same native status row even with a null Home title.
 rounded = read("src/components/themes/roundedraff/RoundedRaffTheme.cpp")
@@ -117,7 +117,7 @@ assert re.search(
 )
 assert "const Rect sceneArea{0, 0, renderer.getScreenWidth(), rect.y + rect.height};" in base
 assert "metrics.homeTopPadding - metrics.topPadding" in home
-assert "if (touch) {" in theme and "if (externalActive) {" in theme
+assert "if (touch && externalActive) {" in theme and "if (externalActive) {" in theme
 
 # Example of the X4Pro discrepancy: 9-pixel inset + 62-pixel band = 71.
 assert max(56, 9 + 62) == 71
@@ -126,13 +126,12 @@ assert max(56, 9 + 62) == 71
 # lose catalog Back, trailing action, or library Back/Search/Rebuild routing.
 assert "BaseTheme::drawExternalHeaderScene(" in catalog
 assert "HeaderBackTapTarget::set(0, 0, 58" in catalog
-assert "action.action = trailingAction;" in catalog
+assert "action.action = button.action;" in catalog
 assert "fui::button(screen.frame()," in catalog
-assert "BaseTheme::drawExternalHeaderScene(" in library
-assert "screen.frame().hit(" in library and "ACTION_BACK, 0, fui::InputTouch" in library
-assert "action.action = ACTION_SEARCH;" in library
-assert "action.action = ACTION_REBUILD;" in library
-assert "HeaderBackTapTarget::clear();" in library
+assert "screen.frame().hit(" in catalog and "backAction, 0, fui::InputTouch" in catalog
+assert "search = {fui::bitmapFromIcon(icon_search_32), ACTION_SEARCH};" in library
+assert "rebuild = {fui::bitmapFromIcon(icon_refresh_cw_32), ACTION_REBUILD};" in library
+assert "HeaderBackTapTarget::clear();" in catalog
 assert "tx >= x && tx < x + w" in hit
 
 # The frontlight has no Back action and preserves the themed header.

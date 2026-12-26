@@ -9,6 +9,7 @@
 
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
+#include "SettingLabels.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 

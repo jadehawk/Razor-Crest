@@ -95,7 +95,8 @@ namespace {
 // v80: Small caps measure with a smaller font size when one exists.
 // v81: Combine Razor-Crest visibility and upstream first-line small caps and text transform.
 // v82: Support final shaping of Arabic ae (U+06D5); invalidate prior Razor-Crest v81 layouts.
-constexpr uint8_t SECTION_FILE_VERSION = 82;
+// v83: Heading and table-cell metadata for reading guidelines.
+constexpr uint8_t SECTION_FILE_VERSION = 83;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects

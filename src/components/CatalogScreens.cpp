@@ -15,38 +15,40 @@
 
 namespace fui = freeink::ui;
 
-fui::Insets catalogContentMargin() {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  return {static_cast<int16_t>(metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing), 0,
-          static_cast<int16_t>(metrics.buttonHintsHeight), 0};
-}
-
 void catalogScreenHeader(UiAppHost::UiScreen& screen, const GfxRenderer& renderer, const char* title,
-                         const fui::BitmapRef& trailingIcon, const fui::ActionId trailingAction) {
+                         const CatalogHeaderButton& trailing, const CatalogHeaderButton& adjacent,
+                         const fui::ActionId backAction) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   // Keep the installed theme's full header on touch screens. The emblem
   // replaces the stock back arrow visually but remains a Back touch target.
   if (BaseTheme::drawExternalHeaderScene(
           renderer, Rect{0, 0, renderer.getScreenWidth(), metrics.topPadding + metrics.headerHeight}, title)) {
-    if (gpio.hasTouch())
-      HeaderBackTapTarget::set(0, 0, 58, metrics.topPadding + metrics.headerHeight);
-    else
-      HeaderBackTapTarget::clear();
-    if (trailingIcon && trailingAction != fui::NO_ACTION) {
+    HeaderBackTapTarget::clear();
+    if (gpio.hasTouch()) {
+      if (backAction == fui::NO_ACTION)
+        HeaderBackTapTarget::set(0, 0, 58, metrics.topPadding + metrics.headerHeight);
+      else
+        screen.frame().hit(fui::Rect{0, 0, 58, static_cast<int16_t>(metrics.topPadding + metrics.headerHeight)},
+                           backAction, 0, fui::InputTouch);
+    }
+    const auto drawAction = [&](const CatalogHeaderButton& button, int inset) {
+      if (!button.icon || button.action == fui::NO_ACTION) return;
       fui::ButtonProps action;
-      action.icon = trailingIcon;
-      action.action = trailingAction;
+      action.icon = button.icon;
+      action.action = button.action;
       action.styles = fui::plainStyles(fui::Paint::solid(fui::Color::White));
       action.minTouchSize = screen.theme().minTouchSize;
       const int top = BaseTheme::headerStatusTopY(renderer) + BaseTheme::HEADER_STATUS_HEIGHT;
       const int height = std::max(1, metrics.topPadding + metrics.headerHeight - top);
       const int size = std::min(48, height);
       fui::button(screen.frame(),
-                  fui::Rect{static_cast<int16_t>(renderer.getScreenWidth() - 164),
+                  fui::Rect{static_cast<int16_t>(renderer.getScreenWidth() - inset),
                             static_cast<int16_t>(top + (height - size) / 2), static_cast<int16_t>(size),
                             static_cast<int16_t>(size)},
                   action);
-    }
+    };
+    drawAction(trailing, 164);
+    drawAction(adjacent, 220);
     screen.setContentMarginFromScreen(
         fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing), 0,
                     static_cast<int16_t>(metrics.buttonHintsHeight), 0});
@@ -64,26 +66,30 @@ void catalogScreenHeader(UiAppHost::UiScreen& screen, const GfxRenderer& rendere
                                                fui::Rect{frameRect.x, static_cast<int16_t>(metrics.topPadding),
                                                          frameRect.width, static_cast<int16_t>(metrics.headerHeight)},
                                                header);
-  // Back button on touch boards, as on every GUI.drawHeader screen: the rect
-  // goes to HeaderBackTapTarget, which MappedInputManager folds into
-  // Button::Back, so each page's own Back handling applies (leaving a list,
-  // cancelling a download). The action id only makes the header paint the
-  // button; no screen registers it.
+  HeaderBackTapTarget::clear();
   if (gpio.hasTouch()) {
-    static constexpr fui::ActionId PAINT_ONLY_BACK = 0xFFFF;
     header.leadingIcon = fui::bitmapFromIcon(icon_header_back_32);
-    header.leadingAction = PAINT_ONLY_BACK;
-    // Every state identical, like the trailing icon: no filled active box,
-    // and a tap flash (never cleared, since no handler owns this action)
-    // renders the same as the resting state instead of sticking.
+    header.leadingAction = backAction;
+    // Without its own action, the rect goes to HeaderBackTapTarget, which
+    // MappedInputManager folds into Button::Back, so each page's own Back
+    // handling applies (leaving a list, cancelling a download). The action id
+    // only makes the header paint the button; no screen registers it.
+    if (backAction == fui::NO_ACTION) {
+      static constexpr fui::ActionId PAINT_ONLY_BACK = 0xFFFF;
+      header.leadingAction = PAINT_ONLY_BACK;
+      HeaderBackTapTarget::set(frameRect.x, metrics.topPadding, band.x + 4 + header.leadingSize - frameRect.x,
+                               band.y + 4 + header.actionOffsetY + header.leadingSize - metrics.topPadding);
+    }
+    // Every state identical, like the trailing icons: no filled active box,
+    // and a tap flash on the paint-only button (never cleared, since no
+    // handler owns its action) renders the same as the resting state.
     header.leadingStyles = fui::plainStyles(fui::Paint::solid(fui::Color::Black));
-    HeaderBackTapTarget::set(frameRect.x, metrics.topPadding, band.x + 4 + header.leadingSize - frameRect.x,
-                             band.y + 4 + header.actionOffsetY + header.leadingSize - metrics.topPadding);
   }
-  if (trailingIcon && trailingAction != fui::NO_ACTION) {
-    header.trailingIcon = trailingIcon;
-    header.trailingAction = trailingAction;
-  }
+  // fui::header skips a button that has no icon or no action.
+  header.trailingIcon = trailing.icon;
+  header.trailingAction = trailing.action;
+  header.trailingAdjacentIcon = adjacent.icon;
+  header.trailingAdjacentAction = adjacent.action;
   header.titleText = theme.titleText;
   header.titleText.align = theme.headerTitleAlign;
   header.styles = theme.popup;
@@ -95,7 +101,7 @@ void catalogScreenHeader(UiAppHost::UiScreen& screen, const GfxRenderer& rendere
   header.sidePadding = theme.headerSidePadding;
   header.minTouchSize = theme.minTouchSize;
   fui::header(screen.frame(), band, header);
-  screen.setContentMarginFromScreen(catalogContentMargin());
+  screen.setContentMarginFromScreen(UiAppHost::fullWidthContentMargin());
 }
 
 void catalogCenteredBlock(UiAppHost::UiScreen& screen, const std::initializer_list<CatalogLine> lines) {

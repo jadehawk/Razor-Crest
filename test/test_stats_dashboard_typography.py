@@ -55,13 +55,13 @@ assert "const int valueY = dividerY + 8;" in dashboard
 assert "const int labelY = valueY + renderer.getLineHeight(NOTOSANS_14_FONT_ID) + 2;" in dashboard
 
 # Wider X3 hint boxes use available horizontal space before font fallback.
-assert "const int buttonWidth = wide ? 120 : 106;" in base_theme
-assert "constexpr int wideButtonPositions[] = {12, 140, 268, 396};" in base_theme
+assert "hint_layout::allocate(renderer.getScreenWidth(), 8, 8, needed, wide ? 120 : 106)" in base_theme
+assert "const int buttonWidth = boxes[i].width;" in base_theme
 wide_positions = (12, 140, 268, 396)
 assert wide_positions[0] >= 0 and wide_positions[-1] + 120 <= 528
 assert all(wide_positions[i + 1] - (wide_positions[i] + 120) == 8 for i in range(3))
-assert "renderer.getTextWidth(NOTOSANS_12_FONT_ID, label) <= maxTextWidth" in base_theme
+assert "renderer.getTextWidth(NOTOSANS_12_FONT_ID, label) < renderer.getTextWidth(fontId, label)" in base_theme
 assert "textFont = NOTOSANS_12_FONT_ID;" in base_theme
-assert "renderer.wrappedText(textFont, label, maxTextWidth, 2)" in base_theme
+assert "renderer.truncatedText(textFont, label, maxTextWidth)" in base_theme
 
 print("Statistics typography, summary borders, X3 button hints PASS")

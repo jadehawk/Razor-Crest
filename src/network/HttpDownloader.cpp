@@ -193,7 +193,8 @@ bool HttpDownloader::fetchUrl(const std::string& url, const DataCallback& onData
 #if CROSSPOINT_DESSEN_APPS
 HttpDownloader::DownloadError HttpDownloader::downloadRestricted(const std::string& url, const std::string& destination,
                                                                  size_t* bytesOut, size_t maxBytes,
-                                                                 const std::atomic<bool>* cancelFlag) {
+                                                                 const std::atomic<bool>* cancelFlag,
+                                                                 const std::vector<Header>& headers) {
   if (bytesOut) *bytesOut = 0;
   const std::string temporary = destination + ".part";
   HalFile file;
@@ -201,7 +202,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadRestricted(const std::stri
   size_t written = 0;
   bool tooBig = false, writeFailed = false;
   const int status = request(
-      "GET", url, {}, nullptr, 0,
+      "GET", url, headers, nullptr, 0,
       [&](const uint8_t* data, size_t size) {
         if (size > maxBytes - written) {
           tooBig = true;
@@ -216,10 +217,13 @@ HttpDownloader::DownloadError HttpDownloader::downloadRestricted(const std::stri
       },
       cancelFlag);
   const bool closed = file.close();
-  if (status < 200 || status >= 300 || tooBig || writeFailed || !closed ||
+  if ((cancelFlag && cancelFlag->load(std::memory_order_relaxed)) ||
+      status < 200 || status >= 300 || written == 0 || tooBig || writeFailed || !closed ||
       !Storage.replaceFile(temporary.c_str(), destination.c_str())) {
     Storage.remove(temporary.c_str());
-    return tooBig ? TOO_BIG : writeFailed || !closed ? FILE_ERROR : HTTP_ERROR;
+    return cancelFlag && cancelFlag->load(std::memory_order_relaxed) ? ABORTED :
+           tooBig ? TOO_BIG : writeFailed || !closed ? FILE_ERROR :
+           status == 401 || status == 403 ? UNAUTHORIZED : HTTP_ERROR;
   }
   if (bytesOut) *bytesOut = written;
   return OK;
@@ -354,12 +358,10 @@ HttpDownloader::DownloadError HttpDownloader::postToFile(const std::string& url,
   return OK;
 }
 
-HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& url, const std::string& destPath,
-                                                             ProgressCallback progress, const bool* cancelFlag,
-                                                             const std::string& username, const std::string& password,
-                                                             const std::vector<Header>& headers,
-                                                             bool downgradeRedirectsToHttp, size_t* bytesOut,
-                                                             size_t maxBytes) {
+HttpDownloader::DownloadError HttpDownloader::downloadToFile(
+    const std::string& url, const std::string& destPath, ProgressCallback progress, const bool* cancelFlag,
+    const std::string& username, const std::string& password, const std::vector<Header>& headers,
+    bool downgradeRedirectsToHttp, size_t* bytesOut, size_t maxBytes, const std::function<bool()>& shouldAbort) {
   if (bytesOut) *bytesOut = 0;
   LOG_DBG("HTTP", "Downloading: %s -> %s", url.c_str(), destPath.c_str());
 
@@ -375,6 +377,8 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
 
   size_t written = 0;
   bool tooBig = false;
+  // fetchResumable hides response headers, but the client it configures is
+  // alive while its body reaches the sink, so read Content-Disposition there.
   g_lastContentDisposition.clear();
   freeink::SecureHttpClient* client = nullptr;
   freeink::FetchSink sink;
@@ -401,8 +405,8 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
   sink.progress = progress;
 
   size_t downloaded = 0;
-  const DownloadError result =
-      runGetSecure(url, username, password, headers, sink, cancelFlag, &downloaded, downgradeRedirectsToHttp, &client);
+  const DownloadError result = runGetSecure(url, username, password, headers, sink, cancelFlag, &downloaded,
+                                            downgradeRedirectsToHttp, &client, shouldAbort);
   // Close before any remove() on the same path; DESTRUCTOR_CLOSES_FILE would
   // otherwise close only after the remove. A failed rewind leaves no open handle.
   if (file.isOpen()) file.close();

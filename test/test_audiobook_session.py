@@ -6,6 +6,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src/activities/settings"
 STUBS = {
+    "audio/AudioOwner.h": "#pragma once\nnamespace audiocore { enum class AudioUser { Audiobook }; }\nstruct OwnerStub { void claim(audiocore::AudioUser) {} void release(audiocore::AudioUser) {} }; inline OwnerStub AUDIO_OWNER;\n",
+    "audio/ReadAloudService.h": "#pragma once\nstruct SpeechStub { bool tasksStuck() const {return false;} bool isActive() const {return false;} void stop() {} }; inline SpeechStub READ_ALOUD;\n",
     "BoardConfig.h": "#pragma once\n#define FREEINK_DEVICE_METALIO_EINK4_PLUS 1\n",
     "HalMemory.h": """#pragma once
 #include <memory>
@@ -303,10 +305,10 @@ def test_audiobook_session():
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content)
         test = tmp / "test.cpp"
-        test.write_text(TEST)
+        test.write_text(TEST + "\nvoid AudiobookSession::addToRecents() {}\n")
         exe = tmp / "session_test"
         subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
-                        "-fsanitize=address,undefined", "-I", str(tmp), "-I", str(SRC),
+                        "-fsanitize=address,undefined", "-I", str(tmp), "-I", str(SRC), "-I", str(ROOT / "src"),
                         "-I", str(ROOT / "lib/CompressedAudio/src"),
                         str(SRC / "AudiobookSession.cpp"), str(test), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)

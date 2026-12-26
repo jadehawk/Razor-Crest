@@ -175,6 +175,7 @@ class EpubReaderActivity final : public ReaderActivity {
   uint16_t buildViewportHeight = 0;
   bool partialRebuildStartFailed = false;
 
+  int fallbackSpineIndex = -1; // Keep unreadable saved progress until the reader moves.
   int lastObservedSpineIndex = -1;
   int lastObservedPage = -1;
   int lastObservedPageCount = -1;
@@ -242,6 +243,12 @@ class EpubReaderActivity final : public ReaderActivity {
   ChapterPosition chapterPosition() const;
   int bookPercentFor(const ChapterPosition& position) const;
   void openReaderMenu();
+  // reopenMenu: return to the reader menu on exit, else repaint the page.
+  void openTextSettings(bool reopenMenu);
+  void openBookmarks(bool reopenMenuOnCancel);
+#if FREEINK_CAP_TOUCH
+  bool onTapZoneAction(tap_zones::Action action) override;
+#endif
   // Toolbar reader menu (see Overlay above).
   bool usesToolbarMenu() const;
   // The toolbar and its panels are UI drawn over the page: on a gray-UI panel

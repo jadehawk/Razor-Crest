@@ -12,6 +12,7 @@ class XtcReaderActivity final : public ReaderActivity {
   std::shared_ptr<Xtc> xtc;
   uint32_t currentPage = 0;
   uint32_t lastObservedPage = 0;
+  bool progressKnown = false;
   xtc::MemoryRecovery memoryRecovery;
 
   void renderPage();

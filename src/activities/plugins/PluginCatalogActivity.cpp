@@ -439,7 +439,8 @@ std::vector<PluginRef> discoverPlugins(const std::vector<PluginLocations::Entry>
     // manifest.json first, then device.json overrides (on-device authority).
     if (e.hasManifest) readPluginMetadata(e.dir + "/manifest.json", ref);
     if (e.hasDevice) readPluginMetadata(ref.manifestPath, ref, true);
-    // Reserve the chevron for device-launchable catalogs, not README-only rows.
+    // Reserve the chevron for device-launchable catalogs and on-device apps,
+    // not README-only rows.
     bool launchable = ref.deviceKind == PluginLocations::DeviceKind::Catalog;
 #if CROSSPOINT_DESSEN_APPS
     launchable = launchable || !ref.appPath.empty();
@@ -5590,7 +5591,7 @@ void PluginCatalogActivity::buildPlainListScreen(UiScreen& screen) {
   browseViewportTop.store(top);
   browseViewportItems.store(visibleItems);
 
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.items = rowItems.data();
   props.count = static_cast<uint16_t>(items.size());
   props.topIndex = top;
@@ -5631,15 +5632,14 @@ void PluginCatalogActivity::buildBrowsingScreen(UiScreen& screen) {
     return;
   }
 
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.items = rowItems.data();
   props.count = static_cast<uint16_t>(rowItems.size());
   props.action = ACTION_ROW;
-  props.inputMask = state == State::PLUGIN_PICKER ? static_cast<uint16_t>(fui::InputTouch | fui::InputLongPress)
-                                                  : static_cast<uint16_t>(fui::InputTouch);
   props.valueInset = 8;  // air between the nav chevron and the row edge
   if (state == State::BROWSING) props.rowStyles = selectionStyles(screen.theme().listRow);
   if (state == State::PLUGIN_PICKER) {
+    props.inputMask = fui::InputTouch | fui::InputLongPress;
     props.rowStyles = selectionStyles(screen.theme().listRow);
     props.rowStyles.disabled.background = fui::Paint::solid(fui::Color::LightGray);
     props.rowStyles.disabled.foreground = fui::Paint::solid(fui::Color::Black);

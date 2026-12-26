@@ -51,6 +51,9 @@ class DessenAppActivity final : public Activity {
   void stopNetworkWork();
   static void runNetworkWork(void* context);
   void leaveApp();
+  bool pendingHeld = false;
+  bool fetchBackPending = false;
+  bool fetchHomePending = false;
   void openKeyboard();  // service asked for text input
   void openWifiPicker();
   bool storeOverlayFrame();  // best effort, under RenderLock

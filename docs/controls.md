@@ -10,7 +10,7 @@ options depend on the device.
 - **Side buttons** contains the reader layout, orientation, and page-turn long press.
   On Metalio E-Ink4-Plus it also contains **Shortcut Button** (Press, Double Press,
   Long Press), which offers the same actions as Home button gestures.
-- **Taps and gestures** contains **Touch controls while reading** and the page/menu gestures.
+- **Taps and gestures** contains **Touch controls while reading**, the swipe options, and **Tap Zones**.
 
 On touch devices with a frontlight, **Edge Swipes for Light** in **Taps and
 gestures** lets a vertical slide along the left screen edge set the brightness

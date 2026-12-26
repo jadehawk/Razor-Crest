@@ -43,8 +43,8 @@ class SuspensionTests(unittest.TestCase):
         self.assertIn("size > MAX_NETWORK_REQUEST", request)
         self.assertIn("permissions_.allowsHandoff()", request)
         self.assertIn("cap > guestSize - offset", request)
-        self.assertIn("netStart(first.c_str()", request)
-        self.assertIn("fetchStart(first.c_str()", request)
+        self.assertIn("netStartText(first", request)
+        self.assertIn("fetchStartText(first", request)
 
     def test_response_is_bound_to_origin_and_manifest(self):
         restore = APP.split("bool DessenAppActivity::restoreContinuation()",1)[1].split("#else",1)[0]

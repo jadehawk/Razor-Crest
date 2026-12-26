@@ -3,6 +3,7 @@
 
 #include <Bitmap.h>
 #include <BookKey.h>
+#include <CoverToBmpConverter.h>
 #include <Crypto.h>  // freeink::content::Crypto, RsaKeyPairDer
 #include <DeviceSecret.h>
 #include <Epub.h>
@@ -1313,7 +1314,63 @@ int CrosspointServices::kosyncAccount(uint8_t* out, uint32_t cap) {
   return 8;
 }
 
-int CrosspointServices::netStart(const char* head, const uint8_t* body, uint32_t bn, uint8_t* resp, uint32_t cap) {
+// Convert the checked upstream METHOD\0URL\0name\0value\0...\0 format
+// into the existing permission-checked, serializable request representation.
+static bool decodeDessenRequest(const char* request, uint32_t len, std::string& text) {
+  if (!request || len < 4 || len > 1026) return false;
+  const char* p = request;
+  const char* end = request + len;
+  auto next = [&](std::string_view& token) {
+    if (p >= end) return false;
+    const auto* stop = static_cast<const char*>(memchr(p, 0, end - p));
+    if (!stop) return false;
+    token = std::string_view(p, stop - p);
+    p = stop + 1;
+    return true;
+  };
+  std::string_view method, url, name, value;
+  if (!next(method) || !next(url) || method.empty() || url.empty()) return false;
+  text.assign(method);
+  text += ' ';
+  text += url;
+  while (next(name)) {
+    if (name.empty()) return p == end && text.size() <= 1024;
+    if (!next(value)) return false;
+    text += '\n';
+    text += name;
+    text += ':';
+    text += value;
+  }
+  return false;
+}
+
+int CrosspointServices::netStart(const char* request, uint32_t len, const uint8_t* body, uint32_t bn,
+                                 uint8_t* resp, uint32_t cap) {
+  std::string text;
+  if (!decodeDessenRequest(request, len, text)) return DSN_ERR_INVALID;
+  return netStartText(text.c_str(), body, bn, resp, cap);
+}
+
+int CrosspointServices::fetchStart(const char* request, uint32_t len, const char* dest) {
+  std::string text;
+  if (!decodeDessenRequest(request, len, text)) return DSN_ERR_INVALID;
+  return fetchStartText(text, dest);
+}
+
+int CrosspointServices::imageConvert(const char* src, const char* dest, uint32_t height) {
+  if (!src || !dest || resolve(src) || resolve(dest) || height > 2048 ||
+      !permissions_.allows(src, DessenPermissions::Access::Read) ||
+      !permissions_.allows(dest, DessenPermissions::Access::Write) ||
+      !permissions_.allows(dest, DessenPermissions::Access::Delete) ||
+      !permissions_.allows(std::string(dest) + ".tmp", DessenPermissions::Access::Write) ||
+      !permissions_.allows(std::string(dest) + ".tmp", DessenPermissions::Access::Delete))
+    return DSN_ERR_DENIED;
+  if (!Storage.exists(src) || strcmp(src, dest) == 0) return DSN_ERR_IO;
+  if (Storage.exists(dest) && !Storage.remove(dest)) return DSN_ERR_IO;
+  return CoverToBmpConverter::coverFileToBmpFile(src, dest, static_cast<int>(height)) ? 0 : DSN_ERR_FORMAT;
+}
+
+int CrosspointServices::netStartText(const char* head, const uint8_t* body, uint32_t bn, uint8_t* resp, uint32_t cap) {
   const std::string_view request(head ? head : "");
   const size_t space = request.find(' ');
   const size_t end = request.find_first_of("\r\n");
@@ -1371,7 +1428,13 @@ int CrosspointServices::netBatchStart(const uint8_t* plan, uint32_t planLen, con
   return dessen::kPending;
 }
 
-int CrosspointServices::fetchStart(const char* url, const char* dest) {
+int CrosspointServices::fetchStartText(const std::string& request, const char* dest) {
+  if (!request.starts_with("GET ")) return DSN_ERR_INVALID;
+  const auto end = request.find('\n');
+  const auto fetchUrl = request.substr(4, end == request.npos ? end : end - 4);
+  const char* url = fetchUrl.c_str();
+  const int valid = executeNet(request, nullptr, 0, nullptr, 4, false, true);
+  if (valid < 0) return valid;
   if (!url || !dest || !permissions_.allowsUrl(url) || !permissions_.allows(dest, DessenPermissions::Access::Write) ||
       !permissions_.allows(dest, DessenPermissions::Access::Delete) ||
       !permissions_.allows(std::string(dest) + ".part", DessenPermissions::Access::Write) ||
@@ -1391,6 +1454,7 @@ int CrosspointServices::fetchStart(const char* url, const char* dest) {
   pending_ = Op::Fetch;
   done_ = false;
   url_ = url;
+  head_ = request;
   dest_ = dest;
   return dessen::kPending;
 }
@@ -1637,7 +1701,7 @@ bool CrosspointServices::exportNetworkRequest(std::unique_ptr<uint8_t[]>& data, 
   const bool batch = pending_ == Op::NetBatch;
   const bool net = pending_ == Op::Net || batch;
   if (!net && pending_ != Op::Fetch) return false;
-  const auto& first = net ? head_ : url_;
+  const auto& first = head_;
   const bool configuredSync = !batch && net && std::string_view(first).starts_with(dessenKosync::PREFIX);
   const uint32_t a = first.size(), b = configuredSync ? sizeof(kosyncScope_) : net ? bodySize_ : dest_.size();
   if (!a || a > 1024 || b > (net ? 8192u : 255u)) return false;
@@ -1699,7 +1763,7 @@ bool CrosspointServices::importNetworkRequest(const uint8_t* data, uint32_t size
           (first == dessenKosync::ACCOUNT || first == dessenKosync::SERVER) ||
           kosyncAccount(scope, sizeof(scope)) != 8 || memcmp(scope, second, sizeof(scope)))
         return false;
-      if (netStart(first.c_str(), nullptr, 0, nullptr, cap) != dessen::kPending ||
+      if (netStartText(first.c_str(), nullptr, 0, nullptr, cap) != dessen::kPending ||
           memcmp(kosyncScope_, second, sizeof(scope)))
         return false;
     } else {
@@ -1709,13 +1773,13 @@ bool CrosspointServices::importNetworkRequest(const uint8_t* data, uint32_t size
         if (!detachedBody_) return false;
         memcpy(detachedBody_.get(), second, b);
       }
-      if (netStart(first.c_str(), detachedBody_.get(), b, nullptr, cap) != dessen::kPending) return false;
+      if (netStartText(first.c_str(), detachedBody_.get(), b, nullptr, cap) != dessen::kPending) return false;
     }
     outOffset_ = offset;
   } else {
     if (!b || offset || cap || memchr(second, 0, b)) return false;
     const std::string dest(reinterpret_cast<const char*>(second), b);
-    if (fetchStart(first.c_str(), dest.c_str()) != dessen::kPending) return false;
+    if (fetchStartText(first.starts_with("GET ") ? first : "GET " + first, dest.c_str()) != dessen::kPending) return false;
   }
   interactiveWifi_ = (fields[0] & 0x100u) != 0;
   networkDetached_ = true;
@@ -2068,11 +2132,23 @@ bool CrosspointServices::serviceAsyncWork() {
         result_ = DSN_ERR_IO;
         break;
       }
+      std::vector<HttpDownloader::Header> headers;
+      for (size_t pos = head_.find('\n'); pos != std::string::npos;) {
+        const size_t start = pos + 1;
+        pos = head_.find('\n', start);
+        const auto line = head_.substr(start, pos == std::string::npos ? pos : pos - start);
+        const auto colon = line.find(':');
+        if (colon == std::string::npos) continue;
+        const auto value = line.find_first_not_of(" \t", colon + 1);
+        headers.emplace_back(line.substr(0, colon), value == std::string::npos ? "" : line.substr(value));
+      }
       const auto error = HttpDownloader::downloadRestricted(
           url_, dest_, &bytes, permissions_.isSharedCredential(dest_) ? MAX_SHARED_CREDENTIAL_SIZE : 16u * 1024 * 1024,
-          &networkCancelled_);
+          &networkCancelled_, headers);
       result_ = error == HttpDownloader::OK        ? static_cast<int>(bytes)
                 : error == HttpDownloader::TOO_BIG ? DSN_ERR_TOO_BIG
+                : error == HttpDownloader::ABORTED ? DSN_ERR_CANCELLED
+                : error == HttpDownloader::UNAUTHORIZED ? DSN_ERR_DENIED
                                                    : DSN_ERR_IO;
       break;
     }
@@ -2158,6 +2234,21 @@ void CrosspointServices::drawButtonHints(freeink::ui::DrawTarget&, const freeink
   // the user's settings say which key each is on.
   const auto keys = hintInput_->mapLabels(labels[0], labels[1], labels[2], labels[3]);
   GUI.drawButtonHints(*hintRenderer_, keys.btn1, keys.btn2, keys.btn3, keys.btn4);
+}
+
+// The rect comes from the binding, cut to the safe area in the panel
+// coordinates taps are read in; an empty one clears the target. The render
+// pass that called it hands it on (showBackButton). HeaderBackTapTarget::contains
+// reaches 12 px past every side of what it holds, so that much comes off here:
+// a tap is Back exactly inside the app's rect, as on the desktop runner (a rect
+// under 25 px keeps one pixel, so it reaches a little past its edges).
+int CrosspointServices::backButton(const freeink::ui::Rect& rect) {
+  constexpr int kPad = 12;
+  const int padX = rect.width > 2 * kPad ? kPad : (rect.width - 1) / 2;
+  const int padY = rect.height > 2 * kPad ? kPad : (rect.height - 1) / 2;
+  back_[0] = rect.x + padX, back_[1] = rect.y + padY;
+  back_[2] = rect.width - 2 * padX, back_[3] = rect.height - 2 * padY;
+  return 0;
 }
 
 #endif  // CROSSPOINT_DESSEN_APPS

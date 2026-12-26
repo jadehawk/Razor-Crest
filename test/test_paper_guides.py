@@ -31,13 +31,13 @@ fields = (
 for field, label in fields:
     assert f"uint8_t {field} =" in settings_h, field
     assert settings_list.count(f'"{field}"') == 1, field
-    assert f"&CrossPointSettings::{field}" in settings_list, field
+    assert f"&S::{field}" in settings_list, field
     assert f"{label}:" in english, label
 
 # Generic persistence uses the shared visitor; no new JSON store or SD file.
 storage = (root / "src/CrossPointSettings.cpp").read_text(encoding="utf-8")
 assert storage.count("forEachBaseSetting(visit);") == 2
-assert all(".withWebHidden()" in settings_list[settings_list.index(f'"{field}"'):settings_list.index(f'"{field}"') + 80] for field in ("paperGuidesMode", "paperGuidesDotted"))
+assert all("WEB_HIDDEN" in settings_list[settings_list.index(f'"{field}"'):settings_list.index(f'"{field}"') + 80] for field in ("paperGuidesMode", "paperGuidesDotted"))
 
 # The reader has one Decorators entry, with an independent Paper Guides child.
 assert "Decorators," in settings_actions
@@ -62,7 +62,7 @@ paint = reader.split("void EpubReaderActivity::renderContents(", 1)[1]
 bw_guides = paint.index("drawPaperGuides(0, renderer.getDisplayHeight());")
 bw_clippings = paint.index("drawClippingHighlights(*page", bw_guides)
 bw_text = paint.index("renderWeightedPage();", bw_clippings)
-assert "page->render(renderer, fontId" in paint.split("const auto renderWeightedPage =", 1)[1].split("};", 1)[0]
+assert "EpubReaderUtils::renderPage(renderer, *page, fontId" in paint.split("const auto renderWeightedPage =", 1)[1].split("};", 1)[0]
 assert bw_guides < bw_clippings < bw_text
 assert "auto renderGrayscalePass = [&](const int stripTop, const int stripBottom)" in paint
 assert "drawPaperGuides(stripTop, stripBottom);" in paint

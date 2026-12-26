@@ -73,6 +73,9 @@ DessenAppActivity::DessenAppActivity(GfxRenderer& renderer, MappedInputManager& 
       appPath(std::move(appPath)),
       homeLauncher(homeLauncher),
       uiTarget(makeUiTarget(renderer)) {
+#ifdef BOARD_HAS_PSRAM
+  host.setPsram(true);
+#endif
   // Fixed-size app fonts are independent of theme font scaling.
 #ifndef OMIT_FONTS
   uiTarget.setFont(fui::GfxRendererTarget::FONT_NOTOSANS_12, NOTOSANS_12_FONT_ID);
@@ -633,6 +636,11 @@ bool DessenAppActivity::handleHomeGesture() {
   // (like pressing Home on the built-in Home) instead of dropping to the default
   // home. The escape hatches are a long Back press and a top-left header long-press (see loop()).
   // A normal plugin app still returns false so the Home gesture exits it.
+  if (networkRunning.load(std::memory_order_acquire) && services && services->fetchPending()) {
+    fetchHomePending = !homeLauncher;
+    services->cancelNetwork();
+    return true;
+  }
   return homeLauncher;
 }
 
@@ -654,7 +662,8 @@ void DessenAppActivity::openKeyboard() {
     // A keyboard is an explicit native screen, so take a best-effort snapshot here.
     if (!frameStored) frameStored = storeOverlayFrame();
   }
-  auto kbd = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, services->keyboardPrompt());
+  const char* prompt = services->keyboardPrompt().c_str();
+  auto kbd = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, prompt);
   if (!kbd) {
     RenderLock lock;
     services->cancelText();
@@ -716,9 +725,20 @@ void DessenAppActivity::loop() {
   }
 
   if (networkRunning.load(std::memory_order_acquire)) {
-    if (!networkDone.load(std::memory_order_acquire)) return;
+    if (!networkDone.load(std::memory_order_acquire)) {
+      if (services->fetchPending() && mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+        fetchBackPending = true;
+        services->cancelNetwork();
+      }
+      return;
+    }
     networkRunning.store(false, std::memory_order_release);
     networkTask = nullptr;
+    if (fetchHomePending) {
+      fetchHomePending = false;
+      onGoHome();
+      return;
+    }
     if (leaveAfterNetwork) {
       leaveApp();
       return;
@@ -766,6 +786,7 @@ void DessenAppActivity::loop() {
   using Button = MappedInputManager::Button;
   using SwipeDir = MappedInputManager::SwipeDir;
   snap.confirm = mappedInput.wasReleased(Button::Confirm);
+  const bool confirmHeld = snap.confirm && mappedInput.getHeldTime() >= 500;
   snap.back = mappedInput.wasReleased(Button::Back);
   snap.prev = mappedInput.wasReleased(Button::Left);
   snap.next = mappedInput.wasReleased(Button::Right);
@@ -847,6 +868,10 @@ void DessenAppActivity::loop() {
       }
       return;
     }
+    if (state == dessen::State::Waiting && fetchBackPending) {
+      snap.back = true;
+      fetchBackPending = false;
+    }
     if (state == dessen::State::Waiting && !hasEvent(snap) && appSwipe == dessen::FreeInkHost::SwipeNone &&
         host.timerInterval() && millis() - lastWakeMs >= host.timerInterval()) {
       lastWakeMs = millis();
@@ -860,6 +885,7 @@ void DessenAppActivity::loop() {
         pendingSwipe == dessen::FreeInkHost::SwipeNone) {
       pendingInput = snap;
       pendingSwipe = appSwipe;
+      pendingHeld = confirmHeld;
     }
     deliver =
         state == dessen::State::Waiting && (hasEvent(pendingInput) || pendingSwipe != dessen::FreeInkHost::SwipeNone);
@@ -981,8 +1007,10 @@ void DessenAppActivity::render(RenderLock&&) {
   dessen::State state = dessen::State::Running;
   for (int i = 0; i < MAX_STEPS_PER_RENDER; i++) {
     const bool waitingForInput = host.state() == dessen::State::Waiting;
+    if (waitingForInput && pendingHeld) host.markHeld();
     state = host.step(uiTarget, device, pendingInput, pendingSwipe, STEP_BUDGET);
     if (waitingForInput) {
+      pendingHeld = false;
       pendingInput = fui::InputSnapshot{};
       pendingSwipe = dessen::FreeInkHost::SwipeNone;
     }
@@ -1001,6 +1029,7 @@ void DessenAppActivity::render(RenderLock&&) {
     }
     if (state != dessen::State::Running) break;  // still running: loop() asks for another pass
   }
+  services->showBackButton();
   // We were re-rendered with no new frame of our own while the app is parked —
   // i.e. a system overlay (the frontlight panel) popped and ActivityManager asked
   // us to repaint. The parked app can't redraw itself, so restore its last frame

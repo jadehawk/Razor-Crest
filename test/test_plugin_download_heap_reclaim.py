@@ -53,10 +53,10 @@ class PluginDownloadHeapReclaimTests(unittest.TestCase):
     def test_catalog_and_picker_can_be_restored_from_sd(self):
         picker = function_source("enterPluginPicker")
         transfer = function_source("downloadItem")
-        self.assertIn("installedPlugins = discoverPlugins();", picker)
+        self.assertIn("PluginLocations::scanPlugins()", picker)
         self.assertIn("discoverInstalledExtensions();", picker)
         self.assertIn("if (!parseBrowseResponse()) return;", transfer)
-        self.assertIn("finishDownload(result);", transfer)
+        self.assertIn("finishDownload(result, downloadFailure);", transfer)
 
     def test_tls_guard_is_not_relaxed(self):
         self.assertIn("MIN_TLS_FREE_HEAP = 48 * 1024", HTTP)

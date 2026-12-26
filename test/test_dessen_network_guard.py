@@ -4,15 +4,15 @@ import unittest
 from pathlib import Path
 
 SOURCE = (Path(__file__).resolve().parents[1] /
-          "src/activities/plugins/CrosspointServices.cpp").read_text()
+          "src/activities/plugins/CrosspointServices.cpp").read_text(encoding="utf-8")
 
 
 class DessenNetworkGuardTests(unittest.TestCase):
     def check_guard(self, operation, transport):
-        case = SOURCE.split(f"case Op::{operation}: {{", 1)[1].split("case Op::", 1)[0]
+        case = (SOURCE.split("int CrosspointServices::executeNet(", 1)[1].split("int CrosspointServices::executeNetBatch", 1)[0] if operation == "Net" else SOURCE.split(f"case Op::{operation}: {{", 1)[1].split("case Op::", 1)[0])
         guard = re.search(
             r"if\s*\(WiFi\.status\(\)\s*!=\s*WL_CONNECTED\)\s*\{\s*"
-            r"result_\s*=\s*DSN_ERR_IO;\s*break;\s*\}", case
+            r"(?:return\s+DSN_ERR_IO;|result_\s*=\s*DSN_ERR_IO;\s*break;)\s*\}", case
         )
         self.assertIsNotNone(guard)
         self.assertLess(guard.end(), case.index(transport))
@@ -42,10 +42,10 @@ class DessenNetworkGuardTests(unittest.TestCase):
             ("Fetch", "HttpDownloader::downloadRestricted("),
         ):
             with self.subTest(operation=operation):
-                case = SOURCE.split(f"case Op::{operation}: {{", 1)[1].split("case Op::", 1)[0]
+                case = (SOURCE.split("int CrosspointServices::executeNet(", 1)[1].split("int CrosspointServices::executeNetBatch", 1)[0] if operation == "Net" else SOURCE.split(f"case Op::{operation}: {{", 1)[1].split("case Op::", 1)[0])
                 guard = re.search(
                     r'strncasecmp\([^\n]+?"https:",\s*6\)\s*==\s*0\s*&&\s*!tlsHeapAvailable\(\)\)\s*\{'
-                    r'.*?result_\s*=\s*DSN_ERR_IO;\s*break;\s*\}', case, re.S
+                    r'.*?(?:return NET_ERR_MEMORY;|result_\s*=\s*DSN_ERR_IO;\s*break;)\s*\}', case, re.S
                 )
                 self.assertIsNotNone(guard)
                 self.assertLess(guard.end(), case.index(transport))

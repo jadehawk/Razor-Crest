@@ -53,6 +53,8 @@ class ProgressCheckpoint {
     return true;
   }
 
+  bool hasSavedRecord() const { return saved.valid(); }
+
   bool dirty() const { return latest.valid() && latest != saved; }
 
   // Return false only if an attempted write failed. A forced flush bypasses

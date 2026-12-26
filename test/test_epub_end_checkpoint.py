@@ -18,12 +18,15 @@ code = r"""
 #include <cassert>
 #include <optional>
 #include <cstdint>
+#include <string>
+struct { bool exists(const char*) const { return false; } } Storage;
 #include "ProgressCheckpoint.h"
 #define LOG_ERR(...)
 namespace EpubReaderUtils {
 """ + record + r"""
 }
 struct Book {
+  std::string getCachePath() const { return "/cache"; }
   int getSpineItemsCount() const {return 2;}
   float calculateProgress(int spine,float fraction) const {return (spine+fraction)/2;}
 };
@@ -44,14 +47,15 @@ struct EpubReaderActivity {
   int lastObservedSpineIndex=-1,lastObservedPage=-1,lastObservedPageCount=-1;
   bool lastObservedAtEnd=false;
   std::optional<uint32_t> currentPageVisibleOffset;
-  ProgressCheckpoint checkpoint;
+  int fallbackSpineIndex=-1;
+  ProgressCheckpoint progressCheckpoint;
   ProgressCheckpoint::Record written;
   int writes=0,attempts=0;
   uint32_t now=0;
   bool fail=false;
-  void observeProgress(const ProgressCheckpoint::Record& record,bool urgent){checkpoint.observe(record,now,urgent);}
+  void observeProgress(const ProgressCheckpoint::Record& record,bool urgent){progressCheckpoint.observe(record,now,urgent);}
   bool flushProgressCheckpoint(bool force){
-    return checkpoint.flush(now,force,[&](const auto& record){++attempts;if(fail)return false;written=record;++writes;return true;});
+    return progressCheckpoint.flush(now,force,[&](const auto& record){++attempts;if(fail)return false;written=record;++writes;return true;});
   }
   bool saveProgress(int spineIndex,int currentPage,int pageCount,bool force=true);
   bool onLastPageOfBook() const;
@@ -79,11 +83,11 @@ int main(){
   assert(r.written==EpubReaderUtils::progressRecord(1,98,100,9800));
   // A failed end commit remains dirty and retries at the existing interval.
   r.layout.currentPage=99;r.fail=true;
-  assert(!r.saveProgress(1,99,100,false)&&r.checkpoint.dirty());
+  assert(!r.saveProgress(1,99,100,false)&&r.progressCheckpoint.dirty());
   const int attempts=r.attempts;
   assert(r.flushProgressCheckpoint(false)&&r.attempts==attempts);
   r.fail=false;r.now=ProgressCheckpoint::RETRY_MS;
-  assert(r.flushProgressCheckpoint(false)&&!r.checkpoint.dirty());
+  assert(r.flushProgressCheckpoint(false)&&!r.progressCheckpoint.dirty());
   assert(r.written==EpubReaderUtils::progressRecord(2,0,0));
   // Explicit end (cache deletion or plugin end screen) is canonical even without a section.
   r.section=nullptr;

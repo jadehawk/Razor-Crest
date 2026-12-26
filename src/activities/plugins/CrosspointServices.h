@@ -5,6 +5,7 @@
 #include <freeink/DessenServices.h>
 
 #include "DessenPermissions.h"
+#include "components/HeaderBackTapTarget.h"
 
 class GfxRenderer;
 class MappedInputManager;
@@ -59,6 +60,8 @@ class CrosspointServices : public dessen::Services {
   int fsDelete(const char* path) override;
   int fsAppDir(char* out, uint32_t cap) override;
   int keystore(const char* path, const uint8_t* key, uint32_t n, uint32_t expires) override;
+  // image_convert: the home screen's own cover converter, on the render task as Home runs it.
+  int imageConvert(const char* src, const char* dest, uint32_t height) override;
   // launcher / home
   int recents(char* out, uint32_t cap) override;
   int recentShelf(uint32_t first, uint32_t count, char* out, uint32_t cap) override;
@@ -89,10 +92,10 @@ class CrosspointServices : public dessen::Services {
   int qrBitmap(const char* link, uint32_t length, uint8_t* out, uint32_t cap) override;
   // ---- async: queued on the render task, run on the loop task ----
   int keygenStart(uint32_t bits, uint8_t* pub, uint32_t pubCap, uint8_t* priv, uint32_t privCap) override;
-  int netStart(const char* head, const uint8_t* body, uint32_t bn, uint8_t* resp, uint32_t cap) override;
+  int netStart(const char* request, uint32_t len, const uint8_t* body, uint32_t bn, uint8_t* resp, uint32_t cap) override;
   int netBatchStart(const uint8_t* plan, uint32_t planLen, const uint8_t* body, uint32_t bodyLen,
                     uint8_t* responses, uint32_t responseCap) override;
-  int fetchStart(const char* url, const char* dest) override;
+  int fetchStart(const char* request, uint32_t len, const char* dest) override;
   int textInputStart(const char* prompt, char* out, uint32_t cap) override;
   int poll() override;
 
@@ -146,7 +149,14 @@ class CrosspointServices : public dessen::Services {
   void drawButtonHints(freeink::ui::DrawTarget& target, const freeink::ui::Rect& band,
                        const char* const labels[4]) override;
 
+  int backButton(const freeink::ui::Rect& rect) override;
+  void showBackButton() const { HeaderBackTapTarget::set(back_[0], back_[1], back_[2], back_[3]); }
+  bool fetchPending() const { return pending_ == Op::Fetch && !done_; }
+
  private:
+  int netStartText(const char* head, const uint8_t* body, uint32_t bn, uint8_t* resp, uint32_t cap);
+  int fetchStartText(const std::string& request, const char* dest);
+  int16_t back_[4]{};
   static constexpr size_t MAX_SHARED_CREDENTIAL_SIZE = 4096;
   void cleanupDownload();
   int kosyncAccount(uint8_t* out, uint32_t cap);
@@ -173,8 +183,8 @@ class CrosspointServices : public dessen::Services {
   // Single outstanding async op. Buffers point into guest memory (valid while
   // the VM is parked). Request strings from the syscall stack are copied.
   std::atomic<bool> networkCancelled_{false};
-  Op pending_ = Op::None;
-  bool done_ = false;
+  std::atomic<Op> pending_{Op::None};
+  std::atomic<bool> done_{false};
   int result_ = 0;
   std::string head_, url_, dest_, prompt_;
   uint8_t kosyncScope_[8]{};

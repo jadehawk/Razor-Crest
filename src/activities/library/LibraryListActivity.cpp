@@ -27,10 +27,9 @@
 #include "RecentBooksStore.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
-#include "components/HeaderBackTapTarget.h"
+#include "components/CatalogScreens.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
-#include "components/icons/headerIcons.h"
 #include "components/icons/listIcons.h"
 #include "components/icons/search32.h"
 #include "fontIds.h"
@@ -880,7 +879,7 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   const bool authorGrouped = isAuthorSort(sortOrder);
   const bool grouped = !isRecentSort(sortOrder);
 
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.count = static_cast<uint16_t>(count);
   props.action = ACTION_ROW;
   props.inputMask = fui::InputTouch | fui::InputLongPress;
@@ -1003,75 +1002,14 @@ void LibraryListActivity::formatAuthorHeading(const std::string& author, std::st
 }
 
 void LibraryListActivity::buildHeader(UiScreen& screen) {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  // Theme artwork is authoritative; retain interactive touch actions.
-  if (BaseTheme::drawExternalHeaderScene(
-          renderer, Rect{0, 0, renderer.getScreenWidth(), metrics.topPadding + metrics.headerHeight}, headerTitle())) {
-    HeaderBackTapTarget::clear();
-    if (mappedInput.hasTouch())
-      screen.frame().hit(fui::Rect{0, 0, 58, static_cast<int16_t>(metrics.topPadding + metrics.headerHeight)},
-                         ACTION_BACK, 0, fui::InputTouch);
-    if (!degraded) {
-      fui::ButtonProps action;
-      action.styles = fui::plainStyles(fui::Paint::solid(fui::Color::White));
-      action.minTouchSize = screen.theme().minTouchSize;
-      const int top = BaseTheme::headerStatusTopY(renderer) + BaseTheme::HEADER_STATUS_HEIGHT;
-      const int height = std::max(1, metrics.topPadding + metrics.headerHeight - top);
-      const int16_t size = static_cast<int16_t>(std::min(48, height));
-      const int16_t y = static_cast<int16_t>(top + (height - size) / 2);
-      action.icon = fui::bitmapFromIcon(icon_search_32);
-      action.action = ACTION_SEARCH;
-      fui::button(screen.frame(), fui::Rect{static_cast<int16_t>(renderer.getScreenWidth() - 164), y, size, size},
-                  action);
-      if (mappedInput.hasTouch()) {
-        action.icon = fui::bitmapFromIcon(icon_refresh_cw_32);
-        action.action = ACTION_REBUILD;
-        fui::button(screen.frame(), fui::Rect{static_cast<int16_t>(renderer.getScreenWidth() - 220), y, size, size},
-                    action);
-      }
-    }
-    return;
-  }
-  const auto& theme = screen.theme();
-  fui::HeaderProps header;
-  header.title = headerTitle();
-  header.titleText = theme.titleText;
-  header.titleText.align = theme.headerTitleAlign;
-  header.sidePadding = theme.headerSidePadding;
-  header.minTouchSize = theme.minTouchSize;
-  header.styles = theme.popup;
-  if (header.styles.normal.border.kind == fui::PaintKind::None && theme.headerUnderline > 0) {
-    header.styles.normal.border = fui::Paint::solid(fui::Color::Black);
-    header.styles.normal.borderWidth = theme.headerUnderline;
-  }
-  header.trailingStyles = fui::plainStyles(fui::Paint::solid(fui::Color::Black));
-  header.borderEdges = fui::EdgeBottom;
-  // Same battery/clock band as every GUI.drawHeader screen; the header
-  // heights are unified across themes, so the buttons derive from the band.
-  GUI.applyHeaderStatus(renderer, header);
-  if (mappedInput.hasTouch()) {
-    header.leadingIcon = fui::bitmapFromIcon(icon_header_back_32);
-    header.leadingAction = ACTION_BACK;
-  }
+  CatalogHeaderButton search;
+  CatalogHeaderButton rebuild;
   if (!degraded) {
-    // Keep both touch actions together on the right; button boards reach
-    // rebuild through the row options menu.
-    header.trailingIcon = fui::bitmapFromIcon(icon_search_32);
-    header.trailingAction = ACTION_SEARCH;
-    if (mappedInput.hasTouch()) {
-      header.trailingAdjacentIcon = fui::bitmapFromIcon(icon_refresh_cw_32);
-      header.trailingAdjacentAction = ACTION_REBUILD;
-    }
-    // Vertical placement comes from applyHeaderStatus: buttons center on the
-    // unified band.
+    search = {fui::bitmapFromIcon(icon_search_32), ACTION_SEARCH};
+    // Button boards reach rebuild through the row options menu.
+    if (mappedInput.hasTouch()) rebuild = {fui::bitmapFromIcon(icon_refresh_cw_32), ACTION_REBUILD};
   }
-  const auto frameRect = screen.frame().screen();
-  // Header and tabs share a screen-relative boundary, independent of bezel insets.
-  const fui::Rect band = BaseTheme::headerBand(renderer,
-                                               fui::Rect{frameRect.x, static_cast<int16_t>(metrics.topPadding),
-                                                         frameRect.width, static_cast<int16_t>(metrics.headerHeight)},
-                                               header);
-  fui::header(screen.frame(), band, header);
+  catalogScreenHeader(screen, renderer, headerTitle(), search, rebuild, ACTION_BACK);
 }
 
 void LibraryListActivity::buildScreen(UiScreen& screen) {

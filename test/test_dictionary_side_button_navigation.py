@@ -58,6 +58,7 @@ class GfxRenderer {
   Orientation getOrientation() const { return orientation; }
 };
 
+struct BoardConfig { static bool isMetalioEInk4Plus() { return false; } };
 struct CrossPointSettings {
   enum { PREV_NEXT, NEXT_PREV, SIDE_BUTTONS_DISABLED, NEXT_NEXT, PREV_PREV };
   uint8_t sideButtonLayout = PREV_NEXT;
@@ -200,6 +201,7 @@ int main() {
 with tempfile.TemporaryDirectory() as directory:
     tmp = Path(directory)
     (tmp / "HalGPIO.h").write_text(gpio_stub)
+    (tmp / "HalDisplay.h").write_text("#pragma once\n#define CROSSPOINT_GRAY_UI 0\n")
     (tmp / "dictionary_buttons.cpp").write_text(harness)
     subprocess.run(
         ["c++", "-std=c++20", "-Wall", "-Wextra", "-Werror",

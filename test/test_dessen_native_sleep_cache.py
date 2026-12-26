@@ -106,7 +106,7 @@ class DessenNativeSleepCacheTests(unittest.TestCase):
         scope = capture.index("const GfxRenderer::PhysicalScope physical(renderer);")
         self.assertLess(scope, capture.index("renderer.getScreenWidth()"))
         self.assertLess(scope, capture.index("renderer.getScreenHeight()"))
-        self.assertIn("createBmpHeader(&header, width, height, BmpRowOrder::BottomUp)", capture)
+        self.assertIn("writeBmpHeader(file, width, height, 1, BmpRowOrder::BottomUp)", capture)
         self.assertIn("outY < height", capture)
         self.assertIn("outX < width", capture)
         self.assertIn("srcY * stride + (srcX / 8)", capture)

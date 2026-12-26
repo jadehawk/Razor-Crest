@@ -785,7 +785,7 @@ void KOReaderSyncActivity::buildResultScreen(UiScreen& screen) {
     actions[1].label = tr(STR_UPLOAD_LOCAL);
     actions[1].icon = fui::bitmapFromIcon(icon_upload_24);
     actions[1].actionValue = 1;
-    fui::ListProps actionProps;
+    fui::ListProps actionProps = makeListProps();
     actionProps.items = actions;
     actionProps.count = 2;
     actionProps.selectedIndex = static_cast<int16_t>(selectedOption);
@@ -814,12 +814,11 @@ void KOReaderSyncActivity::buildResultScreen(UiScreen& screen) {
     fui::ListItem action;
     action.label = tr(STR_UPLOAD_LOCAL);
     action.actionValue = 0;
-    fui::ListProps actionProps;
+    fui::ListProps actionProps = makeListProps();
     actionProps.items = &action;
     actionProps.count = 1;
     actionProps.selectedIndex = 0;
     actionProps.action = ACTION_ROW;
-    actionProps.inputMask = fui::InputTouch;
     actionProps.scrollIndicator = false;
     // See the equivalent override above; keeps actionsBand in sync with the
     // row height actually used on non-touch hardware (X3/X4).

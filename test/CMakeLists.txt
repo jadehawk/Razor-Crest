@@ -32,6 +32,7 @@ add_library(crosspoint_test_common INTERFACE)
 target_include_directories(crosspoint_test_common INTERFACE
   ${REPO_ROOT}
   ${REPO_ROOT}/lib
+  ${REPO_ROOT}/lib/Fnv1a
 )
 target_compile_options(crosspoint_test_common INTERFACE
   -Wall
@@ -57,8 +58,10 @@ add_subdirectory(flash_blob_cache)
 add_subdirectory(text_block_display)
 add_subdirectory(opds_filename)
 add_subdirectory(url_utils)
+add_subdirectory(tap_zones)
 add_subdirectory(opds_feed_error)
 add_subdirectory(html_to_plain_text)
+add_subdirectory(fnv1a)
 add_subdirectory(library_text)
 add_subdirectory(library_format)
 add_subdirectory(library_index_file)
@@ -123,6 +126,7 @@ add_subdirectory(image_cache_replay)
 
 add_subdirectory(bmp_to_bmp)
 add_subdirectory(png_to_bmp)
+add_subdirectory(cover_image)
 
 add_subdirectory(sd_card_font)
 add_subdirectory(sd_font_registry)
@@ -135,6 +139,7 @@ add_subdirectory(reader_session)
 add_subdirectory(reader_status_bar)
 add_subdirectory(plugin_catalog_paging)
 add_subdirectory(plugin_event_budget)
+add_subdirectory(chunked_reply)
 add_subdirectory(font_manifest_reader)
 add_subdirectory(plugin_manifest_classification)
 add_subdirectory(plugin_picker_layout)
@@ -187,6 +192,8 @@ add_subdirectory(${REPO_ROOT}/lib/BlePageTurner/test BlePageTurnerTests)
 
 add_test(NAME selection_buttons COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_selection_buttons.py)
 add_test(NAME button_remap_release COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_button_remap_release.py)
+add_test(NAME xtc_saved_page COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_xtc_saved_page.py)
+add_test(NAME epub_saved_page COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_epub_saved_page.py)
 add_test(NAME list_viewport COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_list_viewport.py)
 add_test(NAME HomeMenuFooterLayout COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_home_menu_footer_layout.py)
 add_test(NAME HomeCarouselWrap COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_home_carousel_wrap.py)

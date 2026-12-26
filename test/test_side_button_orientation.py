@@ -20,7 +20,9 @@ preview_start = panel.index("    static constexpr fui::Rotation rotations[]")
 preview_draw = panel[panel.index("      screen.target().bitmap(iconRect", preview_start):
                      panel.index("      // A tile whose function", preview_start)]
 reader = (ROOT / "src/activities/reader/ReaderUtils.h").read_text()
-detect_turn = reader[reader.index("struct FrontPageTurnButtons"):reader.index("struct TouchPageTurn")]
+detect_turn_start = reader.index("struct FrontPageTurnButtons")
+detect_turn_end = reader.index("\n}\n", reader.index("inline PageTurnResult detectPageTurn", detect_turn_start)) + 3
+detect_turn = reader[detect_turn_start:detect_turn_end]
 
 stub = r"""
 #pragma once

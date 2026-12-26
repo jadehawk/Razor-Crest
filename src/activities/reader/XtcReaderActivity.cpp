@@ -325,6 +325,11 @@ void XtcReaderActivity::onReturnFromEndOfBook() {
 
 bool XtcReaderActivity::saveProgress(bool force) {
   if (!xtc) return false;
+  if (!progressKnown && !progressCheckpoint.hasSavedRecord() && currentPage == 0 && Storage.exists((xtc->getCachePath() + "/progress.bin").c_str())) {
+    progressCheckpoint.seed({});
+    LOG_ERR("XTC", "Saved page could not be read; keeping it");
+    return true;
+  }
   uint8_t data[4];
   data[0] = currentPage & 0xFF;
   data[1] = (currentPage >> 8) & 0xFF;
@@ -334,7 +339,9 @@ bool XtcReaderActivity::saveProgress(bool force) {
       currentPage >= lastObservedPage ? currentPage - lastObservedPage : lastObservedPage - currentPage;
   observeProgress(ProgressCheckpoint::Record::fromBytes(data, sizeof(data)), distance > 1);
   lastObservedPage = currentPage;
-  return flushProgressCheckpoint(force);
+  const bool saved = flushProgressCheckpoint(force);
+  if (progressCheckpoint.hasSavedRecord()) progressKnown = true;
+  return saved;
 }
 
 void XtcReaderActivity::loadProgress() {
@@ -347,6 +354,7 @@ void XtcReaderActivity::loadProgress() {
       currentPage =
           uint32_t(data[0]) | (uint32_t(data[1]) << 8) | (uint32_t(data[2]) << 16) | (uint32_t(data[3]) << 24);
       lastObservedPage = currentPage;
+      progressKnown = true;
       if (currentPage >= xtc->getPageCount() && xtc->getPageCount() > 0) {
         currentPage = xtc->getPageCount() - 1;
       }

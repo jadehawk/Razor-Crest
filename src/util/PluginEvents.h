@@ -151,4 +151,9 @@ void drain(GfxRenderer* renderer, DrainKind kind = DrainKind::All, size_t maxEve
 // buffered at a time, and sleep.enter never arms one (no UI then).
 std::string takePendingLaunch();
 
+// Path to the app.bin a launch-mode handler ("mode": "launch") just armed, or
+// "" if none. The UI loop calls this each tick and opens the app; one launch is
+// buffered at a time, and sleep.enter never arms one (no UI then).
+std::string takePendingLaunch();
+
 }  // namespace pluginevents
