@@ -53,7 +53,6 @@ enum class SettingAction {
   ExpandLibrary,
   ExpandConnectivity,
   WallpaperCollection,
-  VcomDiagnostic,
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   AudioTest,
 #endif

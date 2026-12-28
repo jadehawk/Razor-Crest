@@ -84,7 +84,6 @@
 #include "util/SleepScreenSource.h"
 #include "util/SlideSwitch.h"
 #include "util/TaskWatchdog.h"
-#include "util/VcomTrialStorage.h"
 #include "util/Timezones.h"
 
 #if CROSSPOINT_VECTOR_FONTS
@@ -854,9 +853,6 @@ void enterDeepSleep(bool fromTimeout = false) {
 }
 
 void setupDisplayAndFonts(bool seamless = false) {
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  vcomtrial::configure();
-#endif
 #if !FREEINK_MCU_C3
   // C3 resolves its controller in HalGPIO::begin() before SPI claims the
   // display pins. X4 Pro skips that C3-only path, so probe here before

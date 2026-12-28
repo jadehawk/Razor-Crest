@@ -250,7 +250,6 @@ void SettingsActivity::rebuildSettings() {
   addAction(SettingsSection::Reader, StrId::STR_MANAGE_FONTS, SettingAction::DownloadFonts);
   addAction(SettingsSection::Display, StrId::STR_HOME_MENU_BUTTONS, SettingAction::HomeMenuButtons);
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  addAction(SettingsSection::Display, StrId::STR_NONE_OPT, SettingAction::VcomDiagnostic);
   addAction(SettingsSection::General, StrId::STR_NONE_OPT, SettingAction::AudioTest);
 #endif
   if (const auto* scene = UITheme::getInstance().activeExternalScene(); scene && scene->supportsBookCarousel())
@@ -480,7 +479,6 @@ void SettingsActivity::rebuildRowItems() {
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
                    action == SettingAction::AudioTest ? "Audio Test (Experimental)" :
 #endif
-                   action == SettingAction::VcomDiagnostic ? "VCOM Calibration (Experimental)" :
                    action == SettingAction::WallpaperCollection ? "Wallpaper Collection" : I18N.get(settings[i].nameId);
     }
     item.actionValue = static_cast<int16_t>(i);
@@ -655,13 +653,6 @@ void SettingsActivity::toggleSelectedSetting() {
         return;
       }
 #endif
-      case SettingAction::VcomDiagnostic: {
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS
-        auto calibration = makeUniqueNoThrow<VcomCalibrationActivity>(renderer, mappedInput);
-        if (calibration) startActivityForResult(std::move(calibration), [this](const ActivityResult&) { requestUpdate(); });
-#endif
-        return;
-      }
       case SettingAction::WallpaperCollection: {
         auto picker = makeUniqueNoThrow<WallpaperCollectionActivity>(renderer, mappedInput);
         if (!picker) {

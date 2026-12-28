@@ -131,16 +131,6 @@ class HalDisplay {
   // Measures and records VCOM_DC where the panel supports it (EEGO A4). Takes
   // several seconds and disturbs the image on screen: redraw afterwards.
   void refreshVcom() { einkDisplay.refreshVcom(); }
-  int measureVcomKickback() { return einkDisplay.measureVcomKickback(); }
-  int measuredVcomMv() const { return einkDisplay.measuredVcomMv(); }
-  int activeVcomMv() const { return einkDisplay.activeVcomMv(); }
-  bool canApplyMeasuredVcom() const { return einkDisplay.canApplyMeasuredVcom(); }
-  bool setExperimentalVcom(bool apply) { return einkDisplay.setExperimentalVcom(apply); }
-  void configureVcomTrialStorage(bool (*load)(int&, int&, int&, uint32_t&),
-                                 bool (*save)(int, int, int, uint32_t)) {
-    einkDisplay.configureVcomTrialStorage(load, save);
-  }
-  bool vcomTrialSaved() const { return einkDisplay.vcomTrialSaved(); }
 #if FREEINK_DEVICE_EEGO_A4
   uint8_t calibrateVcom() { return einkDisplay.calibrateVcom(); }
   uint8_t eegoActiveVcom() const { return einkDisplay.eegoActiveVcom(); }
