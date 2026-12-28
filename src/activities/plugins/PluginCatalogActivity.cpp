@@ -1282,7 +1282,25 @@ void PluginCatalogActivity::confirmUninstallPlugin(const int pickerIndex) {
 }
 
 void PluginCatalogActivity::enterCatalog() {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // The picker is reconstructed from SD when we leave the catalog. Its rows
+  // and metadata are not needed for install badges (those read SD manifests).
+  // Drop them before the very first TLS request, not just before downloading.
+  {
+    RenderLock lock;
+    state = State::CHECK_WIFI;
+    const auto before = HalMemory::getInternalHeap();
+    releaseRows();
+    std::vector<fui::ListItem>().swap(rowItems);
+    std::vector<PluginRef>().swap(installedPlugins);
+    std::vector<InstalledExtension>().swap(installedExtensions);
+    const auto after = HalMemory::getInternalHeap();
+    LOG_INF("PCAT", "Metalio catalog entry reclaim: free=%u->%u max=%u->%u", (unsigned)before.freeBytes,
+            (unsigned)after.freeBytes, (unsigned)before.largestBlockBytes, (unsigned)after.largestBlockBytes);
+  }
+#else
   state = State::CHECK_WIFI;
+#endif
   resetBrowse();
   errorMessage.clear();
   statusMessage = tr(STR_CHECKING_WIFI);
@@ -3945,7 +3963,8 @@ void PluginCatalogActivity::downloadItem(const int itemIndex) {
     }
   }
   session = makeUniqueNoThrow<freeink::SecureHttpClient>();
-  if (!session) LOG_ERR("PCAT", "OOM: browse client; using per-request connections");
+  if (session) session->setReuse(true);
+  else LOG_ERR("PCAT", "OOM: browse client; using per-request connections");
   finishDownload(result, downloadFailure);
 }
 
@@ -4122,7 +4141,7 @@ HttpDownloader::DownloadError PluginCatalogActivity::downloadExtension(const Ite
   return HttpDownloader::OK;
 }
 
-HttpDownloader::DownloadError PluginCatalogActivity::downloadBundle(const Item& item) {
+HttpDownloader::DownloadError PluginCatalogActivity::downloadBundle(Item& item) {
   session.reset();
   const std::string subdir = substituted(manifest.bundleSubdir, &item);
   // Reject traversal, the current-directory alias, and ambiguous backslash separators.
@@ -4191,6 +4210,13 @@ HttpDownloader::DownloadError PluginCatalogActivity::downloadBundle(const Item& 
   }};
   if (reclaimBundle) {
     RenderLock lock;
+    // Only id, title and files survive the transfer; base is resolved above.
+    std::string().swap(item.author);
+    std::string().swap(item.url);
+    std::string().swap(item.thumbnail);
+    std::string().swap(item.version);
+    std::string().swap(item.status);
+    std::string().swap(item.base);
     manifest = Manifest{};
     pluginhttp::Headers().swap(config);
     const auto after = HalMemory::getInternalHeap();
@@ -4204,18 +4230,30 @@ HttpDownloader::DownloadError PluginCatalogActivity::downloadBundle(const Item& 
   // whole bundle has arrived, so a failed or cancelled update leaves the
   // installed plugin/theme as it was (a half-installed folder would show up
   // broken in the next discovery scan).
-  std::vector<std::string> staged;  // final destinations with a complete .new
+  // Keep only indexes of completed files. Their paths are already in item.files;
+  // duplicating every absolute path steadily consumes DRAM between TLS GETs.
+  std::vector<size_t> staged;
   staged.reserve(total);
+  const auto destinationFor = [&](size_t index) {
+    const auto& path = item.files[index];
+    const auto start = path.find_first_not_of('/');
+    std::string destination;
+    destination.reserve(dir.size() + 1 + (start == std::string::npos ? 0 : path.size() - start));
+    destination = dir;
+    destination += '/';
+    if (start != std::string::npos) destination.append(path, start, std::string::npos);
+    return destination;
+  };
   bool complete = false;
   ScopedCleanup rollback{[&] {
     if (complete) return;
-    for (const auto& path : staged) Storage.remove((path + ".new").c_str());
+    for (const auto index : staged) Storage.remove((destinationFor(index) + ".new").c_str());
     Storage.rmdir(dir.c_str());  // only succeeds when the folder is empty (a fresh install)
   }};
   for (size_t i = 0; i < total; i++) {
     std::string rel = item.files[i];
     while (!rel.empty() && rel.front() == '/') rel.erase(rel.begin());
-    const std::string dest = dir + "/" + rel;
+    std::string dest = destinationFor(i);
     if (canonicalPackage && strcasecmp(rel.c_str(), "config.json") == 0 &&
         Storage.exists((dir + "/config.json").c_str())) {
       continue;
@@ -4232,25 +4270,37 @@ HttpDownloader::DownloadError PluginCatalogActivity::downloadBundle(const Item& 
       const std::string parent = dest.substr(0, slash);
       if (!Storage.exists(parent.c_str())) Storage.mkdir(parent.c_str());
     }
-    const auto result = downloadFile(pluginhttp::escapeUrl(base + rel), dest + ".new");
+    // Finish intermediate URL/path allocations before entering the TLS call.
+    // In particular, the unescaped URL must not live across downloadFile().
+    const std::string url = pluginhttp::escapeUrl(base + rel);
+    const std::string stagingPath = dest + ".new";
+    std::string().swap(rel);
+    std::string().swap(dest);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    const auto beforeFile = HalMemory::getInternalHeap();
+    LOG_INF("PCAT", "Metalio bundle file %u/%u: free=%u max=%u", (unsigned)(i + 1), (unsigned)total,
+            (unsigned)beforeFile.freeBytes, (unsigned)beforeFile.largestBlockBytes);
+#endif
+    const auto result = downloadFile(url, stagingPath);
     if (result != HttpDownloader::OK) {
       noteFileFailure();
       return result;
     }
-    staged.push_back(dest);
+    staged.push_back(i);
   }
   // ponytail: a failed swap mid-loop leaves a mixed old/new bundle; a
   // directory-level swap would close that, at the cost of copying the tree.
   for (size_t i = 0; i < staged.size(); i++) {
-    if (!Storage.replaceFile((staged[i] + ".new").c_str(), staged[i].c_str())) {
-      LOG_ERR("PCAT", "bundle swap failed: %s", staged[i].c_str());
-      for (size_t j = i; j < staged.size(); j++) Storage.remove((staged[j] + ".new").c_str());
+    const auto dest = destinationFor(staged[i]);
+    if (!Storage.replaceFile((dest + ".new").c_str(), dest.c_str())) {
+      LOG_ERR("PCAT", "bundle swap failed: %s", dest.c_str());
+      for (size_t j = i; j < staged.size(); j++) Storage.remove((destinationFor(staged[j]) + ".new").c_str());
       complete = true;  // already-swapped files stay; the rollback must not touch them
       return HttpDownloader::FILE_ERROR;
     }
   }
   complete = true;
-  emitBookDownloaded(manifestPath, staged.empty() ? "" : staged.front(), item.title);
+  emitBookDownloaded(manifestPath, staged.empty() ? "" : destinationFor(staged.front()), item.title);
   // Bundles are how plugins install (plugin-store); pick up any new event
   // subscriptions without a restart. Cheap: a few small manifest reads.
   pluginevents::refreshSubscriptions();
@@ -5210,8 +5260,30 @@ void PluginCatalogActivity::showItemDetails(const int itemIndex) {
       if (!cached && body.empty()) {
         const auto req = substitutedRequest(detailsReq, &item);
         String response;
+        // Remote rich descriptions are optional: never hold up the Install/Update
+        // screen for two full TLS handshake deadlines on Metalio Plus.
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+        constexpr uint32_t detailsTimeoutMs = 5000;
+        const uint32_t started = millis();
+        const auto heap = HalMemory::getInternalHeap();
+        LOG_INF("PCAT", "Metalio details request: free=%u max=%u", (unsigned)heap.freeBytes,
+                (unsigned)heap.largestBlockBytes);
+        // If the heap is already below the download floor, use the local or
+        // stale description rather than spending it on an optional request.
+        const bool canFetchDetails = heap.freeBytes >= HttpDownloader::MIN_TLS_FREE_HEAP &&
+                                     heap.largestBlockBytes >= HttpDownloader::MIN_TLS_MAX_ALLOC_PSRAM;
+        const int status = canFetchDetails
+                               ? pluginhttp::request(session.get(), req.url, req.method, req.body, req.headers, response,
+                                                     MAX_ITEM_DETAILS_RESPONSE, nullptr,
+                                                     [started] { return millis() - started >= detailsTimeoutMs; },
+                                                     8 * 1024, detailsTimeoutMs)
+                               : -1;
+        LOG_INF("PCAT", "Metalio details request: status=%d elapsed=%lu ms", status,
+                (unsigned long)(millis() - started));
+#else
         const int status = pluginhttp::request(session.get(), req.url, req.method, req.body, req.headers, response,
                                                MAX_ITEM_DETAILS_RESPONSE);
+#endif
         if (status >= 200 && status < 300 && response.length() > 0) {
           body.assign(response.c_str(), response.length());
           if (manifest.cacheDetailsPolicy != Manifest::CacheResourcePolicy::Disabled &&
@@ -5345,9 +5417,9 @@ void PluginCatalogActivity::render(RenderLock&& lock) {
 #if CROSSPOINT_DESSEN_APPS
   if (pickerSuspendedForDessen) return;
 #endif
-  // Avoid SD-backed theme art while the X3 renders a download over TLS. The
+  // Avoid SD-backed theme art while the X3 or Metalio Plus renders a download over TLS. The
   // progress UI and theme fonts are retained; other screens are unchanged.
-#if FREEINK_DEVICE_X3
+#if FREEINK_DEVICE_X3 || FREEINK_DEVICE_METALIO_EINK4_PLUS
   const bool suppressArtwork = state == State::DOWNLOADING;
 #else
   const bool suppressArtwork = false;

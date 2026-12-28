@@ -488,7 +488,7 @@ class PluginCatalogActivity : public CatalogActivity {
   bool downloadDestination(const Item& item, std::string& dest);
   HttpDownloader::DownloadError finalizeDownloadedFile(const Item& item, const std::string& dest);
   HttpDownloader::DownloadError savePreviewFile(const Item& item, const std::string& previewPath);
-  HttpDownloader::DownloadError downloadBundle(const Item& item);
+  HttpDownloader::DownloadError downloadBundle(Item& item);
   HttpDownloader::DownloadError downloadBook(const Item& item);
   bool shouldStreamLowMemoryImage(const Item& item) const;
   HttpDownloader::DownloadError downloadImageLowMemory(const std::string& url, const std::string& stagingPath,

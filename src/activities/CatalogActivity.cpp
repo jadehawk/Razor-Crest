@@ -190,12 +190,27 @@ HttpDownloader::DownloadError CatalogActivity::downloadFile(const std::string& u
     RenderLock lock;
     if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseSdFontCaches();
   }
-  const uint32_t freeHeap = ESP.getFreeHeap();
-  const uint32_t maxBlock = ESP.getMaxAllocHeap();
+  uint32_t freeHeap = ESP.getFreeHeap();
+  uint32_t maxBlock = ESP.getMaxAllocHeap();
   // Retain the stricter contiguous-block reserve on PSRAM-less boards.
   // PSRAM devices use the upstream floor rather than rejecting valid downloads.
   const uint32_t minMaxBlock = HalMemory::getPsramHeap().totalBytes > 0 ? HttpDownloader::MIN_TLS_MAX_ALLOC_PSRAM
                                                                         : HttpDownloader::MIN_TLS_MAX_ALLOC;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // A prior bundle GET may have just closed its TLS socket while the network
+  // and display tasks are still releasing temporary allocations. Recheck for
+  // a bounded interval rather than failing on a transient low-water sample.
+  for (int retry = 0; retry < 4 &&
+                      (freeHeap < HttpDownloader::MIN_TLS_FREE_HEAP || maxBlock < minMaxBlock); ++retry) {
+    delay(125);
+    {
+      RenderLock lock;
+      if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseSdFontCaches();
+    }
+    freeHeap = ESP.getFreeHeap();
+    maxBlock = ESP.getMaxAllocHeap();
+  }
+#endif
   if (freeHeap < HttpDownloader::MIN_TLS_FREE_HEAP || maxBlock < minMaxBlock) {
     LOG_ERR("CAT", "Low heap for download (%u free, %u max block)", freeHeap, maxBlock);
     return HttpDownloader::HTTP_ERROR;

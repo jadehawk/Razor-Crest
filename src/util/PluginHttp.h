@@ -103,7 +103,7 @@ bool saveConfigValue(const std::string& file, const std::string& key, const std:
 int request(freeink::SecureHttpClient* session, const std::string& url, const std::string& method,
             const std::string& body, const Headers& headers, String& out, size_t maxResponse,
             Headers* responseHeaders = nullptr, const std::function<bool()>& shouldAbort = nullptr,
-            size_t heapReserve = 0);
+            size_t heapReserve = 0, uint32_t timeoutMs = 30000);
 
 // Same request, nothing buffered: onStart gets the status, the headers and the
 // body length (-1 if unknown) once, before the first body bytes; onData gets
