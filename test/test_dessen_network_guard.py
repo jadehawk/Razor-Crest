@@ -51,7 +51,7 @@ class DessenNetworkGuardTests(unittest.TestCase):
                 self.assertLess(guard.end(), case.index(transport))
 
     def test_error_completes_pending_operation(self):
-        service = SOURCE.split("bool CrosspointServices::serviceAsyncWork()", 1)[1]
+        service = SOURCE.split("bool CrosspointServices::serviceAsyncWork(", 1)[1]
         self.assertRegex(service, r"\}\s*(?:#endif\s*)?done_ = true;\s*return true;")
         poll = SOURCE.split("int CrosspointServices::poll()", 1)[1].split("bool CrosspointServices::serviceAsyncWork", 1)[0]
         self.assertRegex(poll, r"pending_ = Op::None;\s*return result_;")

@@ -103,7 +103,7 @@ class HttpDownloader {
   // Send one request without redirects. Returns 0 on transport failure.
   static int request(const char* method, const std::string& url, const std::vector<Header>& headers,
                      const uint8_t* body, size_t bodySize, const DataCallback& onData,
-                     const std::atomic<bool>* cancelFlag = nullptr);
+                     const std::atomic<bool>* cancelFlag = nullptr, const std::function<bool()>& shouldAbort = {});
 #endif
 
   /**

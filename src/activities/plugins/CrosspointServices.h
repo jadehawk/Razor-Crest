@@ -12,6 +12,7 @@ class MappedInputManager;
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -106,7 +107,7 @@ class CrosspointServices : public dessen::Services {
                       pending_ == Op::WifiConnecting);
   }
   // Called by the operation's sole owner. True when the parked call has completed.
-  bool serviceAsyncWork();
+  bool serviceAsyncWork(const std::function<bool()>& shouldAbort = {});
   bool readingStatsBusy() const { return readingStatsActive_.load(std::memory_order_acquire); }
   unsigned readingStatsProgress() const;
   void cancelReadingStats();
@@ -116,12 +117,13 @@ class CrosspointServices : public dessen::Services {
   // True means a detached request still needs its worker, false means completed.
   bool wifiPickerFinished(bool connected);
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  // Only a standalone join is safe to poll on the activity loop, including
-  // a detached continuation. HTTP/crypto stay on the network worker.
+  // A standalone join can use the activity loop even on a detached continuation.
+  // Connected HTTP can also use that stack when there is no room for a worker.
   bool standaloneWifiWork() const {
     return !done_ && (pending_ == Op::WifiStart || pending_ == Op::WifiConnecting);
   }
   bool wifiJoinPending() const;
+  bool connectedHttpWork() const;
   bool prepareWifiRestart(bool retryFromPicker);
   void claimWifiPickerRadio();
 #endif
@@ -167,8 +169,9 @@ class CrosspointServices : public dessen::Services {
   int kosyncAccount(uint8_t* out, uint32_t cap);
   enum class Op : uint8_t { None, Net, NetBatch, Fetch, Keygen, TextInput, WifiStart, WifiConnecting, ReadingStats };
   int executeNet(std::string_view request, const uint8_t* body, uint32_t bodySize, uint8_t* out,
-                 uint32_t cap, bool detachResponse, bool validateOnly = false);
-  int executeNetBatch();
+                 uint32_t cap, bool detachResponse, bool validateOnly = false,
+                 const std::function<bool()>& shouldAbort = {});
+  int executeNetBatch(const std::function<bool()>& shouldAbort);
 
   static int resolve(const char* path, uint32_t maxLen = 255);  // validates an app path (already the SD path)
 

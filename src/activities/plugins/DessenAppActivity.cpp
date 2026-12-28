@@ -30,6 +30,7 @@
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "activities/util/ConfirmationActivity.h"
+#include "network/HttpDownloader.h"
 #include "network/MetalioWifiDiagnostics.h"
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
@@ -466,6 +467,17 @@ bool DessenAppActivity::startNetworkWork() {
     return true;
   }
   const auto heap = HalMemory::getInternalHeap();
+  // Connected HTTP needs no second stack; preserve the existing TLS reserve.
+  if (services->connectedHttpWork() &&
+      (heap.freeBytes < HttpDownloader::MIN_TLS_FREE_HEAP + MetalioWifiDiagnostics::WORKER_RESERVE ||
+       heap.largestBlockBytes < HttpDownloader::MIN_TLS_MAX_ALLOC_PSRAM + MetalioWifiDiagnostics::WORKER_RESERVE)) {
+    networkOnLoop = true;
+    networkDone.store(false, std::memory_order_relaxed);
+    networkRunning.store(true, std::memory_order_release);
+    LOG_INF("DSN", "Metalio HTTP on activity loop: free=%u largest=%u",
+            static_cast<unsigned>(heap.freeBytes), static_cast<unsigned>(heap.largestBlockBytes));
+    return true;
+  }
   LOG_INF("DSN", "Before network worker: internal free=%u largest=%u",
           static_cast<unsigned>(heap.freeBytes), static_cast<unsigned>(heap.largestBlockBytes));
 #endif
@@ -743,6 +755,29 @@ void DessenAppActivity::loop() {
   if (networkRunning.load(std::memory_order_acquire)) {
     if (networkOnLoop && !networkDone.load(std::memory_order_acquire)) {
       if (mappedInput.wasReleased(MappedInputManager::Button::Back)) services->cancelNetwork();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+      if (!services->standaloneWifiWork()) {
+        // HTTP runs synchronously here, outside the render lock. Poll input
+        // from transport callbacks rather than allocating another task.
+        auto lastPoll = millis();
+        const auto pollAbort = [&] {
+          const auto now = millis();
+          if (now - lastPoll < 10) return false;
+          lastPoll = now;
+          mappedInput.update(true);
+          if (!homeLauncher && mappedInput.wasHomeGesture()) {
+            fetchHomePending = true;
+          } else if (mappedInput.wasLongPressed(MappedInputManager::Button::Back, FORCE_QUIT_HOLD_MS)) {
+            leaveAfterNetwork = true;
+          } else if (!mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+            return false;
+          }
+          services->cancelNetwork();
+          return true;
+        };
+        if (services->serviceAsyncWork(pollAbort)) networkDone.store(true, std::memory_order_release);
+      } else
+#endif
       if (services->serviceAsyncWork()) networkDone.store(true, std::memory_order_release);
     }
     if (!networkDone.load(std::memory_order_acquire)) {

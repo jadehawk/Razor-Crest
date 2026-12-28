@@ -231,7 +231,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadRestricted(const std::stri
 
 int HttpDownloader::request(const char* method, const std::string& url, const std::vector<Header>& headers,
                             const uint8_t* body, size_t bodySize, const DataCallback& onData,
-                            const std::atomic<bool>* cancelFlag) {
+                            const std::atomic<bool>* cancelFlag, const std::function<bool()>& shouldAbort) {
   WifiPowerSaveGuard psGuard;
   freeink::SecureHttpClient http;
   if (!http.begin(url)) return 0;
@@ -251,8 +251,8 @@ int HttpDownloader::request(const char* method, const std::string& url, const st
   http.setFollowRedirects(0);  // destination grants never authorize a redirect
   const auto started = millis();
   http.setHeaderTimeout(15000);
-  const int status = http.sendRequest(method, body, bodySize, onData, [cancelFlag] {
-    return cancelFlag && cancelFlag->load(std::memory_order_relaxed);
+  const int status = http.sendRequest(method, body, bodySize, onData, [&] {
+    return (cancelFlag && cancelFlag->load(std::memory_order_relaxed)) || (shouldAbort && shouldAbort());
   });
   if (status <= 0 || !http.responseComplete()) {
     LOG_ERR("HTTP", "App request failed: method=%s body=%zu result=%d http_status=%d complete=%d "

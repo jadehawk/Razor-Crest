@@ -1278,6 +1278,11 @@ bool CrosspointServices::wifiJoinPending() const {
          (pending_ == Op::WifiStart || pending_ == Op::WifiConnecting);
 }
 
+bool CrosspointServices::connectedHttpWork() const {
+  return !done_ && !networkDetached_ && WiFi.status() == WL_CONNECTED && wifiPhase_ == WifiPhase::Idle &&
+         (pending_ == Op::Net || pending_ == Op::NetBatch);
+}
+
 void CrosspointServices::claimWifiPickerRadio() {
   // A child picker may bring the radio up before returning a result. Claim
   // its new connection now so even a forced exit can release it.
@@ -1853,7 +1858,8 @@ int CrosspointServices::poll() {
 }
 
 int CrosspointServices::executeNet(std::string_view request, const uint8_t* body, uint32_t bodySize, uint8_t* out,
-                                   uint32_t cap, bool detachResponse, bool validateOnly) {
+                                   uint32_t cap, bool detachResponse, bool validateOnly,
+                                   const std::function<bool()>& shouldAbort) {
 #ifdef BOARD_HAS_PSRAM
   (void)detachResponse;
 #endif
@@ -1874,7 +1880,13 @@ int CrosspointServices::executeNet(std::string_view request, const uint8_t* body
     return DSN_ERR_TOO_BIG;
   }
   std::vector<HttpDownloader::Header> headers;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Reserve only the declared headers plus up to three native identity fields.
+  // A fixed 16-slot vector costs about 768 bytes even for a two-header request.
+  headers.reserve(std::min<size_t>(16, std::count(request.begin(), request.end(), '\n') + 3));
+#else
   headers.reserve(16);
+#endif
   for (size_t pos = newline; pos != std::string_view::npos && ++pos < request.size();) {
     const size_t end = request.find('\n', pos);
     auto line = request.substr(pos, end == std::string_view::npos ? end : end - pos);
@@ -1967,15 +1979,19 @@ int CrosspointServices::executeNet(std::string_view request, const uint8_t* body
   LOG_INF("DSN", "HTTP start: free=%u max_block=%u", static_cast<unsigned>(ESP.getFreeHeap()),
           static_cast<unsigned>(ESP.getMaxAllocHeap()));
   BoundedOutput response(cap - 4);
+  const auto abort = [&] {
+    return networkCancelled_.load(std::memory_order_relaxed) || (shouldAbort && shouldAbort());
+  };
   const auto onData = [&](const uint8_t* bytes, size_t len) { return response.append(bytes, len); };
   const int status = configuredSync ? KOReaderSyncClient::readResource(
                                           std::string(request.substr(dessenKosync::PREFIX.size())), onData,
-                                          [&] { return networkCancelled_.load(std::memory_order_relaxed); })
+                                          abort)
                                     : HttpDownloader::request(method.c_str(), std::string(url), headers, body, bodySize,
-                                                              onData, &networkCancelled_);
+                                                              onData, &networkCancelled_, abort);
   LOG_INF("DSN", "HTTP finished: status=%d output_error=%d bytes=%u", status, response.error,
           static_cast<unsigned>(response.size()));
   if (status == 0 || response.error) {
+    if (networkCancelled_.load(std::memory_order_relaxed)) return DSN_ERR_CANCELLED;
     return response.error ? response.error : DSN_ERR_IO;
   }
 #ifndef BOARD_HAS_PSRAM
@@ -1996,7 +2012,10 @@ int CrosspointServices::executeNet(std::string_view request, const uint8_t* body
   return response.copyTo(out + 4);
 }
 
-int CrosspointServices::executeNetBatch() {
+int CrosspointServices::executeNetBatch(const std::function<bool()>& shouldAbort) {
+  const auto abort = [&] {
+    return networkCancelled_.load(std::memory_order_relaxed) || (shouldAbort && shouldAbort());
+  };
   dessen::netbatch::Plan batch;
   if (!batch.parse(reinterpret_cast<const uint8_t*>(head_.data()), head_.size(), bodySize_, outCap_))
     return DSN_ERR_INVALID;
@@ -2025,7 +2044,7 @@ int CrosspointServices::executeNetBatch() {
           LOG_INF("DSN", "HTTP batch request %u: retained=%u body=%u", ++requestIndex, static_cast<unsigned>(used),
                   static_cast<unsigned>(entry.bodySize));
           const int code = executeNet(entry.head, entry.bodySize ? body + entry.bodyOffset : nullptr, entry.bodySize,
-                                      nullptr, entry.responseCap, true);
+                                      nullptr, entry.responseCap, true, false, shouldAbort);
           return dessen::netbatch::StagedResponse{code, detachedResponse_.get(), detachedResponseSize_};
         },
         [&](const auto& response) {
@@ -2044,7 +2063,7 @@ int CrosspointServices::executeNetBatch() {
           detachedResponseSize_ = 0;
           return true;
         },
-        [&] { return networkCancelled_.load(std::memory_order_relaxed); });
+        abort);
     detachedResponse_.reset();
     detachedResponseSize_ = 0;
     if (result >= 0) {
@@ -2079,17 +2098,17 @@ int CrosspointServices::executeNetBatch() {
       batch, out,
       [&](const auto& entry, uint8_t* response) {
         return executeNet(entry.head, entry.bodySize ? body + entry.bodyOffset : nullptr, entry.bodySize, response,
-                          entry.responseCap, false);
+                          entry.responseCap, false, false, shouldAbort);
       },
-      [&] { return networkCancelled_.load(std::memory_order_relaxed); });
+      abort);
   LOG_INF("DSN", "HTTP batch finished: result=%d", result);
   return result;
 }
 
-bool CrosspointServices::serviceAsyncWork() {
+bool CrosspointServices::serviceAsyncWork(const std::function<bool()>& shouldAbort) {
   if (done_) return true;
   if (pending_ == Op::ReadingStats) return serviceReadingStats();
-  if (networkCancelled_.load(std::memory_order_relaxed)) {
+  if (networkCancelled_.load(std::memory_order_relaxed) || (shouldAbort && shouldAbort())) {
     failNetwork();
 #if !defined(BOARD_HAS_PSRAM) || FREEINK_DEVICE_METALIO_EINK4_PLUS
     if (networkDetached_) completeSuspendedNetwork();
@@ -2130,14 +2149,14 @@ bool CrosspointServices::serviceAsyncWork() {
     case Op::Net:
       result_ = executeNet(head_, body_, bodySize_, out_, outCap_,
 #ifndef BOARD_HAS_PSRAM
-                           networkDetached_
+                           networkDetached_,
 #else
-                           false
+                           false,
 #endif
-      );
+                           false, shouldAbort);
       break;
     case Op::NetBatch:
-      result_ = executeNetBatch();
+      result_ = executeNetBatch(shouldAbort);
       break;
     case Op::Fetch: {
       size_t bytes = 0;

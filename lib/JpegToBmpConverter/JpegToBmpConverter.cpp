@@ -1,5 +1,6 @@
 #include "JpegToBmpConverter.h"
 
+#include <BoardConfig.h>
 #include <HalDisplay.h>
 #include <HalStorage.h>
 #include <JPEGDEC.h>
@@ -466,5 +467,12 @@ bool JpegToBmpConverter::jpegFileToGray8BmpStream(HalFile& jpegFile, Print& bmpO
 // Convert to an 8-bit grayscale BMP of the same size and crop as the 1-bit thumbnail
 bool JpegToBmpConverter::jpegFileToGray8BmpStreamWithSize(HalFile& jpegFile, Print& bmpOut, int targetMaxWidth,
                                                           int targetMaxHeight) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Keep the output grayscale and cropped; reuse the bounded decoder when
+  // internal RAM cannot satisfy the normal thumbnail quality reserve.
+  if (ESP.getFreeHeap() < MIN_FREE_HEAP) {
+    return jpegFileToBmpStreamInternal(jpegFile, bmpOut, targetMaxWidth, targetMaxHeight, false, true, false, true, true);
+  }
+#endif
   return jpegFileToBmpStreamInternal(jpegFile, bmpOut, targetMaxWidth, targetMaxHeight, false, true, false, false, true);
 }

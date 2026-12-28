@@ -41,6 +41,7 @@ struct CrosspointServices {
   uint8_t* out_=nullptr;
   int result_=0, releases=0;
   bool wifiJoinPending() const;
+  bool connectedHttpWork() const;
   bool prepareWifiRestart(bool);
   void claimWifiPickerRadio();
   bool exportNetworkRequest(std::unique_ptr<uint8_t[]>&, uint32_t&) const;
@@ -95,7 +96,16 @@ int main(){
   assert(resumed.releases==1&&!resumed.radioOwned_);
 
   CrosspointServices live;
-  live.pending_=Op::WifiStart;
+  WiFi.state=WL_CONNECTED;
+  live.pending_=Op::Net;assert(live.connectedHttpWork());
+  live.pending_=Op::NetBatch;assert(live.connectedHttpWork());
+  live.networkDetached_=true;assert(!live.connectedHttpWork());live.networkDetached_=false;
+  live.done_=true;assert(!live.connectedHttpWork());live.done_=false;
+  live.wifiPhase_=CrosspointServices::WifiPhase::Connecting;assert(!live.connectedHttpWork());
+  live.wifiPhase_=CrosspointServices::WifiPhase::Idle;
+  WiFi.state=0;assert(!live.connectedHttpWork());WiFi.state=WL_CONNECTED;
+  live.pending_=Op::Fetch;assert(!live.connectedHttpWork());
+  live.pending_=Op::WifiStart;assert(!live.connectedHttpWork());
   // Existing connection is not a new join, even under pressure.
   WiFi.state=WL_CONNECTED;live.radioOwned_=false;
   assert(!live.wifiJoinPending()&&!live.prepareWifiRestart(false));
@@ -126,9 +136,19 @@ assert "if (recoverWifiJoin(true))" in APP
 work = block(APP, "bool DessenAppActivity::startNetworkWork()", "bool DessenAppActivity::loadApp()")
 assert work.index("services->standaloneWifiWork()") < work.index("xTaskCreate(")
 assert "networkOnLoop = true;" in work
+assert work.index("services->connectedHttpWork()") < work.index("xTaskCreate(")
+assert "HttpDownloader::MIN_TLS_FREE_HEAP + MetalioWifiDiagnostics::WORKER_RESERVE" in work
+assert "HttpDownloader::MIN_TLS_MAX_ALLOC_PSRAM + MetalioWifiDiagnostics::WORKER_RESERVE" in work
 loop = block(APP, "void DessenAppActivity::loop()", "void DessenAppActivity::render(")
 assert "networkOnLoop && !networkDone.load" in loop and "services->serviceAsyncWork()" in loop
 assert "networkOnLoop = false;" in loop
+assert "mappedInput.update(true)" in loop and "services->serviceAsyncWork(pollAbort)" in loop
+assert "executeNetBatch(shouldAbort)" in NET and "onData, &networkCancelled_, abort" in NET
+jpeg = (ROOT / "lib/JpegToBmpConverter/JpegToBmpConverter.cpp").read_text()
+thumbnail = jpeg.split("bool JpegToBmpConverter::jpegFileToGray8BmpStreamWithSize", 1)[1]
+assert "#if FREEINK_DEVICE_METALIO_EINK4_PLUS" in thumbnail
+assert "ESP.getFreeHeap() < MIN_FREE_HEAP" in thumbnail
+assert "false, true, false, true, true" in thumbnail and "false, true, false, false, true" in thumbnail
 stop = block(APP, "void DessenAppActivity::stopNetworkWork()", "void DessenAppActivity::runNetworkWork(")
 assert stop.index("services->cancelNetwork()") < stop.index("services->serviceAsyncWork()") < stop.index("while (!networkDone.load")
 hdr = (ROOT / "src/activities/plugins/CrosspointServices.h").read_text()
