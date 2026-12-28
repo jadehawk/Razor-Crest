@@ -300,6 +300,9 @@ class PluginCatalogActivity : public CatalogActivity {
   bool pendingCacheSeedInstall = false;
   bool pendingPreviewFill = false;
   std::string browseSourcePath;
+  // Identity of the last successfully parsed public static feed in browseSourcePath.
+  std::string staticBrowseSnapshotKey;
+  std::string publicStaticBrowseKey() const;
   std::string remoteCacheGeneration;
 
   struct CacheMetadata {

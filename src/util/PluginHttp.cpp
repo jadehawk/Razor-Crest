@@ -468,6 +468,7 @@ int requestToFile(freeink::SecureHttpClient* session, const std::string& url, co
                   const std::string& body, const Headers& headers, const char* destPath, const size_t maxResponse,
                   const std::function<void(size_t, size_t)>& progress, const std::function<bool()>& shouldAbort,
                   const bool followAnonymousRedirects, const uint32_t timeoutMs) {
+  const auto started = millis();
   if (shouldAbort && shouldAbort()) return -1;
   if (!networkReady()) {
     LOG_ERR("PHTP", "Network request blocked: WiFi is not connected");
@@ -511,6 +512,12 @@ int requestToFile(freeink::SecureHttpClient* session, const std::string& url, co
         shouldAbort);
     file.flush();
     // file closed at scope exit, before any Storage.remove of destPath
+  }
+  if (!writeOk || status < 0 || !http.responseComplete()) {
+    // Capture the status and byte count before any session cleanup or Range retry.
+    LOG_ERR("PHTP", "File transport incomplete: result=%d http=%d bytes=%u expected=%u known=%d elapsed=%lu ms timeout=%u",
+            status, http.getStatus(), (unsigned)written, (unsigned)http.getContentLength(), http.hasContentLength(),
+            (unsigned long)(millis() - started), (unsigned)timeoutMs);
   }
   releaseIdleTlsSessionIfTight(session);
   // Only anonymous wallpaper GETs opt into redirect following. When wolfSSL

@@ -24,6 +24,22 @@ TEST(PluginCatalogPaging, ClassifiesTemplates) {
   EXPECT_EQ(pagingOf("https://x/b", "", paged), Paging::PageNumber);
 }
 
+TEST(PluginCatalogPaging, OnlyLiteralAnonymousStaticGetCanReuseSnapshot) {
+  using plugincatalogpaging::reusablePublicFeed;
+  const Headers none;
+  EXPECT_TRUE(reusablePublicFeed("https://raw.githubusercontent.com/x/catalog.json", "GET", "", none));
+  EXPECT_TRUE(reusablePublicFeed("https://x/all.json", "GET", "", Headers{{"Accept", "application/json"}}));
+  EXPECT_FALSE(reusablePublicFeed("https://x/{page}.json", "GET", "", none));
+  EXPECT_FALSE(reusablePublicFeed("https://x/{cfg.feed}", "GET", "", none));
+  EXPECT_FALSE(reusablePublicFeed("https://x/all.json?token=secret", "GET", "", none));
+  EXPECT_FALSE(reusablePublicFeed("https://user@x/all.json", "GET", "", none));
+  EXPECT_FALSE(reusablePublicFeed("https://x/all.json", "POST", "", none));
+  EXPECT_FALSE(reusablePublicFeed("https://x/all.json", "GET", "body", none));
+  EXPECT_FALSE(reusablePublicFeed("https://x/all.json", "GET", "", Headers{{"Authorization", "Bearer secret"}}));
+  EXPECT_FALSE(reusablePublicFeed("https://x/all.json", "GET", "", Headers{{"Cookie", "session=x"}}));
+  EXPECT_FALSE(reusablePublicFeed("https://x/all.json", "GET", "", Headers{{"Accept", "{cfg.format}"}}));
+}
+
 TEST(PluginCatalogPaging, LimitIsThePageSizeOnlyForSizedPages) {
   EXPECT_EQ(limitFor(Paging::SizedPages, 8), 8);
   EXPECT_EQ(limitFor(Paging::Offset, 8), 9);

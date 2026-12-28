@@ -1514,6 +1514,7 @@ void PluginCatalogActivity::resetBrowse() {
   pendingPreviewFill = false;
   cacheSettingsExpanded = false;
   browseSourcePath.clear();
+  staticBrowseSnapshotKey.clear();
   releaseRows();
   nav.reset();
   for (auto& tabNav : pluginTabNavs) tabNav.reset();
@@ -1522,6 +1523,7 @@ void PluginCatalogActivity::resetBrowse() {
 // Shows the list's notice first when it has one. Declining stays on the
 // picker, or leaves the catalog when this list is the only one.
 void PluginCatalogActivity::openList(const int index, const bool exitOnCancel) {
+  staticBrowseSnapshotKey.clear();
   const auto& list = manifest.browseLists[index];
   const std::string marker = noticeMarkerPath(manifestPath, list.noticeId);
   if (!list.hasNotice() || (!marker.empty() && Storage.exists(marker.c_str()))) {
@@ -1588,6 +1590,7 @@ bool PluginCatalogActivity::finishBrowseCancellation() {
   LOG_INF("PCAT", "Browse request cancelled by user");
   session.reset();
   Storage.remove(BROWSE_TMP_PATH);
+  staticBrowseSnapshotKey.clear();
   forceCacheRefresh = false;
   pendingNetworkPage = 0;
   pendingPreviewFill = false;
@@ -1970,9 +1973,14 @@ bool PluginCatalogActivity::fetchBrowseResponse() {
       browseListsRemoteAttempted = true;
       return status;
     }
+    // The SDK resets its body idle timeout as data arrives. Let public static
+    // feeds use the full existing 30-second user-operation budget instead of
+    // failing headers after 10 seconds. The abort callback still caps the
+    // entire operation (including connect and retries).
+    const uint32_t timeout = publicStaticBrowseKey().empty() ? 10000 : catalogrequest::Budget::kTimeoutMs;
     return pluginhttp::requestToFile(
         session.get(), req.url, req.method, req.body, req.headers, BROWSE_TMP_PATH, MAX_BROWSE_RESPONSE, nullptr,
-        [this] { return abortBrowseNetwork(); }, false, 10000);
+        [this] { return abortBrowseNetwork(); }, false, timeout);
   };
   int status = run();
   // Rebuild templates with the refreshed token; retry only once.
@@ -1981,8 +1989,8 @@ bool PluginCatalogActivity::fetchBrowseResponse() {
     status = run();
   if (status >= 200 && status < 300) return true;  // includes WebDAV's 207 Multi-Status
   const auto heap = HalMemory::getInternalHeap();
-  LOG_ERR("PCAT", "browse fetch failed: list=%d page=%d status=%d free=%u max=%u", currentList, page, status,
-          (unsigned)heap.freeBytes, (unsigned)heap.largestBlockBytes);
+  LOG_ERR("PCAT", "browse fetch failed: list=%d page=%d status=%d stop=%d free=%u max=%u", currentList, page, status,
+          static_cast<int>(browseRequest.stopReason()), (unsigned)heap.freeBytes, (unsigned)heap.largestBlockBytes);
   Storage.remove(BROWSE_TMP_PATH);
   if (status == 401 || status == 403) {
     if (browseRequest.stopReason() == catalogrequest::Stop::None) {
@@ -2627,6 +2635,18 @@ void PluginCatalogActivity::clearCatalogCache() {
   state = State::BROWSING;
   downloadProgress = downloadTotal = 0;
   requestUpdate(true);
+}
+
+std::string PluginCatalogActivity::publicStaticBrowseKey() const {
+  if (manifest.isXmlList() || searchActive || !manifest.tokenFile.empty() || !manifest.authReq.url.empty() ||
+      manifest.cacheTokenScoped || manifest.hasCacheSeed() || (manifest.cacheEnabled && !manifest.cacheRefreshDays) ||
+      !plugincatalogpaging::reusablePublicFeed(activeBrowseUrl(), manifest.browseReq.method, activeBrowseBody(),
+                                              manifest.browseReq.headers)) {
+    return {};
+  }
+  std::string key = manifestPath + "|" + std::to_string(currentList) + "|" + activeBrowseUrl();
+  for (const auto& header : manifest.browseReq.headers) key += "|" + header.first + "|" + header.second;
+  return md5Hex(key);
 }
 
 plugincatalogpaging::Paging PluginCatalogActivity::browsePaging() const {
@@ -3356,16 +3376,56 @@ void PluginCatalogActivity::fetchPage(const int newPage) {
   browseRequestedTop.store(-1);
   browseViewportTop.store(0);
   browseViewportItems.store(1);
+  const int previousPage = page;
   if (!manifest.isXmlList()) page = newPage;
   errorMessage.clear();
   clearPreviews();
+  const std::string snapshotKey = publicStaticBrowseKey();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Both TLS and the streaming parser need working RAM. Keep the discovered
+  // list index and installed version data, not the previous page's strings.
+  const auto reclaimBrowseRows = [&] {
+    RenderLock lock(*this);
+    const auto before = HalMemory::getInternalHeap();
+    releaseRows();
+    std::vector<Item>().swap(items);
+    std::vector<fui::ListItem>().swap(rowItems);
+    const auto after = HalMemory::getInternalHeap();
+    LOG_INF("PCAT", "Metalio browse reclaim: free=%u->%u max=%u->%u", (unsigned)before.freeBytes,
+            (unsigned)after.freeBytes, (unsigned)before.largestBlockBytes, (unsigned)after.largestBlockBytes);
+  };
+#endif
+  // The full static JSON is already on SD. Preserve the existing streaming
+  // parser, compatibility filtering and global update-first ordering.
+  if (!forceCacheRefresh && previousPage != newPage && !snapshotKey.empty() &&
+      snapshotKey == staticBrowseSnapshotKey && !browseSourcePath.empty() && Storage.exists(browseSourcePath.c_str())) {
+    staticBrowseSnapshotKey.clear();  // publish again only after a valid parse
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    requestUpdateAndWait();  // LOADING must replace the old rows before release.
+    reclaimBrowseRows();
+#endif
+    LOG_INF("PCAT", "Static catalog page %d from SD (no catalog request)", newPage);
+    if (!parseBrowseResponse()) return;
+    staticBrowseSnapshotKey = snapshotKey;
+    if (!preparePreviews()) return;
+    state = State::BROWSING;
+    activeNav().reset(nativeFooterActive() ? contentSelectionOffset() : 0);
+    requestUpdate();
+    return;
+  }
+  staticBrowseSnapshotKey.clear();
   browseSourcePath = BROWSE_TMP_PATH;
   browseLoadedFromCache = false;
 
   if (manifest.cacheTokenScoped) loadToken();
   const bool canCache = cacheUsable();
   if (canCache && !forceCacheRefresh && tryLoadCachedPage(newPage, false)) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    requestUpdateAndWait();
+    reclaimBrowseRows();
+#endif
     if (!parseBrowseResponse()) return;
+    staticBrowseSnapshotKey = snapshotKey;
     if (!preparePreviews()) return;
     state = State::BROWSING;
     activeNav().reset(nativeFooterActive() ? contentSelectionOffset() : 0);
@@ -3380,6 +3440,10 @@ void PluginCatalogActivity::fetchPage(const int newPage) {
   }
 
   beginBrowseNetwork();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // beginBrowseNetwork has already published the loading screen.
+  reclaimBrowseRows();
+#endif
   const bool fetched = fetchBrowseResponse();
   if (finishBrowseCancellation()) return;
   const bool authFailed = state == State::NO_TOKEN;
@@ -3423,6 +3487,7 @@ void PluginCatalogActivity::fetchPage(const int newPage) {
   const bool canStoreCache = cacheUsable();
   if (canStoreCache && !storeFetchedPage(newPage)) browseSourcePath = BROWSE_TMP_PATH;
   if (!parseBrowseResponse()) return;
+  staticBrowseSnapshotKey = snapshotKey;
   if (!preparePreviews()) return;
   if (canStoreCache) {
     enforceCacheLimit();

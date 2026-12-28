@@ -29,6 +29,22 @@ inline Paging pagingOf(const std::string_view url, const std::string_view body, 
   return uses("{limit}") ? Paging::SizedPages : Paging::PageNumber;
 }
 
+// A literal, anonymous, read-only feed can be reused within one catalog visit.
+// Do not infer public access from a missing page placeholder alone (tokens,
+// signed URLs, request bodies and custom headers can change the response).
+template <typename Headers>
+inline bool reusablePublicFeed(const std::string_view url, const std::string_view method,
+                               const std::string_view body, const Headers& headers) {
+  if (method != "GET" || !body.empty() || url.substr(0, 8) != "https://" ||
+      url.find_first_of("{?@#}") != std::string_view::npos || pagingOf(url, body, headers) != Paging::Static)
+    return false;
+  return std::all_of(headers.begin(), headers.end(), [](const auto& header) {
+    const std::string_view name = header.first, value = header.second;
+    return (name == "Accept" || name == "accept" || name == "User-Agent" || name == "user-agent") &&
+           value.find_first_of("{}") == std::string_view::npos;
+  });
+}
+
 // The {limit} value: a page plus one lookahead row, except for sized pages,
 // where a server returning page + 1 rows per page would skip one row per page.
 inline int limitFor(const Paging paging, const int pageSize) {
