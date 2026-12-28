@@ -50,13 +50,15 @@ class CoverImageTest : public ::testing::TestWithParam<const char*> {
 bool JpegToBmpConverter::jpegFileToBmpStream(HalFile&, Print& out, bool crop, bool originalThresholds) {
   return fakeConvert(coverRequest("jpg", crop, originalThresholds), out);
 }
-bool JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(HalFile&, Print& out, int width, int height) {
+bool JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(HalFile&, Print& out, int width, int height, bool crop) {
+  EXPECT_TRUE(crop);
   return fakeConvert(thumbRequest("jpg", width, height), out);
 }
 bool PngToBmpConverter::pngFileToBmpStream(HalFile&, Print& out, bool crop, bool originalThresholds) {
   return fakeConvert(coverRequest("png", crop, originalThresholds), out);
 }
-bool PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(HalFile&, Print& out, int width, int height) {
+bool PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(HalFile&, Print& out, int width, int height, bool crop) {
+  EXPECT_TRUE(crop);
   return fakeConvert(thumbRequest("png", width, height), out);
 }
 bool GifToBmpConverter::gifFileToBmpStream(HalFile&, Print& out, bool crop, bool originalThresholds) {

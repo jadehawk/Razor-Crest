@@ -273,7 +273,8 @@ TEST_F(CssParserTest, DefinedFlagsKeepCacheBitsAndCascade) {
       {28, "float:left;", "float:none;"},
       {29, "initial-letter:2;", "initial-letter:3;"},
       {30, "white-space:pre;", "white-space:normal;"},
-      {31, "font-family:first;", "font-family:second;"},
+      {31, "visibility:hidden;", "visibility:visible;"},
+      {32, "font-family:first;", "font-family:second;"},
   };
 
   const auto cacheOf = [this](const std::string& css) {
@@ -282,13 +283,15 @@ TEST_F(CssParserTest, DefinedFlagsKeepCacheBitsAndCascade) {
     EXPECT_TRUE(parser.saveToCache(true));
     return readCache();
   };
-  const auto check = [&](const std::string& css, const std::string& overridden, const uint32_t expectedBits) {
+  const auto check = [&](const std::string& css, const std::string& overridden, const uint64_t expectedBits) {
     SCOPED_TRACE(css);
     const auto cache = cacheOf(".a{" + css + "}");
     uint32_t bits = 0;
-    ASSERT_GT(cache.size(), sizeof(bits) + sizeof(CssStyle::fontFamily));
-    memcpy(&bits, cache.data() + cache.size() - sizeof(CssStyle::fontFamily) - sizeof(bits), sizeof(bits));
-    EXPECT_EQ(bits, expectedBits);
+    constexpr size_t tailBytes = sizeof(CssStyle::fontFamily) + 1;
+    ASSERT_GT(cache.size(), sizeof(bits) + tailBytes);
+    memcpy(&bits, cache.data() + cache.size() - tailBytes - sizeof(bits), sizeof(bits));
+    EXPECT_EQ(bits, static_cast<uint32_t>(expectedBits));
+    EXPECT_EQ(static_cast<uint8_t>(cache[cache.size() - tailBytes]), expectedBits >> 32);
 
     // Adjacent rules with the same selector merge, so the later value must win.
     EXPECT_NE(cacheOf(".a{" + overridden + "}"), cache);
@@ -304,14 +307,14 @@ TEST_F(CssParserTest, DefinedFlagsKeepCacheBitsAndCascade) {
 
   std::string allCss;
   std::string allOverridden;
-  uint32_t allBits = 0;
+  uint64_t allBits = 0;
   for (const FlagCase& flag : cases) {
-    check(flag.css, flag.overridden, 1u << flag.bit);
+    check(flag.css, flag.overridden, uint64_t{1} << flag.bit);
     allCss += flag.css;
     allOverridden += flag.overridden;
-    allBits |= 1u << flag.bit;
+    allBits |= uint64_t{1} << flag.bit;
   }
-  EXPECT_EQ(allBits, 0xffffffffu);
+  EXPECT_EQ(allBits, 0x1ffffffffULL);
   check(allCss, allOverridden, allBits);
 }
 

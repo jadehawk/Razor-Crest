@@ -1,5 +1,6 @@
 #include "PluginHttp.h"
 
+#include <Arduino.h>
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
 #include <HalMemory.h>
