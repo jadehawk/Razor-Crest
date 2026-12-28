@@ -27,7 +27,7 @@ using std::string;
 constexpr int WL_CONNECTED=3, WL_NO_SSID_AVAIL=1, WL_CONNECT_FAILED=4, WL_DISCONNECTED=6;
 constexpr int WIFI_STA=1, WIFI_MODE_STA=1, WIFI_OFF=0, WIFI_ALL_CHANNEL_SCAN=1, WIFI_CONNECT_AP_BY_SIGNAL=1;
 constexpr int WIFI_SCAN_RUNNING=-1, WIFI_SCAN_FAILED=-2;
-constexpr int DSN_ERR_IO=-2, DSN_ERR_UNAVAILABLE=-4;
+constexpr int DSN_ERR_IO=-2, DSN_ERR_UNAVAILABLE=-4, ESP_OK=0;
 namespace dessen { constexpr int kPending=0x7fffffff; }
 #define LOG_INF(...) ((void)0)
 #define LOG_ERR(...) ((void)0)
@@ -81,6 +81,8 @@ struct FakeWifi {
   string SSID(int i){return visible.at(i).first;}
   int32_t RSSI(int i){return visible.at(i).second;}
 } WiFi;
+int reconnectCount=0;
+int esp_wifi_connect(){++reconnectCount; WiFi.state=WL_DISCONNECTED; return ESP_OK;}
 void esp_wifi_scan_stop(){WiFi.scanning=false;}
 namespace MetalioWifiDiagnostics { void snapshot(const char*){} }
 '''
@@ -92,11 +94,18 @@ void reset(){
   WIFI_STORE.saved={{"old","x"},{"weak","y"},{"strong","z"}};
   WIFI_STORE.last="old";
   clockMs=0;
+  reconnectCount=0;
 }
 void scanAfterFailure(CrosspointServices& s){
   assert(s.startSavedWifi()==dessen::kPending);
   assert(WiFi.attempts==std::vector<string>{"old"});
   WiFi.state=WL_NO_SSID_AVAIL;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  assert(s.pollSavedWifi()==dessen::kPending && !WiFi.scanning && reconnectCount==1);
+  WiFi.state=WL_NO_SSID_AVAIL;
+  assert(s.pollSavedWifi()==dessen::kPending && !WiFi.scanning);
+  clockMs+=SAVED_WIFI_ATTEMPT_MS;
+#endif
   assert(s.pollSavedWifi()==dessen::kPending && WiFi.scanning);
 }
 int main(){
@@ -172,6 +181,14 @@ int main(){
     assert(!s.wifiPickerFinished(false) && s.done_ && !s.radioOwned_ && s.result_==DSN_ERR_IO); }
 #endif
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  reset();
+  { CrosspointServices s;
+    assert(s.startSavedWifi()==dessen::kPending);
+    WiFi.state=WL_NO_SSID_AVAIL;
+    assert(s.pollSavedWifi()==dessen::kPending && reconnectCount==1);
+    WiFi.state=WL_CONNECTED;
+    assert(s.pollSavedWifi()==0 && !WiFi.scanning && reconnectCount==1);
+  }
   reset();
   { CrosspointServices s;
     assert(!s.prepareWifiRestart(false));

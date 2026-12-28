@@ -3893,7 +3893,16 @@ void PluginCatalogActivity::downloadItem(const int itemIndex) {
   const auto beforePickerReclaim = HalMemory::getInternalHeap();
   std::vector<PluginRef>().swap(installedPlugins);
   std::vector<InstalledExtension>().swap(installedExtensions);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  session.reset();
+  {
+    RenderLock lock;
+    if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseSdFontCaches();
+  }
+  {
+#else
   if (HalMemory::getPsramHeap().totalBytes == 0) {
+#endif
     const auto afterPickerReclaim = HalMemory::getInternalHeap();
     LOG_INF("PCAT", "download picker reclaim: free=%u->%u max=%u->%u", (unsigned)beforePickerReclaim.freeBytes,
             (unsigned)afterPickerReclaim.freeBytes, (unsigned)beforePickerReclaim.largestBlockBytes,
@@ -4164,6 +4173,32 @@ HttpDownloader::DownloadError PluginCatalogActivity::downloadBundle(const Item& 
     }
   }
   if (!base.empty() && base.back() != '/') base += '/';
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Canonical bundles have resolved all metadata needed by the transfer.
+  // Drop the reconstructible manifest/config during its independent GETs.
+  // Restore on every exit, including cancellation or a failed file.
+  const auto beforeBundle = HalMemory::getInternalHeap();
+  const bool reclaimBundle = canonicalPackage &&
+      (beforeBundle.freeBytes < 64 * 1024 || beforeBundle.largestBlockBytes < 24 * 1024);
+  const ScopedCleanup restoreBundle{[&] {
+    if (!reclaimBundle) return;
+    RenderLock lock;
+    manifestLoaded = loadManifest();
+    if (manifestLoaded) {
+      loadConfig();
+      browseListsRemoteAttempted = true;
+    }
+  }};
+  if (reclaimBundle) {
+    RenderLock lock;
+    manifest = Manifest{};
+    pluginhttp::Headers().swap(config);
+    const auto after = HalMemory::getInternalHeap();
+    LOG_INF("PCAT", "Metalio bundle reclaim: free=%u->%u max=%u->%u",
+            (unsigned)beforeBundle.freeBytes, (unsigned)after.freeBytes,
+            (unsigned)beforeBundle.largestBlockBytes, (unsigned)after.largestBlockBytes);
+  }
+#endif
   const size_t total = item.files.size();
   // Every file downloads to <dest>.new first and replaces <dest> only once the
   // whole bundle has arrived, so a failed or cancelled update leaves the
@@ -5213,7 +5248,11 @@ void PluginCatalogActivity::showItemDetails(const int itemIndex) {
   spec.actionLabel = updateAvailable ? tr(STR_UPDATE) : (manifest.tracksInstalls() ? tr(STR_INSTALL) : tr(STR_FETCH));
   // Details renders fetched text locally; close the idle TLS connection
   // before its XHTML parser allocates, retaining the client for later browsing.
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (session) {
+#else
   if (HalMemory::getPsramHeap().totalBytes == 0 && session) {
+#endif
     const auto beforeDetailsReclaim = HalMemory::getInternalHeap();
     session->end();
     const auto afterDetailsReclaim = HalMemory::getInternalHeap();

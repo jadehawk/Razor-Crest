@@ -74,6 +74,7 @@ class DessenAppActivity final : public Activity {
   bool frameStored = false;
   TaskHandle_t networkTask = nullptr;
   std::atomic<bool> networkRunning{false}, networkDone{false};
+  bool networkOnLoop = false;
   bool leaveAfterNetwork = false;
   unsigned long lastWakeMs = 0;
   unsigned long historyProgressAt = 0;

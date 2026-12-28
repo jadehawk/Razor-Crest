@@ -1552,6 +1552,9 @@ int CrosspointServices::startSavedWifi() {
   WiFi.setAutoReconnect(false);
   wifiOverallStart_ = millis();
   wifiScanned_ = false;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  wifiRetried_ = false;
+#endif
   wifiAttempted_ = last;
   wifiPhase_ = WifiPhase::Connecting;
   LOG_INF("DSN", "Wi-Fi start: free=%u max_block=%u", static_cast<unsigned>(ESP.getFreeHeap()),
@@ -1595,6 +1598,21 @@ int CrosspointServices::pollSavedWifi() {
   }
   if (wifiPhase_ == WifiPhase::Connecting) {
     const auto status = WiFi.status();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    // The S31 can report NO_AP_FOUND on the first scan although the next
+    // association succeeds. Retry the preferred SSID once without tearing
+    // down the radio, keeping the existing overall timeout.
+    if (!wifiScanned_ && !wifiRetried_ && status == WL_NO_SSID_AVAIL) {
+      wifiRetried_ = true;
+      if (esp_wifi_connect() == ESP_OK) {
+        wifiStart_ = millis();
+        LOG_INF("DSN", "Metalio saved Wi-Fi: retrying preferred network");
+        return dessen::kPending;
+      }
+    }
+    if (!wifiScanned_ && wifiRetried_ && status == WL_NO_SSID_AVAIL &&
+        millis() - wifiStart_ < SAVED_WIFI_ATTEMPT_MS) return dessen::kPending;
+#endif
     if (status != WL_NO_SSID_AVAIL && status != WL_CONNECT_FAILED && millis() - wifiStart_ < SAVED_WIFI_ATTEMPT_MS)
       return dessen::kPending;
     LOG_INF("DSN", "Saved Wi-Fi attempt ended: status=%d elapsed=%u free=%u max_block=%u",

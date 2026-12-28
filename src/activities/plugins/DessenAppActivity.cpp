@@ -420,6 +420,12 @@ void DessenAppActivity::onExit() {
 void DessenAppActivity::stopNetworkWork() {
   if (!networkRunning.load(std::memory_order_acquire)) return;
   services->cancelNetwork();
+  if (networkOnLoop) {
+    // Cancellation finishes the nonblocking operation without a worker.
+    services->serviceAsyncWork();
+    networkDone.store(true, std::memory_order_release);
+    networkOnLoop = false;
+  }
   while (!networkDone.load(std::memory_order_acquire)) delay(10);
   networkRunning.store(false, std::memory_order_release);
   networkTask = nullptr;
@@ -448,6 +454,16 @@ bool DessenAppActivity::startNetworkWork() {
                                                          tr(STR_BACK), tr(STR_OK_BUTTON), true);
     if (notice) startActivityForResult(std::move(notice), [this](const ActivityResult&) { requestUpdate(); });
     return false;
+  }
+  if (services->standaloneWifiWork()) {
+    // No extra 8 KB stack before the S31 radio allocates its internal buffers.
+    networkOnLoop = true;
+    networkDone.store(false, std::memory_order_relaxed);
+    networkRunning.store(true, std::memory_order_release);
+    const auto heap = HalMemory::getInternalHeap();
+    LOG_INF("DSN", "Metalio Wi-Fi join on activity loop: free=%u largest=%u",
+            static_cast<unsigned>(heap.freeBytes), static_cast<unsigned>(heap.largestBlockBytes));
+    return true;
   }
   const auto heap = HalMemory::getInternalHeap();
   LOG_INF("DSN", "Before network worker: internal free=%u largest=%u",
@@ -725,6 +741,10 @@ void DessenAppActivity::loop() {
   }
 
   if (networkRunning.load(std::memory_order_acquire)) {
+    if (networkOnLoop && !networkDone.load(std::memory_order_acquire)) {
+      if (mappedInput.wasReleased(MappedInputManager::Button::Back)) services->cancelNetwork();
+      if (services->serviceAsyncWork()) networkDone.store(true, std::memory_order_release);
+    }
     if (!networkDone.load(std::memory_order_acquire)) {
       if (services->fetchPending() && mappedInput.wasReleased(MappedInputManager::Button::Back)) {
         fetchBackPending = true;
@@ -733,6 +753,7 @@ void DessenAppActivity::loop() {
       return;
     }
     networkRunning.store(false, std::memory_order_release);
+    networkOnLoop = false;
     networkTask = nullptr;
     if (fetchHomePending) {
       fetchHomePending = false;

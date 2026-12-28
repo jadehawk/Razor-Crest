@@ -123,6 +123,21 @@ assert "if (services) services->releaseNetworkRadio();" in APP
 assert "if (WiFi.status() == WL_CONNECTED) return 0;" in NET
 assert "silentRestart" not in restore
 assert "if (recoverWifiJoin(true))" in APP
+work = block(APP, "bool DessenAppActivity::startNetworkWork()", "bool DessenAppActivity::loadApp()")
+assert work.index("services->standaloneWifiWork()") < work.index("xTaskCreate(")
+assert "networkOnLoop = true;" in work
+loop = block(APP, "void DessenAppActivity::loop()", "void DessenAppActivity::render(")
+assert "networkOnLoop && !networkDone.load" in loop and "services->serviceAsyncWork()" in loop
+assert "networkOnLoop = false;" in loop
+stop = block(APP, "void DessenAppActivity::stopNetworkWork()", "void DessenAppActivity::runNetworkWork(")
+assert stop.index("services->cancelNetwork()") < stop.index("services->serviceAsyncWork()") < stop.index("while (!networkDone.load")
+hdr = (ROOT / "src/activities/plugins/CrosspointServices.h").read_text()
+standalone = block(hdr, "bool standaloneWifiWork() const", "bool wifiJoinPending() const")
+assert "Op::WifiStart" in standalone and "Op::WifiConnecting" in standalone and "Op::Net" not in standalone
+picker = (ROOT / "src/activities/network/WifiSelectionActivity.cpp").read_text()
+check = block(picker, "void WifiSelectionActivity::checkConnectionStatus()", "void WifiSelectionActivity::loop()")
+assert check.index("millis() - connectionStartTime < noApGrace") < check.index("status == WL_CONNECT_FAILED || status == WL_NO_SSID_AVAIL")
+assert "shortAutoAttempt ? AUTO_CONNECTION_TIMEOUT_MS : CONNECTION_TIMEOUT_MS" in check
 
 # Check the complete source lexically, including code outside the extracted methods.
 for source in ("src/activities/plugins/DessenAppActivity.cpp", "src/activities/plugins/CrosspointServices.cpp"):

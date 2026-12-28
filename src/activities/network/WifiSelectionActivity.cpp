@@ -607,6 +607,13 @@ void WifiSelectionActivity::checkConnectionStatus() {
     return;
   }
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Arduino retries a transient NO_AP_FOUND asynchronously. Do not report
+  // failure while those bounded retries are still in progress.
+  const bool shortAutoAttempt = autoConnecting && autoAttemptedSsids.size() > 1;
+  const auto noApGrace = shortAutoAttempt ? AUTO_CONNECTION_TIMEOUT_MS : CONNECTION_TIMEOUT_MS;
+  if (status == WL_NO_SSID_AVAIL && millis() - connectionStartTime < noApGrace) return;
+#endif
   if (status == WL_CONNECT_FAILED || status == WL_NO_SSID_AVAIL) {
     LOG_INF("WIFI", "Join failed: status=%d free=%u largest=%u", static_cast<int>(status), static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
     connectionError = tr(STR_ERROR_GENERAL_FAILURE);

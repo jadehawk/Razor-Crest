@@ -19,7 +19,11 @@ class OverlayMemoryTests(unittest.TestCase):
         self.assertIn("if (!frameStored) frameStored = storeOverlayFrame();",keyboard)
     def test_network(self):
         loop=APP.split("void DessenAppActivity::loop()",1)[1]
-        self.assertLess(loop.index("services->needsNetworkHeap()"),loop.index("services->serviceAsyncWork()"))
+        # Existing parked network operations are serviced before inspecting
+        # fresh guest work; fresh work still passes the heap check first.
+        fresh=loop[loop.index("services->needsNetworkHeap()"):]
+        self.assertIn("services->serviceAsyncWork()",fresh)
+        self.assertLess(loop.index("networkOnLoop &&"),loop.index("services->serviceAsyncWork()"))
     def test_wifi(self):
         self.assertNotIn("WiFi.mode(WIFI_STA);",NET)
         self.assertRegex(NET,r"if \(!WiFi.mode\(WIFI_STA\)\) return false;")

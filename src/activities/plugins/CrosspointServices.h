@@ -116,6 +116,11 @@ class CrosspointServices : public dessen::Services {
   // True means a detached request still needs its worker, false means completed.
   bool wifiPickerFinished(bool connected);
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Only a standalone join is safe to poll on the activity loop, including
+  // a detached continuation. HTTP/crypto stay on the network worker.
+  bool standaloneWifiWork() const {
+    return !done_ && (pending_ == Op::WifiStart || pending_ == Op::WifiConnecting);
+  }
   bool wifiJoinPending() const;
   bool prepareWifiRestart(bool retryFromPicker);
   void claimWifiPickerRadio();
@@ -200,6 +205,9 @@ class CrosspointServices : public dessen::Services {
   unsigned long wifiStart_ = 0;
   unsigned long wifiOverallStart_ = 0;
   bool wifiScanned_ = false;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  bool wifiRetried_ = false;
+#endif
   bool interactiveWifi_ = false;
   bool wifiPickerRequested_ = false;
   bool requestWifiPicker();

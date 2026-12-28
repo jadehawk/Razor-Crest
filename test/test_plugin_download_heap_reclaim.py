@@ -42,6 +42,7 @@ class PluginDownloadHeapReclaimTests(unittest.TestCase):
         self.assertIn("HalMemory::getPsramHeap().totalBytes == 0 && session", source)
         self.assertLess(source.index("session->end();"), source.index("makeUniqueNoThrow<DetailsActivity>"))
         self.assertIn("details TLS reclaim: free=%u->%u max=%u->%u", source)
+        self.assertIn("#if FREEINK_DEVICE_METALIO_EINK4_PLUS", source)
 
     def test_cancelling_details_keeps_reusable_client(self):
         source = function_source("showItemDetails")
@@ -57,6 +58,17 @@ class PluginDownloadHeapReclaimTests(unittest.TestCase):
         self.assertIn("discoverInstalledExtensions();", picker)
         self.assertIn("if (!parseBrowseResponse()) return;", transfer)
         self.assertIn("finishDownload(result, downloadFailure);", transfer)
+
+    def test_metalio_bundle_reclaims_and_restores_metadata(self):
+        start = CATALOG.index("HttpDownloader::DownloadError PluginCatalogActivity::downloadBundle(")
+        end = CATALOG.index("bool PluginCatalogActivity::downloadDestination(", start)
+        source = CATALOG[start:end]
+        self.assertIn("canonicalPackage &&", source)
+        self.assertLess(source.index("const ScopedCleanup restoreBundle"), source.index("manifest = Manifest{};"))
+        self.assertLess(source.index("manifest = Manifest{};"), source.index("downloadFile("))
+        self.assertIn("manifestLoaded = loadManifest();", source)
+        self.assertIn("loadConfig();", source)
+        self.assertIn("pluginhttp::Headers().swap(config);", source)
 
     def test_tls_guard_is_not_relaxed(self):
         self.assertIn("MIN_TLS_FREE_HEAP = 48 * 1024", HTTP)
