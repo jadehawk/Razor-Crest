@@ -16,6 +16,7 @@ class SleepActivity final : public Activity {
   // Timer-wake maintenance path: rotate only an existing /.sleep wallpaper.
   // Returns false without repainting when no valid wallpaper is available.
   bool renderTimedSleepScreen() const;
+  mutable bool drewGray16Image = false;
 
  private:
   void renderDefaultSleepScreen() const;

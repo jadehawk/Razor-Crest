@@ -78,7 +78,8 @@ class GfxRenderer {
   size_t hiResIconCount_ = 0;
   const HiResIcon* hiResIcon(const uint8_t* bits, int size) const;
 #endif
-  mutable bool uiScaleActive_ = false;
+  static inline thread_local unsigned physicalScopeDepth_ = 0;
+  bool uiScaleActive() const { return uiScale_ != 1.0f && physicalScopeDepth_ == 0; }
   int sp(const int v) const { return static_cast<int>(lroundf(static_cast<float>(v) * uiScale_)); }
   int lp(const int v) const { return static_cast<int>(lroundf(static_cast<float>(v) / uiScale_)); }
   // Line widths never scale below one physical pixel.
@@ -177,7 +178,7 @@ class GfxRenderer {
   mutable bool grayPhotoFrame_ = false;
   mutable bool grayLevelsApplied_ = false;  // the panel has been given kGrayUiLevels
   // Show the framebuffer and the recorded levels as one 16-level image.
-  bool displayGrayFrame(HalDisplay::RefreshMode refreshMode) const;
+  bool displayGrayFrame(HalDisplay::RefreshMode refreshMode, bool asyncOk = false) const;
   // Record the 8-bit gray copy stored after a thumbnail's 1-bit bitmap, if any.
   void recordBitmapGray(const Bitmap& bitmap, int x, int y, float scale, bool isScaled, int cropPixX,
                         int cropPixY) const;
@@ -419,13 +420,13 @@ class GfxRenderer {
   // Drawing
   // UI drawing clip in logical coordinates; independent of panel orientation.
   std::array<int, 4> getClipRect() const {
-    if (uiScaleActive_) {
+    if (uiScaleActive()) {
       return {lp(clipLeft_), lp(clipTop_), lp(clipRight_ - clipLeft_), lp(clipBottom_ - clipTop_)};
     }
     return {clipLeft_, clipTop_, clipRight_ - clipLeft_, clipBottom_ - clipTop_};
   }
   void setClipRect(int x, int y, int width, int height) const {
-    if (uiScaleActive_) spRect(x, y, width, height);
+    if (uiScaleActive()) spRect(x, y, width, height);
     clipLeft_ = x;
     clipTop_ = y;
     clipRight_ = x + width;
@@ -518,22 +519,22 @@ class GfxRenderer {
   // Converts a rect in the caller's units to physical pixels (unchanged when
   // no UI scale is active).
   void physicalRect(int& x, int& y, int& width, int& height) const {
-    if (uiScaleActive_) spRect(x, y, width, height);
+    if (uiScaleActive()) spRect(x, y, width, height);
   }
   // While alive, drawing calls take and return physical pixels. Scaled public
   // calls use it so their implementation is not scaled again; callers use it
   // for content that already is panel pixels: book images, XTC pages, sleep
   // and BMP images.
   struct PhysicalScope {
-    const GfxRenderer& renderer;
-    bool previous;
-    explicit PhysicalScope(const GfxRenderer& r) : renderer(r), previous(r.uiScaleActive_) { r.uiScaleActive_ = false; }
-    ~PhysicalScope() { renderer.uiScaleActive_ = previous; }
+    explicit PhysicalScope(const GfxRenderer&) { ++physicalScopeDepth_; }
+    ~PhysicalScope() { --physicalScopeDepth_; }
+    PhysicalScope(const PhysicalScope&) = delete;
+    PhysicalScope& operator=(const PhysicalScope&) = delete;
   };
   // A bitmap's size in the caller's units: its pixels are physical, so under
   // UI scale it covers fewer logical units.
-  int bitmapWidth(const Bitmap& bitmap) const { return uiScaleActive_ ? lp(bitmap.getWidth()) : bitmap.getWidth(); }
-  int bitmapHeight(const Bitmap& bitmap) const { return uiScaleActive_ ? lp(bitmap.getHeight()) : bitmap.getHeight(); }
+  int bitmapWidth(const Bitmap& bitmap) const { return uiScaleActive() ? lp(bitmap.getWidth()) : bitmap.getWidth(); }
+  int bitmapHeight(const Bitmap& bitmap) const { return uiScaleActive() ? lp(bitmap.getHeight()) : bitmap.getHeight(); }
   bool drawBitmap(const Bitmap& bitmap, int x, int y, int maxWidth, int maxHeight, float cropX = 0, float cropY = 0,
                   bool whiteAsTransparent = false, bool allowUpscale = false) const;
   bool drawBitmap1Bit(const Bitmap& bitmap, int x, int y, int maxWidth, int maxHeight) const;

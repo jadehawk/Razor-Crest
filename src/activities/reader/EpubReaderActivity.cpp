@@ -1023,7 +1023,7 @@ void EpubReaderActivity::loop() {
 
   {
     RenderLock lock(RenderLock::Mode::Try);
-    // Never next to the radio: once the reader reaches the watermark, the build starts in
+    // Never while the radio holds the heap: once the reader reaches the watermark, the build starts in
     // renderBook(), which stops the radio first.
     if (lock.ownsLock() && section && !section->isBuilding() && section->isPartial() && buildViewportWidth > 0 &&
         !partialRebuildStartFailed && !bleturner::holdsHeap() &&
@@ -4683,17 +4683,19 @@ void EpubReaderActivity::closeOverlayToPage() {
 #endif
   // The snapshot is black and white only, so a page shown with grays (images,
   // anti-aliased text) is re-rendered to get them back.
-  if (!xteinkClassPanel() && overlayPageStored && storedPageCurrent && !pageShownWithGrays) {
-    RenderLock lock;  // the render task shares the framebuffer
+  {
+    RenderLock lock;  // the render task shares the framebuffer and the snapshot
+    if (!xteinkClassPanel() && overlayPageStored && storedPageCurrent && !pageShownWithGrays) {
     settleOverlayRefresh();
     // No baseline resync: the glass shows the chrome, and erasing it needs
     // the differential to keep diffing against the last pushed frame.
     renderer.restoreBwBuffer(/*resyncPanelBaseline=*/false);
-    overlayPageStored = false;
-    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
-    return;
+      overlayPageStored = false;
+      renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+      return;
+    }
+    discardOverlayPage();
   }
-  discardOverlayPage();
   requestUpdate();  // redraw the clean page
 }
 
@@ -5061,6 +5063,9 @@ void EpubReaderActivity::handleOverlayInput() {
 void EpubReaderActivity::paintOverlayPopup() {
   RenderLock lock;
   settleOverlayRefresh();
+#if CROSSPOINT_GRAY_UI
+  if (!overlayGrayFrame) overlayGrayFrame = renderer.beginGrayFrame();
+#endif
   overlayPopup.render(renderer);
   pushOverlayRefresh();
 }

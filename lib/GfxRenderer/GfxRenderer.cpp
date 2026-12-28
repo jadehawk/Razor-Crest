@@ -215,7 +215,6 @@ void GfxRenderer::ensureSdCardFontReady(const int fontId, const char* const* seg
 
 void GfxRenderer::begin() {
   uiScale_ = BoardConfig::ACTIVE.uiScale;
-  uiScaleActive_ = uiScale_ != 1.0f;
   frameBuffer = display.getFrameBuffer();
   if (!frameBuffer) {
     LOG_ERR("GFX", "!! No framebuffer");
@@ -910,7 +909,7 @@ void GfxRenderer::recordBitmapGray(const Bitmap& bitmap, const int x, const int 
   }
 }
 
-bool GfxRenderer::displayGrayFrame(const HalDisplay::RefreshMode refreshMode) const {
+bool GfxRenderer::displayGrayFrame(const HalDisplay::RefreshMode refreshMode, const bool asyncOk) const {
 #if CROSSPOINT_GRAY_UI_FULL_TONE
   const auto shown = [](const uint8_t ink) { return ink; };
 #else
@@ -979,12 +978,14 @@ bool GfxRenderer::displayGrayFrame(const HalDisplay::RefreshMode refreshMode) co
     display.setGray16Levels(kGrayUiLevels);
     return ok;
   }
-  return display.displayGray16Image(grayImage_, refreshMode == HalDisplay::FAST_REFRESH);
+  const bool fast = refreshMode == HalDisplay::FAST_REFRESH;
+  return asyncOk && display.supportsAsyncRefresh() ? display.displayGray16ImageAsync(grayImage_, fast)
+                                                  : display.displayGray16Image(grayImage_, fast);
 }
 
 bool GfxRenderer::drawGrayPhoto(const uint8_t* pixels, int width, int height, int x, int y, int w, int h) const {
   if (!grayFrameActive_ || !pixels || width <= 0 || height <= 0 || w <= 0 || h <= 0) return false;
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     spRect(x, y, w, h);
     return drawGrayPhoto(pixels, width, height, x, y, w, h);
@@ -1004,7 +1005,7 @@ bool GfxRenderer::drawGrayPhoto(const uint8_t* pixels, int width, int height, in
 
 uint8_t* GfxRenderer::prepareGray16Bitmap(const Bitmap& bitmap, int x, int y, int maxWidth, int maxHeight,
                                           const float cropX, const float cropY) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     spRect(x, y, maxWidth, maxHeight);
     if (std::abs(maxWidth - bitmap.getWidth()) <= 1) maxWidth = bitmap.getWidth();
@@ -1106,7 +1107,7 @@ bool GfxRenderer::displayGray16Bitmap(const Bitmap& bitmap, int x, int y, int ma
 // IMPORTANT: This function is in critical rendering path and is called for every pixel. Please keep it as simple and
 // efficient as possible.
 void GfxRenderer::drawPixel(const int x, const int y, const bool state) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     fillRect(sp(x), sp(y), sp(x + 1) - sp(x), sp(y + 1) - sp(y), state);
     return;
@@ -1164,7 +1165,7 @@ void GfxRenderer::drawPixel(const int x, const int y, const bool state) const {
 int GfxRenderer::getTextWidth(const int fontId, const char* text, const EpdFontFamily::Style requestedStyle,
                               const BidiUtils::BidiBaseDir baseDir) const {
   const auto style = effectiveStyle(fontId, requestedStyle);
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     return lp(getTextWidth(fontId, text, style, baseDir));
   }
@@ -1212,7 +1213,7 @@ void GfxRenderer::drawText(const int fontId, const int x, const int y, const cha
                            const EpdFontFamily::Style requestedStyle, const BidiUtils::BidiBaseDir baseDir,
                            const int8_t tracking) const {
   const auto style = effectiveStyle(fontId, requestedStyle);
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     drawText(fontId, sp(x), sp(y), text, black, style, baseDir, tracking);
     return;
@@ -1257,7 +1258,7 @@ void GfxRenderer::drawText(const int fontId, const int x, const int y, const Lai
                            const EpdFontFamily::Style requestedStyle, const BidiUtils::BidiBaseDir baseDir,
                            const int8_t tracking) const {
   const auto style = effectiveStyle(fontId, requestedStyle);
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     drawText(fontId, sp(x), sp(y), text, black, style, baseDir, tracking);
     return;
@@ -1484,7 +1485,7 @@ VisualText resolveLaidOutText(const GfxRenderer::LaidOutText& text, std::string&
 }  // namespace
 
 void GfxRenderer::drawLine(int x1, int y1, int x2, int y2, const bool state) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     drawLine(sp(x1), sp(y1), sp(x2), sp(y2), spw(1), state);
     return;
@@ -1531,7 +1532,7 @@ void GfxRenderer::drawLine(int x1, int y1, int x2, int y2, const bool state) con
 }
 
 void GfxRenderer::drawLine(int x1, int y1, int x2, int y2, const int lineWidth, const bool state) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     drawLine(sp(x1), sp(y1), sp(x2), sp(y2), spw(lineWidth), state);
     return;
@@ -1542,7 +1543,7 @@ void GfxRenderer::drawLine(int x1, int y1, int x2, int y2, const int lineWidth, 
 }
 
 void GfxRenderer::drawRect(int x, int y, int width, int height, const bool state) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     spRect(x, y, width, height);
     drawRect(x, y, width, height, spw(1), state);
@@ -1556,7 +1557,7 @@ void GfxRenderer::drawRect(int x, int y, int width, int height, const bool state
 
 // Border is inside the rectangle
 void GfxRenderer::drawRect(int x, int y, int width, int height, const int lineWidth, const bool state) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     spRect(x, y, width, height);
     drawRect(x, y, width, height, spw(lineWidth), state);
@@ -1575,7 +1576,7 @@ void GfxRenderer::drawRect(int x, int y, int width, int height, const int lineWi
 
 void GfxRenderer::drawArc(const int maxRadius, const int cx, const int cy, const int xDir, const int yDir,
                           const int lineWidth, const bool state) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     drawArc(sp(maxRadius), sp(cx), sp(cy), xDir, yDir, spw(lineWidth), state);
     return;
@@ -1631,7 +1632,7 @@ void GfxRenderer::drawRoundedRect(const int x, const int y, const int width, con
 void GfxRenderer::drawRoundedRect(int x, int y, int width, int height, const int lineWidth, const int cornerRadius,
                                   bool roundTopLeft, bool roundTopRight, bool roundBottomLeft, bool roundBottomRight,
                                   bool state) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     spRect(x, y, width, height);
     drawRoundedRect(x, y, width, height, spw(lineWidth), sp(cornerRadius), roundTopLeft, roundTopRight, roundBottomLeft,
@@ -1687,7 +1688,7 @@ void GfxRenderer::drawRoundedRect(int x, int y, int width, int height, const int
 }
 
 void GfxRenderer::fillRect(int x, int y, int width, int height, const bool state) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     spRect(x, y, width, height);
     fillRect(x, y, width, height, state);
@@ -1706,7 +1707,7 @@ template <>
 void GfxRenderer::drawPixelDither<Color::LightGray>(const int x, const int y) const {
   drawPixel(x, y, x % 2 == 0 && y % 2 == 0);
 #if CROSSPOINT_GRAY_UI_FULL_TONE
-  if (grayFrameActive_ && !uiScaleActive_) grayBlend(x, y, GRAY_LIGHT_INK, 256);
+  if (grayFrameActive_ && !uiScaleActive()) grayBlend(x, y, GRAY_LIGHT_INK, 256);
 #endif
 }
 
@@ -1714,12 +1715,12 @@ template <>
 void GfxRenderer::drawPixelDither<Color::DarkGray>(const int x, const int y) const {
   drawPixel(x, y, (x + y) % 2 == 0);  // TODO: maybe find a better pattern?
 #if CROSSPOINT_GRAY_UI_FULL_TONE
-  if (grayFrameActive_ && !uiScaleActive_) grayBlend(x, y, GRAY_DARK_INK, 256);
+  if (grayFrameActive_ && !uiScaleActive()) grayBlend(x, y, GRAY_DARK_INK, 256);
 #endif
 }
 
 void GfxRenderer::fillRectDither(int x, int y, int width, int height, Color color, const DitherMode mode) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     spRect(x, y, width, height);
     fillRectDither(x, y, width, height, color, mode);
@@ -1954,7 +1955,7 @@ template void GfxRenderer::fillRectImpl<Color::DarkGray>(int, int, int, int, Dit
 
 void GfxRenderer::maskRoundedRectOutsideCorners(int x, int y, int width, int height, const int radius,
                                                 const Color color) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     spRect(x, y, width, height);
     maskRoundedRectOutsideCorners(x, y, width, height, sp(radius), color);
@@ -2066,7 +2067,7 @@ void GfxRenderer::fillRoundedRect(const int x, const int y, const int width, con
 void GfxRenderer::fillRoundedRect(int x, int y, int width, int height, const int cornerRadius, bool roundTopLeft,
                                   bool roundTopRight, bool roundBottomLeft, bool roundBottomRight,
                                   const Color color) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     spRect(x, y, width, height);
     fillRoundedRect(x, y, width, height, sp(cornerRadius), roundTopLeft, roundTopRight, roundBottomLeft,
@@ -2139,7 +2140,7 @@ void GfxRenderer::fillRoundedRect(int x, int y, int width, int height, const int
 }
 
 void GfxRenderer::drawImage(const uint8_t bitmap[], const int x, const int y, const int width, const int height) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     drawImageScaled(bitmap, sp(x), sp(y), width, height, sp(x + width) - sp(x), sp(y + height) - sp(y));
     return;
@@ -2181,7 +2182,7 @@ const GfxRenderer::HiResIcon* GfxRenderer::hiResIcon(const uint8_t* bits, const 
 #endif
 
 void GfxRenderer::drawIcon(const uint8_t bitmap[], const int x, const int y, const int size) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
 #if CROSSPOINT_HIRES_UI_ICONS
     if (const HiResIcon* icon = hiResIcon(bitmap, size)) {
@@ -2260,7 +2261,7 @@ void GfxRenderer::plotCoverage(const int x, const int y, const bool black, const
 
 void GfxRenderer::drawMask(const uint8_t* bits, const int srcWidth, const int srcHeight, const bool inkIsZero, int x,
                            int y, int width, int height, const bool black) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     spRect(x, y, width, height);
 #if CROSSPOINT_HIRES_UI_ICONS
@@ -2554,7 +2555,7 @@ void GfxRenderer::drawImageScaled(const uint8_t bitmap[], const int x, const int
 
 bool GfxRenderer::drawBitmap(const Bitmap& bitmap, int x, int y, int maxWidth, int maxHeight, const float cropX,
                              const float cropY, const bool whiteAsTransparent, const bool allowUpscale) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     spRect(x, y, maxWidth, maxHeight);
     // A box sized from bitmapWidth()/bitmapHeight() rounds back to within a
@@ -2715,7 +2716,7 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, int x, int y, int maxWidth, i
 }
 
 bool GfxRenderer::drawBitmap1Bit(const Bitmap& bitmap, int x, int y, int maxWidth, int maxHeight) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     spRect(x, y, maxWidth, maxHeight);
     return drawBitmap1Bit(bitmap, x, y, maxWidth, maxHeight);
@@ -2878,7 +2879,7 @@ void GfxRenderer::preserveImagePolarity(const int x, const int y, const int widt
 }
 
 void GfxRenderer::fillPolygon(const int* xPoints, const int* yPoints, int numPoints, bool state) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     std::vector<int> px(xPoints, xPoints + numPoints), py(yPoints, yPoints + numPoints);
     for (int i = 0; i < numPoints; ++i) {
@@ -3049,7 +3050,7 @@ void GfxRenderer::displayWindow(int x, int y, int width, int height) const {
 void GfxRenderer::displayBufferAsync(HalDisplay::RefreshMode refreshMode) const {
   refreshMode = applyPromotedRefresh(refreshMode);
 #if CROSSPOINT_GRAY_UI
-  if (grayFrameActive_ && displayGrayFrame(refreshMode)) return;
+  if (grayFrameActive_ && displayGrayFrame(refreshMode, true)) return;
 #endif
   // The async path has no turn-off-screen hook, which the sunlight fading fix
   // relies on; keep those users on the blocking path.
@@ -3071,7 +3072,7 @@ HalDisplay::GrayscaleCapabilities GfxRenderer::grayscaleCapabilities(HalDisplay:
 }
 
 size_t GfxRenderer::readFramebufferRegion(int x, int y, int w, int h, uint8_t* dst, size_t dstCapacity) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     spRect(x, y, w, h);
     return readFramebufferRegion(x, y, w, h, dst, dstCapacity);
@@ -3094,7 +3095,7 @@ size_t GfxRenderer::readFramebufferRegion(int x, int y, int w, int h, uint8_t* d
 }
 
 void GfxRenderer::writeFramebufferRegion(int x, int y, int w, int h, const uint8_t* src) {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     spRect(x, y, w, h);
     writeFramebufferRegion(x, y, w, h, src);
@@ -3248,7 +3249,7 @@ std::vector<std::string> GfxRenderer::wrappedText(const int fontId, const char* 
 
 // Note: Internal driver treats screen in command orientation; this library exposes a logical orientation
 int GfxRenderer::getScreenWidth() const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     return lp(getScreenWidth());
   }
@@ -3266,7 +3267,7 @@ int GfxRenderer::getScreenWidth() const {
 }
 
 int GfxRenderer::getScreenHeight() const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     return lp(getScreenHeight());
   }
@@ -3349,7 +3350,7 @@ static bool logicalRectToPhysicalBounds(GfxRenderer::Orientation orientation, in
 }
 
 size_t GfxRenderer::getRegionByteSize(int lx, int ly, int lw, int lh) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     spRect(lx, ly, lw, lh);
     return getRegionByteSize(lx, ly, lw, lh);
@@ -3374,7 +3375,7 @@ size_t GfxRenderer::getRegionByteSize(int lx, int ly, int lw, int lh) const {
 }
 
 bool GfxRenderer::copyRegionToBuffer(int lx, int ly, int lw, int lh, uint8_t* buf, size_t bufSize) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     spRect(lx, ly, lw, lh);
     return copyRegionToBuffer(lx, ly, lw, lh, buf, bufSize);
@@ -3410,7 +3411,7 @@ bool GfxRenderer::copyRegionToBuffer(int lx, int ly, int lw, int lh, uint8_t* bu
 }
 
 bool GfxRenderer::copyBufferToRegion(int lx, int ly, int lw, int lh, const uint8_t* buf, size_t bufSize) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     spRect(lx, ly, lw, lh);
     return copyBufferToRegion(lx, ly, lw, lh, buf, bufSize);
@@ -3446,7 +3447,7 @@ bool GfxRenderer::copyBufferToRegion(int lx, int ly, int lw, int lh, const uint8
 
 int GfxRenderer::getSpaceWidth(const int fontId, const EpdFontFamily::Style requestedStyle) const {
   const auto style = effectiveStyle(fontId, requestedStyle);
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     return lp(getSpaceWidth(fontId, style));
   }
@@ -3469,7 +3470,7 @@ int GfxRenderer::getSpaceWidth(const int fontId, const EpdFontFamily::Style requ
 int GfxRenderer::getSpaceAdvance(const int fontId, const uint32_t leftCp, const uint32_t rightCp,
                                  const EpdFontFamily::Style requestedStyle) const {
   const auto style = effectiveStyle(fontId, requestedStyle);
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     return lp(getSpaceAdvance(fontId, leftCp, rightCp, style));
   }
@@ -3496,7 +3497,7 @@ int GfxRenderer::getSpaceAdvance(const int fontId, const uint32_t leftCp, const 
 int GfxRenderer::getKerning(const int fontId, const uint32_t leftCp, const uint32_t rightCp,
                             const EpdFontFamily::Style requestedStyle, const int8_t tracking) const {
   const auto style = effectiveStyle(fontId, requestedStyle);
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     return lp(getKerning(fontId, leftCp, rightCp, style, tracking));
   }
@@ -3509,7 +3510,7 @@ int GfxRenderer::getKerning(const int fontId, const uint32_t leftCp, const uint3
 int GfxRenderer::getTextAdvanceX(const int fontId, const char* text, EpdFontFamily::Style requestedStyle, const int8_t tracking,
                                  const BidiUtils::BidiBaseDir baseDir, const TextMeasureMode mode) const {
   const auto style = effectiveStyle(fontId, requestedStyle);
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     return lp(getTextAdvanceX(fontId, text, style, tracking, baseDir, mode));
   }
@@ -3530,7 +3531,7 @@ int GfxRenderer::getTextAdvanceX(const int fontId, const LaidOutText& text, cons
                                  const int8_t tracking, const BidiUtils::BidiBaseDir baseDir,
                                  const TextMeasureMode mode) const {
   const auto style = effectiveStyle(fontId, requestedStyle);
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     return lp(getTextAdvanceX(fontId, text, style, tracking, baseDir, mode));
   }
@@ -3705,7 +3706,7 @@ GfxRenderer::ShapingMemoScope::~ShapingMemoScope() {
 bool GfxRenderer::getCodepointMetrics(const int fontId, const uint32_t cp, const EpdFontFamily::Style requestedStyle,
                                       int32_t& advanceFP, int& top) const {
   const auto style = effectiveStyle(fontId, requestedStyle);
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     const bool ok = getCodepointMetrics(fontId, cp, style, advanceFP, top);
     advanceFP = static_cast<int32_t>(lroundf(advanceFP / uiScale_));
@@ -3724,7 +3725,7 @@ bool GfxRenderer::getCodepointMetrics(const int fontId, const uint32_t cp, const
 int GfxRenderer::drawScaledCodepoint(const int fontId, const uint32_t cp, const EpdFontFamily::Style requestedStyle, const int x,
                                      const int baselineY, const int scale256) const {
   const auto style = effectiveStyle(fontId, requestedStyle);
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     return lp(drawScaledCodepoint(fontId, cp, style, sp(x), sp(baselineY), scale256));
   }
@@ -3798,7 +3799,7 @@ int GfxRenderer::drawScaledCodepoint(const int fontId, const uint32_t cp, const 
 }
 
 int GfxRenderer::getFontAscenderSize(const int fontId) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     return lp(getFontAscenderSize(fontId));
   }
@@ -3812,7 +3813,7 @@ int GfxRenderer::getFontAscenderSize(const int fontId) const {
 }
 
 int GfxRenderer::getLineHeight(const int fontId) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     return lp(getLineHeight(fontId));
   }
@@ -3826,7 +3827,7 @@ int GfxRenderer::getLineHeight(const int fontId) const {
 }
 
 int GfxRenderer::getLineHeight(const int fontId, const float compression) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     return lp(getLineHeight(fontId, compression));
   }
@@ -3839,7 +3840,7 @@ int GfxRenderer::getLineHeight(const int fontId, const float compression) const 
 }
 
 int GfxRenderer::getTextHeight(const int fontId) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     return lp(getTextHeight(fontId));
   }
@@ -3854,7 +3855,7 @@ int GfxRenderer::getTextHeight(const int fontId) const {
 void GfxRenderer::drawTextRotated90CW(const int fontId, const int x, const int y, const char* text, const bool black,
                                       const EpdFontFamily::Style requestedStyle) const {
   const auto style = effectiveStyle(fontId, requestedStyle);
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     drawTextRotated90CW(fontId, sp(x), sp(y), text, black, style);
     return;
@@ -4100,7 +4101,7 @@ void GfxRenderer::abortGrayscale() const {
 }
 
 void GfxRenderer::getOrientedViewableTRBL(int* outTop, int* outRight, int* outBottom, int* outLeft) const {
-  if (uiScaleActive_) {
+  if (uiScaleActive()) {
     const PhysicalScope off(*this);
     getOrientedViewableTRBL(outTop, outRight, outBottom, outLeft);
     for (int* v : {outTop, outRight, outBottom, outLeft}) {

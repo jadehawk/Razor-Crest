@@ -868,40 +868,54 @@ bool SleepActivity::renderCustomSleepBmp(const std::string& path) const {
   LOG_DBG("SLP", "Loading: %s", path.c_str());
 
   const bool thresholds = useOriginalCoverThresholds(renderer);
-  const bool screenReady = source.getWidth() == renderer.getScreenWidth() &&
-                           source.getHeight() == renderer.getScreenHeight() && source.hasNativePalette();
+  bool screenReady;
+  {
+    // The image is in panel pixels; under UI scale the screen size would be in logical units.
+    [[maybe_unused]] const GfxRenderer::PhysicalScope physical(renderer);
+    screenReady = source.getWidth() == renderer.getScreenWidth() && source.getHeight() == renderer.getScreenHeight() &&
+                  source.hasNativePalette();
+  }
   if (screenReady) {
     renderBitmapSleepScreen(source);
     return true;
   }
 
-  // Like book covers: scale and dither once into a cached screen-sized BMP, then draw it without dithering.
+  // Like book covers: scale once into a cached screen-sized BMP (dithered for 2-bit, plain gray for 8-bit).
   const bool crop = SETTINGS.sleepScreenCoverMode == CrossPointSettings::SLEEP_SCREEN_COVER_MODE::CROP;
-  // Same-sized BMPs share a byte count, so the key includes mtime; |n avoids reusing old dithered caches.
+  // Without a cover filter, gray-UI panels draw the sleep image in 16 levels from 8-bit gray data, so
+  // the cache is 8-bit and never needs a 2-bit pass. B/W images keep the B/W path.
+  const bool gray8 = CROSSPOINT_GRAY_UI && !source.is1Bit() &&
+                     SETTINGS.sleepScreenCoverFilter == CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::NO_FILTER;
+  // Same-sized BMPs share a byte count, so the key includes mtime; |n avoids reusing old dithered caches;
+  // |g marks the 8-bit gray cache.
   const std::string key = path + '|' + std::to_string(file.size()) + '|' + std::to_string(file.modificationTime()) +
                           '|' + std::to_string(renderer.getScreenWidth()) + 'x' +
                           std::to_string(renderer.getScreenHeight()) + (crop ? "|c" : "|f") +
                           (thresholds ? std::string("|t") + panelGrayLevelsTag() : "") +
-                          (source.hasNativePalette() ? "|n" : "");
+                          (source.hasNativePalette() ? "|n" : "") + (gray8 ? "|g" : "");
   const std::string cachePath = "/.crosspoint/sleep_" + std::to_string(std::hash<std::string>{}(key)) + ".bmp";
   if (!Storage.exists(cachePath.c_str())) {
     const std::string tmpPath = cachePath + ".tmp";
     HalFile out;
     bool ok = Storage.openFileForWrite("SLP", tmpPath, out) &&
-              BmpToBmpConverter::bmpFileToBmpStream(file, out, crop, thresholds);
+              (gray8 ? BmpToBmpConverter::bmpFileToGray8BmpStream(file, out, crop)
+                     : BmpToBmpConverter::bmpFileToBmpStream(file, out, crop, thresholds));
     if (out.isOpen()) ok = out.close() && ok;
     ok = ok && Storage.rename(tmpPath.c_str(), cachePath.c_str());
     if (!ok) Storage.remove(tmpPath.c_str());
   }
   HalFile cached;
   if (Storage.openFileForRead("SLP", cachePath, cached)) {
-    Bitmap bitmap(cached);
-    if (bitmap.parseHeaders() == BmpReaderError::Ok) {
+    // Dither at draw time if an 8-bit cache falls back to the four-tone path.
+    Bitmap bitmap(cached, gray8, gray8 && thresholds);
+    const BmpReaderError err = bitmap.parseHeaders();
+    if (err == BmpReaderError::Ok) {
       renderBitmapSleepScreen(bitmap);
       return true;
     }
     cached.close();
-    Storage.remove(cachePath.c_str());
+    // No memory for the ditherer does not make the cache bad.
+    if (err != BmpReaderError::OomDitherer) Storage.remove(cachePath.c_str());
   }
   LOG_ERR("SLP", "Sleep image conversion failed; drawing %s directly", path.c_str());
 
@@ -1025,7 +1039,10 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
   // 16 levels. Otherwise it is drawn in the four tones below.
   if (!preserveBackground && overlayCover != &bitmap &&
       SETTINGS.sleepScreenCoverFilter == CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::NO_FILTER) {
-    if (renderer.displayGray16Bitmap(bitmap, x, y, pageWidth, pageHeight, cropX, cropY)) return;
+    if (renderer.displayGray16Bitmap(bitmap, x, y, pageWidth, pageHeight, cropX, cropY)) {
+      drewGray16Image = true;
+      return;
+    }
     if (bitmap.rewindToData() != BmpReaderError::Ok) {
       renderer.displayBuffer(kSleepClean);
       return;
@@ -1161,7 +1178,7 @@ bool SleepActivity::renderTransparentOverlayPng(const std::string& path) const {
       config.gray16Target = image;
       const bool decoded = converter.decodeToFramebuffer(path, renderer, config);
       config.gray16Target = nullptr;
-      if (decoded && renderer.presentGray16Bitmap()) return true;
+      if (decoded && renderer.presentGray16Bitmap()) { drewGray16Image = true; return true; }
       LOG_ERR("SLP", "16-level cover overlay failed; using legacy rendering");
     }
   }
@@ -1283,12 +1300,11 @@ void SleepActivity::renderCoverSleepScreen() const {
       return renderFallback();
     }
 
-    if (!lastEpub.generateCoverBmp(cropped, originalThresholds)) {
+    coverBmpPath = lastEpub.getCoverBmpPath(cropped, originalThresholds);
+    if (!lastEpub.generateCoverBmp(cropped, originalThresholds) && !Storage.exists(coverBmpPath.c_str())) {
       LOG_ERR("SLP", "Failed to generate cover bmp");
       return renderFallback();
     }
-
-    coverBmpPath = lastEpub.getCoverBmpPath(cropped, originalThresholds);
   } else {
     return renderFallback();
   }

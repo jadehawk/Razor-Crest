@@ -71,11 +71,13 @@ void ActivityManager::begin() {
   constexpr BaseType_t renderTaskCore = 0;
 #endif
 #if CROSSPOINT_VECTOR_FONTS
-  // FreeType rasterization runs on this task, and the deepest observed chain
-  // is a glyph fault DURING LAYOUT: expat + parser + line-layout frames
-  // (~3.5KB on Xtensa) with the scan converter's FT_RENDER_POOL_SIZE (4KB)
-  // stack-resident band pool on top — a measured ~8KB peak that trips the
-  // canary on an 8KB stack. Vector-font boards all have PSRAM-class RAM.
+  // FreeType rasterization and bitmap UI fonts share this task. The bitmap
+  // path peaks at 6.2KB (task high-water, S31). The vector-font chain — a
+  // glyph fault during layout: expat + parser + layout frames plus the scan
+  // converter's 4KB stack-resident FT_RENDER_POOL_SIZE band pool — measured
+  // about 8KB on Xtensa boards and is unmeasured on RISC-V, where frames run
+  // deeper. 16KB keeps headroom over both; measure the vector chain on this
+  // architecture before trimming.
   constexpr uint32_t renderTaskStackBytes = 16384;
 #elif FREEINK_DEVICE_X3
   // The X3 sync-screen renderer has dropped to 80 bytes of free stack
@@ -539,10 +541,13 @@ bool ActivityManager::goToReader(std::string path, const bool allowFastInitialRe
   return true;
 }
 
-void ActivityManager::goToSleep(bool fromTimeout) {
-  replaceActivity(std::make_unique<SleepActivity>(renderer, mappedInput, fromTimeout));
+bool ActivityManager::goToSleep(bool fromTimeout) {
+  auto sleep = std::make_unique<SleepActivity>(renderer, mappedInput, fromTimeout);
+  auto* screen = sleep.get();
+  replaceActivity(std::move(sleep));
   if (pendingAction == PendingAction::Replace) pendingAction = PendingAction::ReplaceForSleep;
   loop();  // Important: sleep screen must be rendered immediately, the caller will go to sleep right after this returns
+  return currentActivity.get() == screen && !screen->drewGray16Image;
 }
 
 void ActivityManager::goToBoot() { replaceActivity(std::make_unique<BootActivity>(renderer, mappedInput)); }
@@ -581,7 +586,7 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
     const auto isReader = [](const Activity* a) { return a && (a->name == "EpubReader" || a->name == "XtcReader"); };
     bool fromBook = isReader(currentActivity.get());
     for (const auto& a : stackActivities) fromBook = fromBook || isReader(a.get());
-    if (fromBook) cleanInitialRefresh = true;
+    if (fromBook || initialMenuItem == HomeMenuItem::SETTINGS_MENU) cleanInitialRefresh = true;
   }
 #endif
   // EEGO A4: after a gray reader page, a fast refresh leaves the page ghosting

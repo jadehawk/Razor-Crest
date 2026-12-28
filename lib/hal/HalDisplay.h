@@ -177,6 +177,8 @@ class HalDisplay {
   void copyGrayscaleLsbBuffers(const uint8_t* lsbBuffer);
   void copyGrayscaleMsbBuffers(const uint8_t* msbBuffer);
   void cleanupGrayscaleBuffers(const uint8_t* bwBuffer);
+  // The glass shows this frame; drivers that track it draw the next frame from it.
+  void setGlassFrame(const uint8_t* bwBuffer);
 
   void displayGrayBuffer(bool turnOffScreen = false);
   // idleWork (not null) runs at most once while this call's waveform drives the panel: from
@@ -198,6 +200,9 @@ class HalDisplay {
   bool supportsGray16Image() const { return einkDisplay.supportsGray16Image(); }
   bool displayGray16Image(const uint8_t* levels, bool fast) {
     return einkDisplay.displayGray16Image(levels, true, fast);
+  }
+  bool displayGray16ImageAsync(const uint8_t* levels, bool fast) {
+    return einkDisplay.displayGray16ImageAsync(levels, true, fast);
   }
 #endif
 #if CROSSPOINT_GRAY_UI

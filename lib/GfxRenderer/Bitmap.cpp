@@ -485,8 +485,9 @@ bool Bitmap::lacksGrayCopy(const std::string& path) {
   HalFile file;
   if (!Storage.openFileForRead("BMP", path, file)) return false;
   Bitmap bitmap(file);
-  const bool lacks = bitmap.parseHeaders() == BmpReaderError::Ok && bitmap.getBpp() <= 2 &&
-                     file.size() <= bitmap.dataEnd() && !Storage.exists((path + ".nogray").c_str());
-  file.close();
-  return lacks;
+  if (bitmap.parseHeaders() != BmpReaderError::Ok || file.size() < bitmap.dataEnd()) return true;
+  if (bitmap.getBpp() > 2 || Storage.exists((path + ".nogray").c_str())) return false;
+  Bitmap gray(file, false, false, bitmap.dataEnd());
+  return gray.parseHeaders() != BmpReaderError::Ok || gray.getBpp() != 8 || gray.getWidth() != bitmap.getWidth() ||
+         gray.getHeight() != bitmap.getHeight() || file.size() < gray.dataEnd();
 }

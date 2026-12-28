@@ -76,6 +76,7 @@ struct GfxRenderer {
   int panelWidth = 800, panelHeight = 480;
   // UI scale stays off here; the copied renderer methods only need the names.
   mutable bool uiScaleActive_ = false;
+  bool uiScaleActive() const { return uiScaleActive_; }
   int lp(int v) const { return v; }
   struct PhysicalScope { explicit PhysicalScope(const GfxRenderer&) {} };
   Rect header{};
