@@ -328,3 +328,9 @@ TEST(OtaVersion, DistinguishesUpToDateNewerAndUncomparableBuilds) {
   EXPECT_STREQ(otaversion::displayVersion("rn-v2.1.0n-03506e0"), "2.1.0n-03506e0");
   EXPECT_STREQ(otaversion::displayVersion("razor-crest-v2.1.0-r2"), "2.1.0-r2");
 }
+
+TEST(OtaVersionTest, RejectsOverflowingVersionFieldsAndNightlyRuns) {
+  EXPECT_FALSE(otaversion::parse("1000000.0.0").valid);
+  EXPECT_FALSE(otaversion::parse("2.0.0-n20261230.4294967296").valid);
+  EXPECT_TRUE(otaversion::parse("2.0.0-n20261230.4294967295").valid);
+}

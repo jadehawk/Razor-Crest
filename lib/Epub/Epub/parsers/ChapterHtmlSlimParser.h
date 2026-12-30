@@ -251,8 +251,10 @@ class ChapterHtmlSlimParser {
   // An index paragraph can contain hundreds of internal links. Keep only the
   // actual label and href bytes, rather than a full fixed-size FootnoteEntry
   // per pending link. Allocate the compact array and payloads without throwing.
+  uint16_t currentReference = 0;
+  bool currentReferencePlaced = false;
   struct PendingFootnote {
-    int wordIndex = 0;
+    uint16_t reference = 0;
     std::unique_ptr<char[]> text;  // null-terminated label followed by null-terminated href
     const char* number() const { return text.get(); }
     const char* href() const { return text.get() + strlen(text.get()) + 1; }
@@ -260,8 +262,8 @@ class ChapterHtmlSlimParser {
   std::unique_ptr<PendingFootnote[]> pendingFootnotes;
   size_t pendingFootnoteCount = 0;
   size_t pendingFootnoteCapacity = 0;
-  bool queueFootnote(int wordIndex);
-  void transferPendingFootnotes(int throughWordIndex);
+  bool queueFootnote(uint16_t reference);
+  void transferPendingFootnotes(size_t count, int16_t y);
   int wordsExtractedInBlock = 0;
   // Latched when a ParsedText could not be created (OOM). Together with
   // ParsedText::hadDroppedWords() this turns layout OOM into ParseStatus::Error

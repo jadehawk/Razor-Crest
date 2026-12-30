@@ -4,9 +4,39 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <string_view>
 
 namespace {
+
+bool readDecimal(const char*& p, unsigned& out, const unsigned limit) {
+  if (*p < '0' || *p > '9') return false;
+  unsigned value = 0;
+  do {
+    const auto digit = static_cast<unsigned>(*p - '0');
+    if (value > (limit - digit) / 10) return false;
+    value = value * 10 + digit;
+    ++p;
+  } while (*p >= '0' && *p <= '9');
+  out = value;
+  return true;
+}
+
+bool readVersionTriple(const char*& p, int& major, int& minor, int& patch) {
+  constexpr unsigned limit = 999999;
+  unsigned parts[3] = {};
+  for (unsigned i = 0; i < 3; ++i) {
+    if (i != 0) {
+      if (*p != '.') return false;
+      ++p;
+    }
+    if (!readDecimal(p, parts[i], limit)) return false;
+  }
+  major = static_cast<int>(parts[0]);
+  minor = static_cast<int>(parts[1]);
+  patch = static_cast<int>(parts[2]);
+  return true;
+}
 
 // Keep recognizing the original RC.-prefixed Nightlies during migration.
 const char* versionStart(const char* value) {
@@ -54,15 +84,14 @@ Parsed parse(const char* value) {
   const bool taggedNightly = strncmp(value, "rn-v", 4) == 0;
   const bool legacyPrefixedNightly = strncmp(taggedVersion, "RC.", 3) == 0;
   const char* base = legacyPrefixedNightly ? taggedVersion + 3 : taggedVersion;
-  int consumed = 0;
-  if (sscanf(base, "%d.%d.%d%n", &out.major, &out.minor, &out.patch, &consumed) != 3) {
+  const char* suffix = base;
+  if (!readVersionTriple(suffix, out.major, out.minor, out.patch)) {
     const char* label = taggedNightly ? taggedVersion : value;
     out.valid = out.nightly = strchr(label, '-') && parseNightlyCommit(label, out.nightlyCommit);
     return out;
   }
 
   out.hasBaseVersion = true;
-  const char* suffix = base + consumed;
   out.valid = true;
   if (strncmp(suffix, "n-", 2) == 0) {
     out.valid = out.nightly = parseNightlyCommit(suffix + 1, out.nightlyCommit);
@@ -80,7 +109,6 @@ Parsed parse(const char* value) {
   if (strncmp(suffix, "-n", 2) == 0 && suffix[2] >= '0' && suffix[2] <= '9') {
     unsigned int date = 0;
     unsigned int run = 0;
-    char trailing = '\0';
     // The nightly stamp is YYYYMMDD.<run number>, with only decimal digits.
     const char* stamp = suffix + 2;
     bool validStamp = strlen(stamp) >= 10 && stamp[8] == '.';
@@ -92,7 +120,10 @@ Parsed parse(const char* value) {
         if (*p < '0' || *p > '9') validStamp = false;
       }
     }
-    if (!validStamp || sscanf(stamp, "%8u.%u%c", &date, &run, &trailing) != 2 || date < 20260101 || date > 20991231 ||
+    const char* cursor = stamp;
+    if (!validStamp || !readDecimal(cursor, date, 99999999) || *cursor++ != '.' ||
+        !readDecimal(cursor, run, std::numeric_limits<unsigned>::max()) || *cursor != '\0' ||
+        date < 20260101 || date > 20991231 ||
         (date / 100) % 100 < 1 || (date / 100) % 100 > 12 || date % 100 < 1 || date % 100 > 31 || run == 0) {
       out.valid = false;
       return out;

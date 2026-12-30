@@ -97,7 +97,8 @@ namespace {
 // v82: Support final shaping of Arabic ae (U+06D5); invalidate prior Razor-Crest v81 layouts.
 // v83: Heading and table-cell metadata for reading guidelines.
 // v84: Record non-TOC anchors on their exact rendered page.
-constexpr uint8_t SECTION_FILE_VERSION = 84;
+// v85: Footnotes follow their rendered reference; rebuild layouts for CSS image auto sizing.
+constexpr uint8_t SECTION_FILE_VERSION = 85;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects

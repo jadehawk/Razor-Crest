@@ -265,6 +265,8 @@ Themes can customize supported headers, home screens, settings/library presentat
 
 The fork's release workflow covers X3/X4, X4 Pro, X4 Classic, Seeed reTerminal Sticky, Paper Mono, Metalio E-Ink4, EEGO A4, and BOOX Picco. Metalio E-Ink4 Plus is available through Nightly and dedicated beta releases, not the stable release matrix. The Plus now shares CrossPoint's expanded partition layout; use the web flasher once to migrate older installs; see the [Metalio Plus beta notes](docs/metalio-plus-beta.md). OnePage Reader is CrossPoint-only because Razor-Crest exceeds its application partition limit. **Check the individual release assets** for actual availability and device naming; a listed build target is not a claim that every extension has been hardware-validated on that model. Use the firmware file built for your board only.
 
+> **BOOX Picco:** If flashing manually with esptool, use application offset `0xE0000`, not `0x10000`. The latter can overwrite the stock recovery firmware and boot selection data. See the [upstream command-line flashing instructions](https://github.com/crosspoint-reader/crosspoint-reader#command-line).
+
 ### USB-locked Xteink devices
 
 > [!CAUTION]
