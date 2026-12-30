@@ -70,6 +70,7 @@ class MappedInputManager {
   void resetPowerButtonInput() const {
     powerButtonClickInput.reset();
     powerSingleClickFrame = false;
+    powerBackFrame = false;
     powerSleepFrame = false;
     deferredPowerSleepFrame = false;
 #if CROSSPOINT_AUDIOBOOK
@@ -207,9 +208,7 @@ class MappedInputManager {
   bool wasBottomEdgeUpSwipe() const;
   // Fetch the pending swipe (if any) and map both endpoints to logical screen coords
   bool decodeSwipe(int& sx, int& sy, int& ex, int& ey) const;
-#if FREEINK_CAP_TOUCH
   bool wasPowerConfirmClick() const;
-#endif
   void rememberTouchHeldTime() const;
   void suppressNextRelease(Button button) const;
 
@@ -226,6 +225,8 @@ class MappedInputManager {
   mutable PowerButtonInput powerButtonInput;
   mutable PowerButtonClickInput powerButtonClickInput;
   mutable bool powerSingleClickFrame = false;
+  // Power click mapped to Back (PWR_BACK); reported as Button::Back.
+  mutable bool powerBackFrame = false;
   mutable bool powerSleepFrame = false;
   mutable bool deferredPowerSleepFrame = false;
   mutable HomeButtonAction homeAction = HomeButtonAction::Ignore;
