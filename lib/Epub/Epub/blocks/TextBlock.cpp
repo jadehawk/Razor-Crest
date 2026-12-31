@@ -548,7 +548,7 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
   flushDecorations();
 }
 
-bool TextBlock::serialize(HalFile& file) const {
+bool TextBlock::serialize(serialization::BufferedFileWriter& file) const {
   if (!isValid) {
     LOG_ERR("TXB", "Serialization failed: invalid block");
     return false;
@@ -568,10 +568,7 @@ bool TextBlock::serialize(HalFile& file) const {
   }
   if (numWords > 0) {
     const size_t size = arenaSize(numWords, focusPresent, textBytes, displayPresent, displayBytes);
-    if (file.write(arena.get(), size) != size) {
-      LOG_ERR("TXB", "Serialization failed: arena write (%u bytes)", static_cast<uint32_t>(size));
-      return false;
-    }
+    file.write(arena.get(), size);
   }
 
   // Ruby text data
@@ -602,10 +599,7 @@ bool TextBlock::serialize(HalFile& file) const {
   serialization::writePod(file, hasWordFonts);
   if (hasWordFonts) {
     const size_t size = sizeof(int32_t) * MAX_WORD_FONTS + numWords;
-    if (file.write(wordFontData.get(), size) != size) {
-      LOG_ERR("TXB", "Serialization failed: word fonts");
-      return false;
-    }
+    file.write(wordFontData.get(), size);
   }
 
   return true;
